@@ -52,45 +52,67 @@ const hall = require('./hall/main');
 // 打包相关：应用名与 PATH
 // -----------------------------------------------------------------------------
 
+// -----------------------------------------------------------------------------
+// 平台常量（跨平台适配）
+// -----------------------------------------------------------------------------
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+
 // userData 目录 = Application Support + app.getName()，默认取 package.json 的
 // productName（Prompt Pet）；打包后则改为读 Info.plist 的 CFBundleName。
 // 两者目前同名，但一旦以后改产品名，用户数据就会「凭空消失」。
-// 这里显式固定，保证 npm start 和 .app 永远指向同一个目录。
-// （Finder 里显示的名字由 Info.plist 的 CFBundleDisplayName 决定，不受影响）
+// 这里显式固定，保证 npm start 和 .app/.exe 永远指向同一个目录。
+// （Finder / 资源管理器里显示的名字由安装包元数据决定，不受影响）
 app.setName('Prompt Pet');
 
-// 从 Finder / 启动台双击启动时，进程拿到的 PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，
-// Homebrew、npm 全局安装的 dsh 全都找不到，工作台会报「没找到 dsh 命令」。
+// 从 Finder / 启动台 / 资源管理器双击启动时，进程拿到的 PATH 很短：
+//   macOS 只有 /usr/bin:/bin:/usr/sbin:/sbin，Homebrew、nvm 下的 dsh 全都找不到；
+//   Windows 则常常缺 %APPDATA%\npm（npm i -g 的默认落点）。
 // 启动阶段把常见安装目录补进 PATH；终端启动时这些目录本来就在，行为不变。
-const EXTRA_BIN_DIRS = [
-  '/opt/homebrew/bin',
-  '/opt/homebrew/sbin',
-  '/usr/local/bin',
-  '/usr/local/sbin',
-  path.join(os.homedir(), '.local', 'bin'),
-  path.join(os.homedir(), '.npm-global', 'bin'),
-  path.join(os.homedir(), '.volta', 'bin'),
-  path.join(os.homedir(), 'bin'),
-];
+const EXTRA_BIN_DIRS = IS_WIN
+  ? [
+      path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'npm'),
+      path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs'),
+      path.join(os.homedir(), 'scoop', 'shims'),
+      path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs'),
+    ]
+  : [
+      '/opt/homebrew/bin',
+      '/opt/homebrew/sbin',
+      '/usr/local/bin',
+      '/usr/local/sbin',
+      path.join(os.homedir(), '.local', 'bin'),
+      path.join(os.homedir(), '.npm-global', 'bin'),
+      path.join(os.homedir(), '.volta', 'bin'),
+      path.join(os.homedir(), 'bin'),
+    ];
 
-// nvm / fnm 的 node 版本目录是动态的，逐个补进去（dsh 常装在某个 node 版本下）
-try {
-  const nvmRoot = path.join(os.homedir(), '.nvm', 'versions', 'node');
-  for (const v of fs.readdirSync(nvmRoot)) {
-    EXTRA_BIN_DIRS.push(path.join(nvmRoot, v, 'bin'));
-  }
-} catch {}
-try {
-  const fnmRoot = path.join(os.homedir(), '.fnm', 'node-versions');
-  for (const v of fs.readdirSync(fnmRoot)) {
-    EXTRA_BIN_DIRS.push(path.join(fnmRoot, v, 'installation', 'bin'));
-  }
-} catch {}
+// nvm / fnm / volta 的 node 版本目录是动态的，逐个补进去（dsh 常装在某个 node 版本下）
+if (!IS_WIN) {
+  try {
+    const nvmRoot = path.join(os.homedir(), '.nvm', 'versions', 'node');
+    for (const v of fs.readdirSync(nvmRoot)) {
+      EXTRA_BIN_DIRS.push(path.join(nvmRoot, v, 'bin'));
+    }
+  } catch {}
+  try {
+    const fnmRoot = path.join(os.homedir(), '.fnm', 'node-versions');
+    for (const v of fs.readdirSync(fnmRoot)) {
+      EXTRA_BIN_DIRS.push(path.join(fnmRoot, v, 'installation', 'bin'));
+    }
+  } catch {}
+}
 
 {
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  // Windows 的 PATH 比较大小写不敏感，统一转小写再比较，避免重复追加
+  const seen = new Set(dirs.map((d) => (IS_WIN ? d.toLowerCase() : d)));
   for (const dir of EXTRA_BIN_DIRS) {
-    if (!dirs.includes(dir) && fs.existsSync(dir)) dirs.push(dir);
+    const key = IS_WIN ? dir.toLowerCase() : dir;
+    if (!seen.has(key) && fs.existsSync(dir)) {
+      dirs.push(dir);
+      seen.add(key);
+    }
   }
   process.env.PATH = dirs.join(path.delimiter);
 }
@@ -471,50 +493,84 @@ const SYS_WRITE_BLOCKED_ROOTS = [
 ];
 
 /** 关键目录「本身」禁止写（里面的文件仍然可以正常操作） */
-const SYS_WRITE_BLOCKED_SELF = [
-  '/Volumes',
-  path.join(SYS_HOME, 'Desktop'),
-  path.join(SYS_HOME, 'Documents'),
-  path.join(SYS_HOME, 'Downloads'),
-  path.join(SYS_HOME, 'Pictures'),
-  path.join(SYS_HOME, 'Music'),
-  path.join(SYS_HOME, 'Movies'),
-  path.join(SYS_HOME, 'Public'),
-  path.join(SYS_HOME, 'Applications'),
-];
+const SYS_WRITE_BLOCKED_SELF = IS_WIN
+  ? [
+      'C:\\Windows',
+      'C:\\Program Files',
+      'C:\\Program Files (x86)',
+      path.join(SYS_HOME, 'Desktop'),
+      path.join(SYS_HOME, 'Documents'),
+      path.join(SYS_HOME, 'Downloads'),
+      path.join(SYS_HOME, 'Pictures'),
+      path.join(SYS_HOME, 'Music'),
+      path.join(SYS_HOME, 'Videos'),
+    ]
+  : [
+      '/Volumes',
+      path.join(SYS_HOME, 'Desktop'),
+      path.join(SYS_HOME, 'Documents'),
+      path.join(SYS_HOME, 'Downloads'),
+      path.join(SYS_HOME, 'Pictures'),
+      path.join(SYS_HOME, 'Music'),
+      path.join(SYS_HOME, 'Movies'),
+      path.join(SYS_HOME, 'Public'),
+      path.join(SYS_HOME, 'Applications'),
+    ];
 
 /** 家目录里「整棵树」都不许碰：应用数据、密钥、回收站本体 */
-const SYS_WRITE_BLOCKED_HOME_TREES = [
-  path.join(SYS_HOME, 'Library'),
-  path.join(SYS_HOME, '.ssh'),
-  path.join(SYS_HOME, '.config'),
-  path.join(SYS_HOME, '.Trash'),
-];
+const SYS_WRITE_BLOCKED_HOME_TREES = IS_WIN
+  ? [
+      path.join(SYS_HOME, 'AppData'),
+      path.join(SYS_HOME, 'NTUSER.DAT'),
+      path.join(SYS_HOME, '.ssh'),
+      path.join(SYS_HOME, '.config'),
+    ]
+  : [
+      path.join(SYS_HOME, 'Library'),
+      path.join(SYS_HOME, '.ssh'),
+      path.join(SYS_HOME, '.config'),
+      path.join(SYS_HOME, '.Trash'),
+    ];
 
 // [MANUAL] 中文目录别名 → 家目录下的真实目录（想加「项目」之类的新叫法在这里加）
-const SYS_DIR_ALIAS = {
-  回收箱: '.Trash',
-  回收站: '.Trash',
-  废纸篓: '.Trash',
-  垃圾桶: '.Trash',
-  下载文件夹: 'Downloads',
-  桌面: 'Desktop',
-  下载: 'Downloads',
-  文稿: 'Documents',
-  文档: 'Documents',
-  图片: 'Pictures',
-  照片: 'Pictures',
-  音乐: 'Music',
-  影片: 'Movies',
-  电影: 'Movies',
-};
+//          Windows 没有 macOS 的中文目录名，桌面/文档等直接用系统英文目录。
+const SYS_DIR_ALIAS = IS_WIN
+  ? {
+      下载文件夹: 'Downloads',
+      桌面: 'Desktop',
+      下载: 'Downloads',
+      文稿: 'Documents',
+      文档: 'Documents',
+      图片: 'Pictures',
+      照片: 'Pictures',
+      音乐: 'Music',
+      影片: 'Videos',
+      电影: 'Videos',
+    }
+  : {
+      回收箱: '.Trash',
+      回收站: '.Trash',
+      废纸篓: '.Trash',
+      垃圾桶: '.Trash',
+      下载文件夹: 'Downloads',
+      桌面: 'Desktop',
+      下载: 'Downloads',
+      文稿: 'Documents',
+      文档: 'Documents',
+      图片: 'Pictures',
+      照片: 'Pictures',
+      音乐: 'Music',
+      影片: 'Movies',
+      电影: 'Movies',
+    };
 
-/** macOS 的系统回收箱（用户级）。只允许「从里面往外移」，不允许往里写。 */
-const SYS_TRASH_DIR = path.join(SYS_HOME, '.Trash');
+/** macOS 的系统回收箱（用户级）。只允许「从里面往外移」，不允许往里写。
+ *  Windows 没有可直接访问的等价目录，删除统一走 shell.trashItem。 */
+const SYS_TRASH_DIR = IS_MAC ? path.join(SYS_HOME, '.Trash') : '';
 
 // [MANUAL] 常用中文说法 → macOS 应用名（open -a 用）。
 //          新装了应用想用中文叫它，就往这里补一行。
-const SYS_APP_ALIASES = {
+const SYS_APP_ALIASES_MAC = {
   计算器: 'Calculator',
   calculator: 'Calculator',
   vscode: 'Visual Studio Code',
@@ -545,6 +601,40 @@ const SYS_APP_ALIASES = {
   预览: 'Preview',
   文本编辑: 'TextEdit',
 };
+
+// Windows 等价物：值必须能被 `start` 解析（可执行文件名 / 协议 URI）。
+// 装没装是运行时才知道的事，找不到时 start 会静默失败，这里只负责「叫得出名字」。
+const SYS_APP_ALIASES_WIN = {
+  计算器: 'calc.exe',
+  calculator: 'calc.exe',
+  记事本: 'notepad.exe',
+  notepad: 'notepad.exe',
+  画图: 'mspaint.exe',
+  vscode: 'code',
+  'vs code': 'code',
+  'visual studio code': 'code',
+  代码编辑器: 'code',
+  浏览器: 'msedge',
+  资源管理器: 'explorer.exe',
+  文件管理器: 'explorer.exe',
+  我的电脑: 'explorer.exe',
+  explorer: 'explorer.exe',
+  终端: 'wt.exe',
+  terminal: 'wt.exe',
+  cmd: 'cmd.exe',
+  命令提示符: 'cmd.exe',
+  powershell: 'powershell.exe',
+  微信: 'WeChat.exe',
+  qq: 'QQ.exe',
+  网易云音乐: 'cloudmusic.exe',
+  系统设置: 'ms-settings:',
+  设置: 'ms-settings:',
+  任务管理器: 'taskmgr.exe',
+  控制面板: 'control.exe',
+  截图: 'ms-screenclip:',
+};
+
+const SYS_APP_ALIASES = IS_WIN ? SYS_APP_ALIASES_WIN : SYS_APP_ALIASES_MAC;
 
 function sysIsSameCI(a, b) {
   return String(a).toLowerCase() === String(b).toLowerCase();
@@ -934,6 +1024,38 @@ async function sysOpenApp(rawName) {
   const key = raw.toLowerCase();
   const app = SYS_APP_ALIASES[key] || raw;
 
+  // Windows 没有 `open -a`，改用 `cmd /c start "" <目标>`。
+  // start 的第一个带引号参数会被当成窗口标题，所以必须留一个空占位。
+  if (IS_WIN) {
+    // 防注入：cmd 元字符一律拒绝（应用名来自固定别名或用户的短名称）
+    if (/["&|<>^%]/.test(app)) throw new Error('应用名里含有不支持的字符');
+    return new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = spawn('cmd.exe', ['/c', 'start', '', app], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch (err) {
+        reject(new Error('打不开「' + app + '」：' + err.message));
+        return;
+      }
+
+      child.on('error', (err) => {
+        reject(new Error('打不开「' + app + '」：' + err.message));
+      });
+
+      child.on('close', (code) => {
+        if (code === 0) {
+          // 注意：start 对「没装这个应用」也可能返回 0，这里不额外校验
+          resolve({ ok: true, app, name: raw });
+        } else {
+          reject(new Error('系统里没找到应用「' + app + '」'));
+        }
+      });
+    });
+  }
+
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -1090,6 +1212,43 @@ function checkFiles() {
 }
 
 // -----------------------------------------------------------------------------
+// Windows 专用：全局光标轮询
+//
+// macOS 靠 setIgnoreMouseEvents(true, { forward: true }) 把 mousemove 转发给渲染
+// 进程，渲染进程再判断「指针是否进入角色」。Windows 的透明分层窗口在穿透状态下
+// 转发行为不稳定（不同系统版本、DPI 缩放下表现不一致），所以这里由主进程直接
+// 轮询全局光标位置，换算成窗口坐标推给渲染进程，复用同一套命中检测逻辑。
+// macOS 不启用，行为与之前完全一致。
+// -----------------------------------------------------------------------------
+let cursorTimer = null;
+
+function startCursorTracking() {
+  if (!IS_WIN) return;
+  stopCursorTracking();
+
+  cursorTimer = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    if (mainWindow.webContents.isLoading()) return;
+
+    const pt = screen.getCursorScreenPoint();
+    const b = mainWindow.getBounds();
+    mainWindow.webContents.send('pet:cursor-position', {
+      x: pt.x - b.x,
+      y: pt.y - b.y,
+    });
+  }, 40);
+
+  if (typeof cursorTimer.unref === 'function') cursorTimer.unref();
+}
+
+function stopCursorTracking() {
+  if (cursorTimer) {
+    clearInterval(cursorTimer);
+    cursorTimer = null;
+  }
+}
+
+// -----------------------------------------------------------------------------
 // 创建透明桌宠窗口
 // -----------------------------------------------------------------------------
 function createWindow() {
@@ -1186,6 +1345,8 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    // Windows：穿透状态收不到 mousemove，改为主进程轮询光标位置（macOS 空操作）
+    startCursorTracking();
     // npm run dev 时自动打开开发者工具（拆成独立窗口，不会挡住桌宠）
     if (process.env.PET_DEBUG) {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
@@ -1201,6 +1362,7 @@ function createWindow() {
   mainWindow.on('blur', () => setImeFriendly(false));
 
   mainWindow.on('closed', () => {
+    stopCursorTracking();
     mainWindow = null;
   });
 }
@@ -1228,8 +1390,9 @@ function togglePetWindow() {
   }
 
   mainWindow.show();
+  startCursorTracking();
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
-  if (process.platform === 'darwin') {
+  if (IS_MAC) {
     mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   }
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -1247,14 +1410,21 @@ function createTray() {
     console.warn('[PromptPet] 托盘图标读取失败：' + err.message);
   }
   if (!image.isEmpty()) {
-    // 菜单栏用 18pt 左右最合适；给 2x 屏留一点余量，resize 后系统会按需缩放
-    image = image.resize({ width: 18, height: 18 });
+    // macOS 菜单栏用 18pt 最合适；Windows 托盘是 16px，直接用 16 避免二次缩放发虚
+    const traySize = IS_WIN ? 16 : 18;
+    image = image.resize({ width: traySize, height: traySize });
   } else {
     console.warn('[PromptPet] 缺少 assets/icon.png，托盘会显示为空白图标');
   }
 
   tray = new Tray(image);
   tray.setToolTip('吃白饭的大肥鱼');
+
+  // Windows 用户习惯左键点托盘图标：直接切换桌宠显示/隐藏。
+  // macOS 保持原样（菜单栏图标在部分系统版本上可能不绘制）。
+  if (IS_WIN) {
+    tray.on('click', () => togglePetWindow());
+  }
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '显示/隐藏桌宠', click: () => togglePetWindow() },
@@ -1330,6 +1500,11 @@ function registerGlobalShortcuts() {
 let imeFriendly = false;
 
 function setImeFriendly(on) {
+  // 这是 macOS 专属问题：系统输入法候选词面板是独立窗口，层级低于被抬到
+  // 'screen-saver' 的桌宠窗口，会被挡住。Windows 的候选框本身就是顶层窗口，
+  // 降层级反而会让桌宠被普通窗口压住，所以直接跳过。
+  if (!IS_MAC) return;
+
   const win = mainWindow;
   if (!win || win.isDestroyed()) return;
 
@@ -1345,9 +1520,7 @@ function setImeFriendly(on) {
   } else {
     win.setAlwaysOnTop(true, 'screen-saver');
     // 降层级再抬回去之后，macOS 可能把它从「所有桌面/全屏」里摘掉，补一遍
-    if (process.platform === 'darwin') {
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    }
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     console.log('[PromptPet] 输入法友好模式：关（恢复置顶）');
   }
 }

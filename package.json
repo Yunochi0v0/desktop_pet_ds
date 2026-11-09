@@ -1,7 +1,7 @@
 {
   "name": "prompt-pet",
   "productName": "Prompt Pet",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Prompt Pet（代码精灵桌面版）- 基于 Electron + HTML/CSS/JS 的桌面透明桌宠",
   "main": "src/main.js",
@@ -9,7 +9,9 @@
     "start": "electron .",
     "dev": "PET_DEBUG=1 electron .",
     "pack": "electron-builder --mac dir",
-    "dist": "electron-builder --mac dmg zip --prepackaged \"dist/mac-arm64/Prompt Pet.app\""
+    "dist": "electron-builder --mac dmg zip --prepackaged \"dist/mac-arm64/Prompt Pet.app\"",
+    "pack:win": "electron-builder --win dir --x64",
+    "dist:win": "electron-builder --win nsis portable --x64"
   },
   "keywords": [
     "electron",
@@ -40,6 +42,31 @@
         "LSUIElement": true,
         "NSHighResolutionCapable": true
       }
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Prompt Pet",
+      "artifactName": "Prompt-Pet-${version}-setup-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Prompt-Pet-${version}-portable-${arch}.${ext}"
     },
     "dmg": {
       "title": "Prompt Pet ${version}",

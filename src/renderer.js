@@ -2640,6 +2640,18 @@ function bindEvents() {
   // ① 全程监听鼠标移动：既做「命中检测」，也做「拖拽跟随」
   window.addEventListener('mousemove', onMouseMove, { passive: true });
 
+  // ①b Windows：窗口处于穿透状态时收不到 mousemove（系统版本/DPI 差异下
+  //     forward 转发并不可靠），由主进程轮询全局光标位置推过来，复用同一套命中检测。
+  //     拖拽期间窗口本身不穿透，mousemove 正常，这里直接跳过避免打架。
+  if (api && typeof api.onCursorPosition === 'function') {
+    api.onCursorPosition((pos) => {
+      if (!pos || press.active) return;
+      state.pointer.x = pos.x;
+      state.pointer.y = pos.y;
+      setIgnoreMouse(!isPointInteractive(pos.x, pos.y));
+    });
+  }
+
   // ② 在球上按下鼠标：进入「待定」状态
   pet.addEventListener('mousedown', onMouseDown);
 

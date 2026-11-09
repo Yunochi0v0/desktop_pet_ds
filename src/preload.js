@@ -27,6 +27,21 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /**
+   * Windows 专用：主进程轮询到的全局光标位置（已换算成窗口内坐标）。
+   * Windows 的透明窗口在穿透状态下收不到 mousemove，靠这条推送补位；
+   * macOS 不会推送，订阅了也只是永远不触发。
+   * @param {(pos: {x: number, y: number}) => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onCursorPosition(handler) {
+    const listener = (_event, pos) => {
+      if (typeof handler === 'function') handler(pos);
+    };
+    ipcRenderer.on('pet:cursor-position', listener);
+    return () => ipcRenderer.removeListener('pet:cursor-position', listener);
+  },
+
+  /**
    * 获取桌宠可活动区域（等价于窗口尺寸），用于拖拽边界限制与气泡定位。
    * @returns {Promise<{ width: number, height: number }>}
    */

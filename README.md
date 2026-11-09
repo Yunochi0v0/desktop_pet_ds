@@ -7,7 +7,7 @@
 **一个常驻桌面、完全不挡你干活的透明桌宠。**
 会聊天、会吐槽、会陪你专注计时，还能顺手看看今天天气。
 
-![platform](https://img.shields.io/badge/platform-macOS-000000?style=flat-square)
+![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-000000?style=flat-square)
 ![electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)
 ![no build](https://img.shields.io/badge/build-none-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
@@ -37,7 +37,11 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 
 ## 下载与安装
 
-从 [Releases](https://github.com/Yunochi0v0/desktop_pet_ds/releases) 下载最新的 `Prompt-Pet-0.1.0-arm64.dmg`（Apple Silicon），双击挂载，把 `Prompt Pet.app` 拖进 Applications。
+从 [Releases](https://github.com/Yunochi0v0/desktop_pet_ds/releases) 下载对应平台的安装包。
+
+### macOS（Apple Silicon）
+
+下载 `Prompt-Pet-0.1.1-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
 
 本版本**未做 Apple 公证**，首次打开会被 Gatekeeper 拦下：
 
@@ -45,7 +49,16 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 - macOS 15 起：双击被拦后，去「系统设置 → 隐私与安全性」，在页面底部点「仍要打开」
 - 或者直接在终端执行：`xattr -dr com.apple.quarantine "/Applications/Prompt Pet.app"`
 
-启动后 **Dock 里没有图标、也不会弹窗口**——桌宠直接出现在屏幕角落，菜单栏多一个托盘图标。这是刻意设计（`LSUIElement`），不是没启动。退出用托盘菜单或 `⌃⌥Q`。
+### Windows（x64）
+
+两个文件任选其一：
+
+- `Prompt-Pet-0.1.1-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
+- `Prompt-Pet-0.1.1-portable-x64.exe`：免安装版，双击直接运行
+
+首次运行 Windows SmartScreen 可能提示「Windows 已保护你的电脑」（未做代码签名），点「更多信息」→「仍要运行」即可。
+
+启动后 **任务栏里没有图标、也不会弹窗口**——桌宠直接出现在屏幕角落，右下角托盘多一个图标（左键单击显示/隐藏，右键出菜单）。这是刻意设计，不是没启动。退出用托盘菜单或 `Ctrl+Alt+Q`。
 
 **工作台依赖本机已安装并登录过 `dsh`**；没装也能正常启动，只是工作台右侧为空。
 
@@ -344,7 +357,8 @@ prompt-pet/
 ## 已知限制
 
 - **未签名、未公证**：Release 里的 `.app` 只做了 ad-hoc 签名（Apple Silicon 的硬性要求），首次打开需要手动放行，见上方「下载与安装」。要消除这一步需要 Apple 开发者证书并公证。
-- **只提供 arm64 包**：Apple Silicon 专用。Intel Mac 需要自行从源码打包。
+- **架构有限制**：macOS 只提供 Apple Silicon（arm64）包；Windows 只提供 x64 包。
+- **Windows 版未经真机长期验证**：透明窗口的鼠标穿透改成了主进程轮询光标，基础功能可用，但多显示器 / 高 DPI 缩放下可能还需要微调。
 - **托盘图标可能不显示**：macOS 26 上，未用开发者证书签名的进程创建的 `NSStatusItem` 可能只占位不绘制。因此额外提供了 `⌃⌥P` / `⌃⌥Q` 两个全局快捷键作为兜底。
 - **天气与地区检索**依赖 [Open-Meteo](https://open-meteo.com/)（免密钥），需要联网。
 - **工作台依赖 DSH**：需要本机装有 `dsh` CLI 并登录过一次。没装也能打开工作台，只是右侧为空，可以在设置里手填地址去连别的实例。

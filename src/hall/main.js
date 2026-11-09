@@ -54,12 +54,46 @@ const DSH_IDLE_STOP_MS = 10 * 60 * 1000;
 const SYSTEM_IDLE_SLEEP_MS = 5 * 60 * 1000;
 const SYSTEM_IDLE_POLL_MS = 30 * 1000;
 
-// 桌面版自带的 CLI 优先；其余是常见安装位置
-const DSH_BIN_CANDIDATES = [
-  '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh',
-  '/usr/local/bin/dsh',
-  '/opt/homebrew/bin/dsh',
-];
+// 桌面版自带的 CLI 优先；其余是常见安装位置（按平台分别列举）
+const DSH_BIN_CANDIDATES = (() => {
+  if (process.platform !== 'win32') {
+    return [
+      '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh',
+      '/usr/local/bin/dsh',
+      '/opt/homebrew/bin/dsh',
+    ];
+  }
+  const out = [];
+  if (process.env.LOCALAPPDATA) {
+    out.push(
+      path.join(
+        process.env.LOCALAPPDATA,
+        'Programs',
+        'DeepSeek Harness',
+        'runtime',
+        'cli',
+        'bin',
+        'dsh.cmd'
+      )
+    );
+  }
+  if (process.env.ProgramFiles) {
+    out.push(
+      path.join(
+        process.env.ProgramFiles,
+        'DeepSeek Harness',
+        'runtime',
+        'cli',
+        'bin',
+        'dsh.cmd'
+      )
+    );
+  }
+  if (process.env.APPDATA) {
+    out.push(path.join(process.env.APPDATA, 'npm', 'dsh.cmd'));
+  }
+  return out;
+})();
 
 let appRef = null;
 let getPetWindow = () => null;
@@ -285,13 +319,22 @@ function resolveDshBinary() {
   for (const p of DSH_BIN_CANDIDATES) {
     if (fs.existsSync(p)) return p;
   }
+
+  // Windows 上 npm 全局装的是 dsh.cmd / dsh.ps1 垫片，不能只找无后缀的 dsh
+  const names =
+    process.platform === 'win32'
+      ? ['dsh.cmd', 'dsh.exe', 'dsh.ps1', 'dsh']
+      : ['dsh'];
+
   const pathEnv = process.env.PATH || '';
   for (const dir of pathEnv.split(path.delimiter)) {
     if (!dir) continue;
-    const p = path.join(dir, 'dsh');
-    try {
-      if (fs.existsSync(p)) return p;
-    } catch {}
+    for (const name of names) {
+      const p = path.join(dir, name);
+      try {
+        if (fs.existsSync(p)) return p;
+      } catch {}
+    }
   }
   return '';
 }
@@ -310,6 +353,16 @@ function stopDshServer() {
   //   就更得保证能干净收尾，否则测试跑几轮就攒下一堆孤儿。
   //   spawn 时用了 detached，子进程自成进程组，这里整组发信号。
   const killTree = (signal) => {
+    // Windows 没有进程组和负 pid，用 taskkill /T 连子进程树一起收掉
+    if (process.platform === 'win32') {
+      try {
+        spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {}
+      return;
+    }
     try {
       process.kill(-child.pid, signal);
     } catch {
@@ -415,14 +468,22 @@ function ensureDshServer() {
 
   let child;
   try {
-    child = spawn(bin, ['web', '--no-open', '--port', '0'], {
+    const args = ['web', '--no-open', '--port', '0'];
+    const opts = {
       cwd: os.homedir(),
       env: process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       // 自成进程组：dsh 会再拉起 node 子进程，
       // 停服务时要能整组杀干净（见 stopDshServer 的 killTree）
       detached: true,
-    });
+      // Windows 上 detached 可能带出控制台窗口，这里显式隐藏
+      windowsHide: true,
+    };
+    // Windows 的 npm 全局垫片是 .cmd，Node 不能直接执行，必须交给 cmd.exe
+    const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
+    child = isCmdShim
+      ? spawn('cmd.exe', ['/c', bin, ...args], opts)
+      : spawn(bin, args, opts);
   } catch (err) {
     dshStarting = false;
     setDshStatus('error', '启动失败：' + err.message);
