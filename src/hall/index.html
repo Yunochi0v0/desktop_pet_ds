@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'self' file:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data:; font-src 'self' file:;" />
-<title>Prompt Pet · Hall</title>
+<title>Prompt Pet · 工作台</title>
 <link rel="stylesheet" href="style.css" />
 </head>
 <body data-state="work" data-dsh="unconfigured">
@@ -15,7 +15,7 @@
   <header class="titlebar">
     <div class="brand">
       <span class="logo"></span>
-      <span class="name">PROMPT PET<small>HALL</small></span>
+      <span class="name">PROMPT PET<small>工作台</small></span>
     </div>
     <div class="drag-space"></div>
     <div class="state-pill" id="state-pill"><i></i><b>工作中</b><span id="clock">21:47</span></div>
@@ -35,7 +35,7 @@
 
     <section class="hall-side">
       <div class="side-copy">
-        <div class="eyebrow">LATE NIGHT · STUDIO</div>
+        <div class="eyebrow">深夜 · 工作室</div>
         <h1 id="side-title">今晚也一起<br />写点东西吧。</h1>
         <p id="side-text">屏幕亮着，房间很安静。你写，我陪着。</p>
       </div>
@@ -51,9 +51,9 @@
       </div>
 
       <div class="metas">
-        <div class="meta"><div class="k">TIME</div><div class="v" id="meta-time">21:47</div></div>
-        <div class="meta"><div class="k">STATE</div><div class="v"><span class="dot"></span><span id="meta-state">工作中</span></div></div>
-        <div class="meta meta-today" title="今日陪伴时长"><div class="k">TODAY</div><div class="v" id="meta-today">—</div></div>
+        <div class="meta"><div class="k">时间</div><div class="v" id="meta-time">21:47</div></div>
+        <div class="meta"><div class="k">状态</div><div class="v"><span class="dot"></span><span id="meta-state">工作中</span></div></div>
+        <div class="meta meta-today" title="今日陪伴时长"><div class="k">今天</div><div class="v" id="meta-today">—</div></div>
       </div>
 
       <div class="week-chart" id="week-chart" hidden>
@@ -115,7 +115,7 @@
       </label>
       <p class="setting-note">关掉后需要手动运行 <code>dsh web --no-open</code>，把打印出的带 token 地址粘贴到下面。</p>
       <input id="dsh-url" type="text" spellcheck="false" placeholder="http://127.0.0.1:3080/?token=..." />
-      <button class="link-btn" id="btn-open-key">更换 DeepSeek API Key</button>
+      <button class="link-btn" id="btn-open-key">更换 DeepSeek API 密钥</button>
       <div class="settings-actions">
         <button class="ghost" id="btn-cancel">取消</button>
         <button class="primary" id="btn-save">保存并连接</button>
@@ -131,8 +131,11 @@
         </div>
 
         <div class="persona-ws-row">
-          <button class="link-btn persona-workspace" id="btn-persona-workspace" title="点击切换工作区">
-            —
+          <button class="persona-workspace" id="btn-persona-workspace" type="button"
+                  title="点击查看、切换或迁移工作区">
+            <span class="ws-prefix">工作区</span>
+            <span class="ws-current" id="persona-workspace-name">—</span>
+            <span class="ws-caret" aria-hidden="true">▾</span>
           </button>
           <span class="persona-ws-hint" id="persona-ws-hint"></span>
         </div>
@@ -248,9 +251,9 @@
 
   <div class="onboard" id="onboard" hidden>
     <div class="onboard-card">
-      <div class="onboard-eyebrow" id="onboard-eyebrow">FIRST RUN</div>
+      <div class="onboard-eyebrow" id="onboard-eyebrow">首次使用</div>
       <h2 id="onboard-title">先连上你的 DeepSeek</h2>
-      <p id="onboard-desc">工作台需要一份能调用模型的凭证。登录账号，或直接填一个 API Key，任选其一。</p>
+      <p id="onboard-desc">工作台需要一份能调用模型的凭证。登录账号，或直接填一个 API 密钥，任选其一。</p>
 
       <div class="onboard-login" id="onboard-login">
         <button class="primary wide" id="btn-onboard-login">用 DeepSeek 账号登录</button>
@@ -263,7 +266,7 @@
       <div class="onboard-divider" id="onboard-divider"><span>或</span></div>
 
       <label class="onboard-field" id="onboard-field">
-        <span>DeepSeek API Key</span>
+        <span>DeepSeek API 密钥</span>
         <input id="api-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-..." />
       </label>
       <div class="onboard-actions" id="onboard-actions">
@@ -273,14 +276,14 @@
       <div class="onboard-msg" id="onboard-msg"></div>
 
       <div class="onboard-cleanup" id="key-cleanup" hidden>
-        <p>账号已经登录好了。之前填的 API Key 现在不会再被用到，建议删掉，少一份明文凭证留在本机。</p>
+        <p>账号已经登录好了。之前填的 API 密钥 现在不会再被用到，建议删掉，少一份明文凭证留在本机。</p>
         <div class="onboard-actions">
           <button class="ghost" id="btn-keep-key">先留着</button>
           <button class="primary" id="btn-remove-key">删除并进入</button>
         </div>
       </div>
 
-      <div class="onboard-foot" id="onboard-foot">登录后可查看用量与余额；API Key 在 platform.deepseek.com 创建，形如 sk-...</div>
+      <div class="onboard-foot" id="onboard-foot">登录后可查看用量与余额；API 密钥 在 platform.deepseek.com 创建，形如 sk-...</div>
     </div>
   </div>
 </div>

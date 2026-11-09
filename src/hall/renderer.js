@@ -329,7 +329,7 @@ function showOnboardPanels() {
   onboardField.hidden = false;
   onboardActions.hidden = false;
   keyCleanup.hidden = true;
-  setOnboardEyebrow('FIRST RUN');
+  setOnboardEyebrow('首次使用');
   setOnboardCopy(ONBOARD_TITLE, ONBOARD_DESC, ONBOARD_FOOT);
 }
 
@@ -339,7 +339,7 @@ function showKeyCleanup() {
   onboardField.hidden = true;
   onboardActions.hidden = true;
   keyCleanup.hidden = false;
-  setOnboardEyebrow('ACCOUNT READY');
+  setOnboardEyebrow('账号就绪');
   setOnboardCopy('账号已连接', '', CLEANUP_FOOT);
 }
 
@@ -765,6 +765,7 @@ $('btn-diag-copy')?.addEventListener('click', async () => {
 const personaEnabled = $('persona-enabled');
 const personaState = $('persona-state');
 const personaWorkspace = $('btn-persona-workspace');
+const personaWsName = $('persona-workspace-name');
 const personaLevels = $('persona-levels');
 const personaScope = $('persona-scope');
 const personaNote = $('persona-note');
@@ -1009,8 +1010,8 @@ function renderWorkspaceList() {
 
   const cur = list.find((w) => w.current);
   if (cur && personaWorkspace) {
-    personaWorkspace.textContent = cur.title || cur.label;
-    personaWorkspace.title = cur.path;
+    if (personaWsName) personaWsName.textContent = cur.title || cur.label;
+    personaWorkspace.title = '当前工作区：' + cur.path;
   }
 
   if (wsList.hidden) {
@@ -1072,7 +1073,7 @@ function renderPersona(info) {
   const curWs = workspaceInfo && workspaceInfo.list
     ? workspaceInfo.list.find((w) => w.current)
     : null;
-  personaWorkspace.textContent = curWs ? curWs.title : shortPath(info.workspace);
+  if (personaWsName) personaWsName.textContent = curWs ? curWs.title : shortPath(info.workspace);
   personaWorkspace.title = info.workspace;
 
   personaLevels.hidden = !on;

@@ -522,20 +522,40 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
 .persona-state.on { color: var(--a1); }
 
 .persona-ws-row {
-  display: flex; align-items: baseline; gap: 8px;
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
   margin: 0 0 10px; min-width: 0;
 }
 .persona-workspace {
-  display: inline-block; max-width: 62%;
-  margin: 0; padding: 0;
-  font-size: 10px; color: #5f7590;
-  text-align: left; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
+  display: inline-flex; align-items: center; gap: 8px;
+  max-width: 100%;
+  margin: 0; padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255,255,255,0.12);
+  background: rgba(255,255,255,0.045);
+  font: inherit; font-size: 12px; line-height: 1.25;
+  color: #c7d7ea; text-align: left; cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
-.persona-workspace:hover { color: #8fa6c0; }
+.persona-workspace:hover {
+  color: #e6f2ff; border-color: rgba(94,234,212,0.4);
+  background: rgba(94,234,212,0.08);
+}
+.persona-workspace:focus-visible {
+  outline: 2px solid rgba(94,234,212,0.5); outline-offset: 2px;
+}
+.ws-prefix {
+  flex: 0 0 auto;
+  font-size: 9.5px; letter-spacing: 1.8px;
+  color: var(--a1); opacity: 0.9;
+}
+.ws-current {
+  flex: 0 1 auto; min-width: 0; max-width: 190px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-caret { flex: 0 0 auto; font-size: 9px; color: #5f7590; }
 .persona-ws-hint {
   flex: 1 1 auto; min-width: 0;
-  font-size: 9.5px; color: #46586d;
+  font-size: 10px; color: #46586d;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
