@@ -41,6 +41,7 @@ const guide = require('./guide');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
 const stats = require('./stats');
+const migrate = require('./migrate');
 
 const HALL_HTML = path.join(__dirname, 'index.html');
 const HALL_PRELOAD = path.join(__dirname, 'preload.js');
@@ -1644,6 +1645,48 @@ function registerIpc() {
         ok: true,
         ...persona.status(target),
         memory: memory.status(target),
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // 把人格系统（配置、自定义人格、记忆、台词）迁入另一个工作区，
+  // 迁完直接切过去；copy 保留源，move 清空源。
+  // 只选文件夹，不切换、不迁移；给「迁入到其他文件夹」用
+  ipcMain.handle('hall:pick-folder', async () => {
+    try {
+      const current = resolveWorkspaceDir();
+      const picked = await dialog.showOpenDialog(hallWindow || undefined, {
+        title: '选择要迁入的文件夹',
+        defaultPath: fs.existsSync(current) ? path.dirname(current) : os.homedir(),
+        properties: ['openDirectory', 'createDirectory'],
+        buttonLabel: '迁入这里',
+      });
+      if (picked.canceled || !picked.filePaths.length) return { ok: false, canceled: true };
+      return { ok: true, path: picked.filePaths[0] };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:migrate-persona', (_event, payload) => {
+    try {
+      const target = payload && typeof payload.path === 'string' ? payload.path.trim() : '';
+      const mode = payload && payload.mode === 'move' ? 'move' : 'copy';
+      if (!target) return { ok: false, message: '没有选中工作区' };
+
+      const res = migrate.migrate(resolveWorkspaceDir(), target, { mode });
+      config.workspaceDir = res.target;
+      saveConfig();
+
+      return {
+        ok: true,
+        ...res.status,
+        workspace: res.target,
+        memory: res.memory,
+        report: res.report,
+        mode: res.mode,
       };
     } catch (err) {
       return { ok: false, message: err.message };

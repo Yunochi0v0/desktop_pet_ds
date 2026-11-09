@@ -1571,3 +1571,12 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 ### 测试
 
 - 新增 `test/stats.test.js`（13 项）与记忆的编辑 / 导入 / 导出 / 撤销（5 项）；`npm test` 29 项通过。
+
+## 2026-11-09 · 人格系统迁入
+
+- 新增 `src/hall/migrate.js`：把源工作区的人格开关/档位、自定义人格、记忆条目、台词复制到目标工作区，并按目标路径重新渲染 `AGENTS.md` 人格块与记忆块。
+- 两种方式：`copy` 原处保留（默认）；`move` 目标写成功后再清空源的人格块、`.pet/persona.md`、`memory.log`、`memory.json`、`quotes.json`，避免中途失败丢数据。
+- 目标已有人格时先备份 `persona.md` 为 `persona.md.bak-<时间戳>`；记忆按日期 + 类型 + 正文去重追加，不覆盖已有条目；目标已有 `quotes.json` 时不覆盖。
+- UI：人格区的工作区列表，非当前项出现「迁入」，点击展开「复制过去 / 搬走 / 取消」；底部「切到其他文件夹…」旁新增「迁入到…」，可直接选列表外的文件夹（走复制）。
+- 迁完自动切换过去，`config.workspaceDir` 落盘；DSH 自己的会话目录不受影响。
+- 新增 `test/migrate.test.js` 5 项（复制、搬走、备份与去重、非法目标、人格关闭时只搬配置），`npm test` 39 项通过。

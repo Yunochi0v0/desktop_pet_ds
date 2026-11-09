@@ -78,6 +78,22 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:choose-workspace');
   },
 
+  /** 只选择文件夹，不切换；配合 migratePersona 使用 */
+  pickFolder() {
+    return ipcRenderer.invoke('hall:pick-folder');
+  },
+
+  /**
+   * 把人格系统迁入另一个工作区并切过去。
+   * mode: 'copy' 源保留 / 'move' 搬走后清空源
+   */
+  migratePersona(target, mode) {
+    return ipcRenderer.invoke('hall:migrate-persona', {
+      path: String(target || ''),
+      mode: mode === 'move' ? 'move' : 'copy',
+    });
+  },
+
   // ---- 记忆 ----
 
   memoryStatus() {

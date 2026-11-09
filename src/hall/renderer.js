@@ -911,6 +911,22 @@ function shortPath(p) {
   return '…/' + parts.slice(-2).join('/');
 }
 
+// 点「迁入」后把这一行换成确认条：默认复制，搬走要二次确认
+function showMigrateConfirm(item) {
+  const nameEl = item.querySelector('.ws-name');
+  const name = (nameEl && nameEl.textContent) || '这个工作区';
+
+  item.dataset.name = name;
+  item.classList.add('confirming');
+  item.removeAttribute('title');
+  item.innerHTML = '<span class="ws-confirm-text">把人格系统迁入「' + escapeHtml(name) + '」</span>'
+    + '<button class="ws-mode" type="button" data-mode="copy"'
+    + ' title="复制人格、记忆和台词过去，原文件夹保持不变">复制过去</button>'
+    + '<button class="ws-mode danger" type="button" data-mode="move"'
+    + ' title="搬走后清空原文件夹里的人格与记忆">搬走</button>'
+    + '<button class="ws-mode ghost" type="button" data-cancel="1">取消</button>';
+}
+
 // 工作区列表：DSH 里注册了几个文件夹，人格现在落在哪一个
 function renderWorkspaceList() {
   if (!wsList) return;
@@ -942,15 +958,25 @@ function renderWorkspaceList() {
     if (w.current) cls.push('current');
     if (!w.exists) cls.push('missing');
 
+    const canMigrate = !w.current && w.exists;
+
     return '<li class="' + cls.join(' ') + '" data-path="' + escapeHtml(w.path) + '"'
       + ' title="' + escapeHtml(w.path) + '">'
       + '<span class="ws-name">' + escapeHtml(w.title) + '</span>'
       + tags.join('')
+      + (canMigrate
+        ? '<button class="ws-migrate" type="button" data-migrate="1"'
+          + ' title="把当前人格、记忆和台词迁入这个文件夹">迁入</button>'
+        : '')
       + '</li>';
   }).join('');
 
   wsList.innerHTML = rows
-    + '<li class="ws-item ws-more" data-more="1"><span class="ws-name">选择其他文件夹…</span></li>';
+    + '<li class="ws-item ws-more">'
+    + '<span class="ws-name" data-more="1">切到其他文件夹…</span>'
+    + '<button class="ws-migrate" type="button" data-migrate-pick="1"'
+    + ' title="选一个不在列表里的文件夹，把当前人格系统复制过去">迁入到…</button>'
+    + '</li>';
 }
 
 async function refreshWorkspaces() {
@@ -1134,8 +1160,91 @@ wsList?.addEventListener('click', async (e) => {
     return;
   }
 
+  // 迁入：确认条里的两个动作
+  const modeBtn = e.target.closest('[data-mode]');
+  if (modeBtn) {
+    const row = modeBtn.closest('.ws-item');
+    const target = row && row.dataset.path;
+    const name = (row && row.dataset.name) || '这个工作区';
+    const mode = modeBtn.dataset.mode === 'move' ? 'move' : 'copy';
+    if (!target || !window.hallAPI || !window.hallAPI.migratePersona) return;
+
+    if (mode === 'move' && !window.confirm(
+      '搬走后「' + name + '」里的人格和记忆会被清空，只保留目标那一份。\n\n确定要搬走吗？'
+    )) return;
+
+    modeBtn.disabled = true;
+    try {
+      const res = await window.hallAPI.migratePersona(target, mode);
+      if (!res || !res.ok) {
+        personaMsg.textContent = (res && res.message) || '迁入失败';
+        renderWorkspaceList();
+        return;
+      }
+      wsList.hidden = true;
+      const report = res.report || {};
+      const bits = [];
+      if (report.persona) bits.push('人格');
+      if (report.memoryAdded) bits.push(report.memoryAdded + ' 条记忆');
+      if (report.quotes) bits.push('台词');
+      const what = bits.length ? bits.join('、') : '人格配置';
+      applyWorkspaceResult(res, '已迁入 ' + name + ' · ' + what
+        + (mode === 'move' ? ' · 原处已清空' : ' · 原处保留'));
+    } catch (err) {
+      personaMsg.textContent = err.message || '迁入失败';
+      renderWorkspaceList();
+    }
+    return;
+  }
+
+  // 迁入到任意文件夹：先选目录，再按复制方式迁过去
+  const pickBtn = e.target.closest('[data-migrate-pick]');
+  if (pickBtn) {
+    if (!window.hallAPI || !window.hallAPI.pickFolder) return;
+    try {
+      const picked = await window.hallAPI.pickFolder();
+      if (!picked || !picked.ok) return;
+      const parts = String(picked.path).split('/').filter(Boolean);
+      const name = parts[parts.length - 1] || picked.path;
+      if (!window.confirm(
+        '把当前人格、记忆和台词复制到「' + name + '」并切过去？\n\n原文件夹保持不变。'
+      )) return;
+
+      const res = await window.hallAPI.migratePersona(picked.path, 'copy');
+      if (!res || !res.ok) {
+        personaMsg.textContent = (res && res.message) || '迁入失败';
+        return;
+      }
+      wsList.hidden = true;
+      const report = res.report || {};
+      const bits = [];
+      if (report.persona) bits.push('人格');
+      if (report.memoryAdded) bits.push(report.memoryAdded + ' 条记忆');
+      if (report.quotes) bits.push('台词');
+      applyWorkspaceResult(res, '已迁入 ' + name + ' · '
+        + (bits.length ? bits.join('、') : '人格配置'));
+    } catch (err) {
+      personaMsg.textContent = err.message || '迁入失败';
+    }
+    return;
+  }
+
+  const cancel = e.target.closest('[data-cancel]');
+  if (cancel) {
+    renderWorkspaceList();
+    return;
+  }
+
+  const trigger = e.target.closest('[data-migrate]');
+  if (trigger) {
+    const row = trigger.closest('.ws-item');
+    if (row) showMigrateConfirm(row);
+    return;
+  }
+
   const item = e.target.closest('.ws-item');
-  if (!item || item.classList.contains('current') || item.classList.contains('missing')) return;
+  if (!item || item.classList.contains('current')
+    || item.classList.contains('missing') || item.classList.contains('confirming')) return;
 
   const target = item.dataset.path;
   if (!target || !window.hallAPI || !window.hallAPI.useWorkspace) return;
