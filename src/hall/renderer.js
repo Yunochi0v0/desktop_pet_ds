@@ -70,9 +70,9 @@ const reduceMotion = Boolean(
   window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 );
 
-function pickCopy(next) {
+function pickCopy(next, options) {
   if (window.HALL_COPY && typeof window.HALL_COPY.pick === 'function') {
-    return window.HALL_COPY.pick(next);
+    return window.HALL_COPY.pick(next, options || {});
   }
   // copy.js 没加载时的兜底，保证界面不会空着
   return {
@@ -133,16 +133,23 @@ function syncSceneVideo(next) {
 }
 
 let renderedState = '';
+let currentState = 'work';
+let workEnteredAt = 0;
+let copyForState = '';
+let copyCustom = null;
 
-function applyState(next) {
-  syncSceneVideo(next);
+function renderCopy(force = false) {
+  if (!force && copyForState === currentState) return;
+  copyForState = currentState;
 
-  // 同状态重复推送（getState + onState）不重挑文案，避免刚打开就换句
-  if (renderedState === next) return;
-  renderedState = next;
-
-  const c = pickCopy(next);
-  document.body.dataset.state = next;
+  const workMinutes = currentState === 'work' && workEnteredAt
+    ? (Date.now() - workEnteredAt) / 60000
+    : 0;
+  const c = pickCopy(currentState, {
+    now: new Date(),
+    custom: copyCustom,
+    workMinutes,
+  });
 
   $('state-pill').querySelector('b').textContent = c.pill;
   $('meta-state').textContent = c.pill;
@@ -151,6 +158,38 @@ function applyState(next) {
   $('bubble-name').textContent = c.bubbleName;
   $('bubble-text').textContent = c.bubble;
 }
+
+function applyState(next) {
+  syncSceneVideo(next);
+
+  if (renderedState !== next) {
+    if (next === 'work') workEnteredAt = Date.now();
+    renderedState = next;
+    currentState = next;
+    document.body.dataset.state = next;
+  }
+
+  // 同状态重复推送（getState + onState）不重挑文案，避免刚打开就换句
+  renderCopy(false);
+}
+
+// 用户自己的台词：<workspace>/.pet/quotes.json
+async function loadQuotes() {
+  if (!window.hallAPI || !window.hallAPI.quotes) return;
+  try {
+    const res = await window.hallAPI.quotes();
+    if (res && res.ok && res.quotes) {
+      copyCustom = res.quotes;
+      renderCopy(true);
+    }
+  } catch {
+    /* 自定义台词只是锦上添花，读失败就用内置的 */
+  }
+}
+loadQuotes();
+
+// 同一状态停太久时换一句，但 30 分钟内不打扰
+setInterval(() => renderCopy(true), 30 * 60 * 1000);
 
 if (window.hallAPI) {
   window.hallAPI.onState((payload) => {
@@ -178,7 +217,17 @@ function showToast(text, ms = 4200) {
 
 if (window.hallAPI) {
   window.hallAPI.onNotify((payload) => {
-    if (payload && payload.text) showToast(payload.text, payload.ms || 4200);
+    if (!payload || !payload.text) return;
+    showToast(payload.text, payload.ms || 4200);
+    if (payload.focus) {
+      const el = $('hall-toast');
+      if (el) {
+        el.onclick = () => {
+          el.hidden = true;
+          if (window.hallAPI.focusWindow) window.hallAPI.focusWindow();
+        };
+      }
+    }
   });
 }
 
@@ -431,6 +480,91 @@ if (window.hallAPI) {
 }
 
 // -----------------------------------------------------------------------------
+// 陪伴统计：侧栏 TODAY + 本周柱状图
+// -----------------------------------------------------------------------------
+function shortDuration(ms) {
+  const min = Math.floor((Number(ms) || 0) / 60000);
+  if (min < 1) return '—';
+  if (min < 60) return min + 'm';
+  return Math.floor(min / 60) + 'h' + String(min % 60).padStart(2, '0');
+}
+
+function longDuration(ms) {
+  const min = Math.floor((Number(ms) || 0) / 60000);
+  if (min < 1) return '不到 1 分钟';
+  if (min < 60) return min + ' 分钟';
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? h + ' 小时 ' + m + ' 分' : h + ' 小时';
+}
+
+function renderStats(data) {
+  const todayEl = $('meta-today');
+  if (todayEl) {
+    todayEl.textContent = shortDuration(data.today.activeMs);
+    todayEl.title = '今日陪伴 ' + longDuration(data.today.activeMs)
+      + ' · 对话 ' + data.today.submits + ' 次'
+      + ' · 最长专注 ' + longDuration(data.today.longestFocusMs);
+  }
+
+  const chart = $('week-chart');
+  const bars = $('week-bars');
+  const note = $('week-note');
+  if (!chart || !bars || !note) return;
+
+  const week = Array.isArray(data.week) ? data.week : [];
+  const max = Math.max(1, ...week.map((d) => d.activeMs));
+  bars.textContent = '';
+  for (const day of week) {
+    const bar = document.createElement('i');
+    bar.className = 'week-bar' + (day.isToday ? ' today' : '');
+    bar.style.height = Math.max(2, Math.round((day.activeMs / max) * 26)) + 'px';
+    bar.title = day.key + ' · ' + longDuration(day.activeMs);
+    bars.appendChild(bar);
+  }
+  note.textContent = data.text || '';
+  chart.hidden = false;
+}
+
+async function refreshStats() {
+  if (!window.hallAPI || !window.hallAPI.stats) return;
+  try {
+    const res = await window.hallAPI.stats();
+    if (res && res.ok) renderStats(res);
+  } catch {
+    /* 统计失败不影响工作台 */
+  }
+}
+
+refreshStats();
+setInterval(refreshStats, 60 * 1000);
+
+// -----------------------------------------------------------------------------
+// 答完提醒：通知 + 气泡 / 仅气泡 / 关闭
+// -----------------------------------------------------------------------------
+const notifyModes = $('notify-modes');
+
+function paintNotifyMode(mode) {
+  if (!notifyModes) return;
+  for (const btn of notifyModes.querySelectorAll('button[data-mode]')) {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  }
+}
+
+if (notifyModes && window.hallAPI && window.hallAPI.getNotifyMode) {
+  window.hallAPI.getNotifyMode().then((res) => {
+    if (res && res.ok) paintNotifyMode(res.mode);
+  }).catch(() => {});
+
+  notifyModes.addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-mode]');
+    if (!btn) return;
+    const res = await window.hallAPI.setNotifyMode(btn.dataset.mode);
+    if (res && res.ok) paintNotifyMode(res.mode);
+  });
+}
+
+// -----------------------------------------------------------------------------
 // 设置面板（居中卡片，全屏遮罩）
 // DSH 是原生 WebContentsView，永远在 HTML 之上；打开面板时先隐藏它，
 // 关闭后再恢复，否则卡片会被工作台盖住。
@@ -656,35 +790,118 @@ function escapeHtml(value) {
   }[c]));
 }
 
+let memoryInfo = null;
+let memoryEditing = null;
+let lastRemovedMemory = null;
+let memoryUndoTimer = null;
+
+function memoryMatches(entry, query, kind) {
+  if (kind && entry.kind !== kind) return false;
+  if (!query) return true;
+  const q = query.toLowerCase();
+  return (entry.text + ' ' + entry.kind + ' ' + entry.at).toLowerCase().includes(q);
+}
+
 function renderMemory(info) {
   if (!memoryEnabled || !memoryList || !info || info.ok === false) return;
+  memoryInfo = info;
 
   const on = Boolean(info.memory);
   memoryEnabled.checked = on;
   memoryEnabled.disabled = !(personaInfo && personaInfo.level !== 'off');
 
-  if (!on || !(personaInfo && personaInfo.level !== 'off')) {
+  const tools = $('memory-tools');
+  const actions = $('memory-actions');
+  const show = on && personaInfo && personaInfo.level !== 'off';
+
+  if (tools) tools.hidden = !show;
+  if (actions) actions.hidden = !show;
+  if (!show) {
     memoryList.hidden = true;
     return;
   }
 
   memoryList.hidden = false;
-  if (!info.count) {
+  const all = Array.isArray(info.entries) ? info.entries : [];
+  if (!all.length) {
     memoryList.innerHTML = '<span class="memory-empty">还没有记下什么。</span>';
     return;
   }
 
-  const items = info.entries.map((e) => (
-    '<div class="memory-item">'
-    + '<span class="memory-text" title="' + escapeHtml(e.at + ' · ' + e.kind) + '">'
-    + escapeHtml(e.at + ' · ' + e.kind + ' · ' + e.text) + '</span>'
-    + '<button type="button" class="memory-del" data-id="' + escapeHtml(e.id)
-    + '" title="忘掉这条">×</button>'
-    + '</div>'
-  )).join('');
+  const query = ($('memory-search')?.value || '').trim();
+  const kind = $('memory-filter')?.value || '';
+  const entries = all.filter((e) => memoryMatches(e, query, kind));
 
-  memoryList.innerHTML = '<span class="memory-head">共 ' + info.count
-    + ' 条 · 点 × 忘掉单条</span>' + items;
+  if (!entries.length) {
+    memoryList.innerHTML = '<span class="memory-empty">没有匹配的记忆。</span>';
+    return;
+  }
+
+  const items = entries.map((e) => {
+    if (memoryEditing && memoryEditing.id === e.id) {
+      return '<div class="memory-item">'
+        + '<input class="memory-input" data-id="' + escapeHtml(e.id)
+        + '" value="' + escapeHtml(e.text) + '" />'
+        + '<button type="button" class="memory-save" data-id="'
+        + escapeHtml(e.id) + '">保存</button>'
+        + '</div>';
+    }
+    return '<div class="memory-item">'
+      + '<span class="memory-text" title="' + escapeHtml(e.at + ' · ' + e.kind) + '">'
+      + escapeHtml(e.at + ' · ' + e.kind + ' · ' + e.text) + '</span>'
+      + '<button type="button" class="memory-edit" data-id="' + escapeHtml(e.id)
+      + '" title="编辑">✎</button>'
+      + '<button type="button" class="memory-del" data-id="' + escapeHtml(e.id)
+      + '" title="忘掉这条">×</button>'
+      + '</div>';
+  }).join('');
+
+  const scope = info.workspace ? shortPath(info.workspace) : '';
+  memoryList.innerHTML = '<span class="memory-head">共 ' + all.length + ' 条'
+    + (entries.length !== all.length ? ' · 显示 ' + entries.length : '')
+    + (scope ? ' · ' + escapeHtml(scope) : '')
+    + '</span>' + items;
+
+  if (memoryEditing) {
+    const input = memoryList.querySelector('.memory-input');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+}
+
+function showMemoryUndo(line) {
+  lastRemovedMemory = line || null;
+  const btn = $('btn-memory-undo');
+  if (!btn) return;
+  btn.hidden = !line;
+  clearTimeout(memoryUndoTimer);
+  if (line) {
+    memoryUndoTimer = setTimeout(() => {
+      lastRemovedMemory = null;
+      btn.hidden = true;
+    }, 15000);
+  }
+}
+
+async function saveMemoryEdit(id) {
+  if (!window.hallAPI || !window.hallAPI.memoryUpdate) return;
+  const input = memoryList.querySelector('.memory-input');
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) {
+    personaMsg.textContent = '内容不能为空';
+    return;
+  }
+  const res = await window.hallAPI.memoryUpdate(id, text);
+  if (!res || res.ok === false) {
+    personaMsg.textContent = (res && res.message) || '保存失败';
+    return;
+  }
+  memoryEditing = null;
+  renderMemory(res.memory);
+  personaSucceeded('已更新这一条');
 }
 
 function shortPath(p) {
@@ -965,25 +1182,97 @@ memoryEnabled?.addEventListener('change', async () => {
 });
 
 memoryList?.addEventListener('click', async (e) => {
-  const btn = e.target.closest('.memory-del');
-  if (!btn) return;
-  e.preventDefault();
-  if (!window.hallAPI || !window.hallAPI.memoryRemove) return;
-  const id = btn.dataset.id;
-  btn.disabled = true;
-  try {
-    const res = await window.hallAPI.memoryRemove(id);
-    if (!res || res.ok === false) {
-      btn.disabled = false;
-      personaMsg.textContent = (res && res.message) || '删除失败';
-      return;
+  const del = e.target.closest('.memory-del');
+  if (del) {
+    e.preventDefault();
+    if (!window.hallAPI || !window.hallAPI.memoryRemove) return;
+    const id = del.dataset.id;
+    del.disabled = true;
+    try {
+      const res = await window.hallAPI.memoryRemove(id);
+      if (!res || res.ok === false) {
+        del.disabled = false;
+        personaMsg.textContent = (res && res.message) || '删除失败';
+        return;
+      }
+      renderMemory(res.memory);
+      showMemoryUndo(res.removedText);
+      personaSucceeded('已忘掉这一条');
+    } catch (err) {
+      del.disabled = false;
+      personaMsg.textContent = err.message || '删除失败';
     }
-    renderMemory(res.memory);
-    personaSucceeded('已忘掉这一条');
-  } catch (err) {
-    btn.disabled = false;
-    personaMsg.textContent = err.message || '删除失败';
+    return;
   }
+
+  const edit = e.target.closest('.memory-edit');
+  if (edit) {
+    e.preventDefault();
+    const id = edit.dataset.id;
+    const entry = ((memoryInfo && memoryInfo.entries) || []).find((x) => x.id === id);
+    if (!entry) return;
+    memoryEditing = { id, text: entry.text };
+    renderMemory(memoryInfo);
+    return;
+  }
+
+  const save = e.target.closest('.memory-save');
+  if (save) {
+    e.preventDefault();
+    saveMemoryEdit(save.dataset.id);
+  }
+});
+
+memoryList?.addEventListener('keydown', (e) => {
+  const input = e.target.closest('.memory-input');
+  if (!input) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    saveMemoryEdit(input.dataset.id);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    memoryEditing = null;
+    renderMemory(memoryInfo);
+  }
+});
+
+$('memory-search')?.addEventListener('input', () => {
+  if (memoryInfo) renderMemory(memoryInfo);
+});
+
+$('memory-filter')?.addEventListener('change', () => {
+  if (memoryInfo) renderMemory(memoryInfo);
+});
+
+$('btn-memory-export')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.memoryExport) return;
+  const res = await window.hallAPI.memoryExport();
+  if (res && res.ok) personaSucceeded('已导出 ' + res.count + ' 条到 ' + res.path);
+  else if (res && !res.canceled) personaMsg.textContent = res.message || '导出失败';
+});
+
+$('btn-memory-import')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.memoryImport) return;
+  const res = await window.hallAPI.memoryImport();
+  if (res && res.ok) {
+    renderMemory(res.memory);
+    personaSucceeded('已导入 · 新增 ' + res.added + ' 条');
+  } else if (res && !res.canceled) {
+    personaMsg.textContent = res.message || '导入失败';
+  }
+});
+
+$('btn-memory-undo')?.addEventListener('click', async () => {
+  if (!lastRemovedMemory || !window.hallAPI || !window.hallAPI.memoryUndo) return;
+  const res = await window.hallAPI.memoryUndo(lastRemovedMemory);
+  if (res && res.ok) {
+    renderMemory(res.memory);
+    personaSucceeded('已恢复这一条');
+  } else {
+    personaMsg.textContent = (res && res.message) || '撤销失败';
+  }
+  showMemoryUndo(null);
 });
 
 $('btn-pack-export')?.addEventListener('click', async () => {
@@ -1101,7 +1390,170 @@ $('btn-pack-ok')?.addEventListener('click', async () => {
 });
 
 // -----------------------------------------------------------------------------
-// 快捷键：设置 / 重连 / 逐层关闭
+// 专注布局（⌘⇧F）：只留 DSH，侧栏和键盘面收起
+// -----------------------------------------------------------------------------
+let focusLayout = false;
+
+function toggleFocusLayout() {
+  focusLayout = !focusLayout;
+  document.body.classList.toggle('focus-layout', focusLayout);
+  showToast(focusLayout ? '专注布局已开启，再按 ⌘⇧F 恢复。' : '已恢复完整布局。', 2600);
+  setTimeout(sendBounds, 80);
+}
+
+// -----------------------------------------------------------------------------
+// 命令面板（⌘K）
+// -----------------------------------------------------------------------------
+const cmdk = $('cmdk');
+const cmdkInput = $('cmdk-input');
+const cmdkList = $('cmdk-list');
+let cmdkItems = [];
+let cmdkIndex = 0;
+
+const COMMANDS = [
+  { label: '切到工作场景', hint: '⌘1', run: () => window.hallAPI.setState('work') },
+  { label: '切到吃饭场景', hint: '⌘2', run: () => window.hallAPI.setState('eat') },
+  { label: '切到睡觉场景', hint: '⌘3', run: () => window.hallAPI.setState('sleep') },
+  { label: '重新连接 DSH', hint: '⌘R', run: () => reconnectNow() },
+  {
+    label: '重启 DSH 服务',
+    run: async () => {
+      showToast('正在重启 DSH…', 2200);
+      const res = await window.hallAPI.restartDsh();
+      showToast(res && res.ok ? '已重启，正在重连。' : (res && res.message) || '重启失败。', 3200);
+    },
+  },
+  { label: '打开设置', hint: '⌘,', run: () => openSettings() },
+  {
+    label: '打开连接诊断',
+    run: () => {
+      openSettings();
+      setTimeout(() => {
+        const el = $('diag-panel');
+        if (el) el.scrollIntoView({ block: 'start' });
+      }, 80);
+    },
+  },
+  {
+    label: '切换工作区',
+    run: () => {
+      openSettings();
+      setTimeout(() => {
+        const el = $('ws-list');
+        if (el) el.scrollIntoView({ block: 'center' });
+      }, 80);
+    },
+  },
+  {
+    label: '导出人格包',
+    run: async () => {
+      const res = await window.hallAPI.exportPack();
+      showToast(res && res.ok ? '已导出到 ' + res.path : (res && res.message) || '导出失败。', 4200);
+    },
+  },
+  {
+    label: '导出记忆',
+    run: async () => {
+      if (!window.hallAPI || !window.hallAPI.memoryExport) {
+        showToast('当前版本还不支持导出记忆。');
+        return;
+      }
+      const res = await window.hallAPI.memoryExport();
+      showToast(res && res.ok ? '已导出到 ' + res.path : (res && res.message) || '导出失败。', 4200);
+    },
+  },
+  { label: '打开日志', run: () => window.hallAPI.openLog() },
+  { label: '切换专注布局', hint: '⌘⇧F', run: () => toggleFocusLayout() },
+];
+
+function renderCmdk(query) {
+  const q = String(query || '').trim().toLowerCase();
+  cmdkItems = COMMANDS.filter((c) => !q || c.label.toLowerCase().includes(q));
+  cmdkList.textContent = '';
+
+  if (!cmdkItems.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = '没有匹配的命令';
+    cmdkList.appendChild(li);
+    return;
+  }
+
+  cmdkIndex = Math.max(0, Math.min(cmdkIndex, cmdkItems.length - 1));
+  cmdkItems.forEach((cmd, i) => {
+    const li = document.createElement('li');
+    li.className = i === cmdkIndex ? 'active' : '';
+    const label = document.createElement('span');
+    label.textContent = cmd.label;
+    li.appendChild(label);
+    if (cmd.hint) {
+      const key = document.createElement('span');
+      key.className = 'cmdk-key';
+      key.textContent = cmd.hint;
+      li.appendChild(key);
+    }
+    li.addEventListener('click', () => runCmdk(cmd));
+    cmdkList.appendChild(li);
+  });
+}
+
+function openCommandPalette() {
+  if (!cmdk) return;
+  cmdk.hidden = false;
+  cmdkInput.value = '';
+  cmdkIndex = 0;
+  renderCmdk('');
+  setTimeout(() => cmdkInput.focus(), 20);
+}
+
+function closeCommandPalette() {
+  if (cmdk) cmdk.hidden = true;
+}
+
+function runCmdk(cmd) {
+  closeCommandPalette();
+  try {
+    const out = cmd.run();
+    if (out && typeof out.catch === 'function') {
+      out.catch((err) => showToast('命令失败：' + err.message, 3600));
+    }
+  } catch (err) {
+    showToast('命令失败：' + err.message, 3600);
+  }
+}
+
+if (cmdk && cmdkInput) {
+  cmdkInput.addEventListener('input', () => {
+    cmdkIndex = 0;
+    renderCmdk(cmdkInput.value);
+  });
+
+  cmdkInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      cmdkIndex = Math.min(cmdkIndex + 1, Math.max(0, cmdkItems.length - 1));
+      renderCmdk(cmdkInput.value);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      cmdkIndex = Math.max(0, cmdkIndex - 1);
+      renderCmdk(cmdkInput.value);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (cmdkItems[cmdkIndex]) runCmdk(cmdkItems[cmdkIndex]);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeCommandPalette();
+    }
+  });
+
+  cmdk.addEventListener('click', (e) => {
+    if (e.target === cmdk) closeCommandPalette();
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 快捷键：设置 / 重连 / 场景 / 专注 / 命令面板 / 逐层关闭
 // -----------------------------------------------------------------------------
 document.addEventListener('keydown', (e) => {
   const meta = e.metaKey || e.ctrlKey;
@@ -1119,7 +1571,28 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (meta && !e.shiftKey && (e.key === '1' || e.key === '2' || e.key === '3')) {
+    e.preventDefault();
+    if (window.hallAPI && window.hallAPI.setState) {
+      window.hallAPI.setState({ '1': 'work', '2': 'eat', '3': 'sleep' }[e.key]);
+    }
+    return;
+  }
+
+  if (meta && e.shiftKey && (e.key === 'f' || e.key === 'F')) {
+    e.preventDefault();
+    toggleFocusLayout();
+    return;
+  }
+
+  if (meta && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    openCommandPalette();
+    return;
+  }
+
   if (e.key !== 'Escape') return;
+  if (!$('cmdk').hidden) return;                    // 面板自己处理
   if (guideModal && !guideModal.hidden) return;   // 上一条监听已经处理
   if (!onboardEl.hidden) return;                  // 首次引导必须走按钮
   if (!settings.hidden) {

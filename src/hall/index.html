@@ -53,6 +53,12 @@
       <div class="metas">
         <div class="meta"><div class="k">TIME</div><div class="v" id="meta-time">21:47</div></div>
         <div class="meta"><div class="k">STATE</div><div class="v"><span class="dot"></span><span id="meta-state">工作中</span></div></div>
+        <div class="meta meta-today" title="今日陪伴时长"><div class="k">TODAY</div><div class="v" id="meta-today">—</div></div>
+      </div>
+
+      <div class="week-chart" id="week-chart" hidden>
+        <div class="week-bars" id="week-bars"></div>
+        <p class="week-note" id="week-note"></p>
       </div>
 
       <button class="back-btn" id="btn-back">回到桌宠</button>
@@ -90,6 +96,16 @@
   <div class="settings" id="settings" hidden>
     <div class="settings-card" role="dialog" aria-label="工作台设置">
       <h2>工作台连接</h2>
+
+      <div class="setting-block">
+        <div class="setting-label">答完提醒</div>
+        <div class="persona-seg" id="notify-modes">
+          <button type="button" data-mode="all">通知 + 气泡</button>
+          <button type="button" data-mode="bubble">仅气泡</button>
+          <button type="button" data-mode="off">关闭</button>
+        </div>
+        <p class="setting-note">长任务答完、窗口又不在前台时提醒；同一个回答 30 秒内只提醒一次。</p>
+      </div>
       <label class="setting-row">
         <input type="checkbox" id="auto-start" checked />
         <span>
@@ -152,7 +168,23 @@
           </span>
         </label>
 
+        <div class="memory-tools" id="memory-tools" hidden>
+          <input id="memory-search" type="search" spellcheck="false" placeholder="搜索记忆…" />
+          <select id="memory-filter" title="按类型筛选">
+            <option value="">全部</option>
+            <option value="偏好">偏好</option>
+            <option value="习惯">习惯</option>
+            <option value="忌讳">忌讳</option>
+            <option value="事实">事实</option>
+          </select>
+        </div>
         <div class="memory-list" id="memory-list" hidden></div>
+        <div class="memory-actions" id="memory-actions" hidden>
+          <button type="button" class="link-btn" id="btn-memory-export">导出记忆</button>
+          <span class="migrate-sep">·</span>
+          <button type="button" class="link-btn" id="btn-memory-import">导入记忆</button>
+          <button type="button" class="link-btn" id="btn-memory-undo" hidden>撤销删除</button>
+        </div>
 
         <div class="persona-migrate">
           <button type="button" class="link-btn" id="btn-pack-export">导出人格包</button>
@@ -249,6 +281,15 @@
 
       <div class="onboard-foot" id="onboard-foot">登录后可查看用量与余额；API Key 在 platform.deepseek.com 创建，形如 sk-...</div>
     </div>
+  </div>
+</div>
+
+<div class="cmdk" id="cmdk" hidden>
+  <div class="cmdk-box" role="dialog" aria-label="命令面板">
+    <input id="cmdk-input" type="text" spellcheck="false" autocomplete="off"
+           placeholder="输入命令：场景、重连、工作区、日志…" />
+    <ul id="cmdk-list"></ul>
+    <div class="cmdk-hint">↑↓ 选择 · ↵ 执行 · Esc 关闭</div>
   </div>
 </div>
 

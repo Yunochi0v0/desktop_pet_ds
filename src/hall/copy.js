@@ -159,17 +159,128 @@
     return chosen;
   }
 
-  function pick(state, hour) {
+  // 特殊情况优先于普通台词：第一次打开、隔了几天、连续工作、周末。
+  // 只在 work 态出现，吃饭/睡觉有自己的节奏，不抢。
+  const SPECIALS = {
+    first: {
+      title: '第一次见，<br />我是你的桌宠。',
+      text: '左边是我，右边是你的工作台。写累了就看看我。',
+    },
+    away: {
+      title: '好几天没见，<br />我还在这儿。',
+      text: '灯一直留着。今天想从哪一行开始？',
+    },
+    longWork: {
+      title: '已经坐了两个小时，<br />起来走两步吧。',
+      text: '肩膀比代码更需要你。',
+    },
+    weekend: {
+      title: '周末也来写代码？',
+      text: '如果只是顺手改两行，那就改完去晒太阳。',
+    },
+  };
+
+  const LAST_OPEN = 'pet-last-open';
+  const WEEKEND_FLAG = 'pet-weekend-shown';
+
+  function escapeHtml(raw) {
+    return String(raw)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // 自定义台词：.pet/quotes.json 里可以是字符串，也可以是 { title, text }
+  function normalizeCustom(raw) {
+    const out = { work: [], eat: [], sleep: [], any: [] };
+    if (!raw || typeof raw !== 'object') return out;
+    for (const key of Object.keys(out)) {
+      const list = Array.isArray(raw[key]) ? raw[key] : [];
+      for (const item of list) {
+        if (typeof item === 'string' && item.trim()) {
+          out[key].push({ title: '', text: item.trim() });
+        } else if (item && typeof item === 'object' && typeof item.text === 'string' && item.text.trim()) {
+          out[key].push({
+            title: typeof item.title === 'string' ? item.title.trim() : '',
+            text: item.text.trim(),
+          });
+        }
+      }
+    }
+    return out;
+  }
+
+  function buildPool(key, custom) {
+    const base = LINES[key].slice();
+    for (const item of custom[key].concat(custom.any)) {
+      // title 会走 innerHTML，必须转义；text 走 textContent，保持原样
+      base.push({ title: item.title ? escapeHtml(item.title) : '', text: item.text });
+    }
+    return base;
+  }
+
+  function pickSpecial(state, options) {
+    if (state !== 'work') return null;
+    const now = options.now instanceof Date ? options.now : new Date();
+    let lastOpen = 0;
+    try {
+      lastOpen = Number(localStorage.getItem(LAST_OPEN) || 0);
+    } catch {
+      /* 隐私模式 */
+    }
+    try {
+      localStorage.setItem(LAST_OPEN, String(now.getTime()));
+    } catch {
+      /* 存不了就退化为普通台词 */
+    }
+
+    if (!lastOpen) return SPECIALS.first;
+    if (now.getTime() - lastOpen > 2 * 86400000) return SPECIALS.away;
+
+    if ((Number(options.workMinutes) || 0) >= 120) return SPECIALS.longWork;
+
+    if (now.getDay() === 0 || now.getDay() === 6) {
+      let shown = false;
+      try {
+        shown = Boolean(sessionStorage.getItem(WEEKEND_FLAG));
+      } catch {
+        /* 忽略 */
+      }
+      if (!shown) {
+        try {
+          sessionStorage.setItem(WEEKEND_FLAG, '1');
+        } catch {
+          /* 忽略 */
+        }
+        return SPECIALS.weekend;
+      }
+    }
+    return null;
+  }
+
+  function pick(state, options = {}) {
     const key = LINES[state] ? state : 'work';
-    const pool = LINES[key];
-    const h = Number.isFinite(hour) ? hour : new Date().getHours() + new Date().getMinutes() / 60;
+    const h = Number.isFinite(options.hour)
+      ? options.hour
+      : new Date().getHours() + new Date().getMinutes() / 60;
+    const custom = normalizeCustom(options.custom);
+    const pool = buildPool(key, custom);
     const line = pool[pickIndex(key, pool.length, h)];
+
+    if (!line.title) {
+      line.title = LINES[key][Math.floor(Math.random() * LINES[key].length)].title;
+    }
+
+    const special = pickSpecial(key, options);
     const bubble = BUBBLE[key];
+    // 内置标题里的 <br /> 要保留，特殊标题同样是固定文案
+    const title = special ? special.title : line.title;
 
     return {
       pill: PILL[key],
-      title: line.title,
-      text: line.text,
+      title,
+      text: special ? special.text : line.text,
       bubbleName: bubble.name,
       bubble: bubble.text,
       period: period(h),

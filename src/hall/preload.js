@@ -97,6 +97,24 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:memory-remove', { id: String(id || '') });
   },
 
+  /** 编辑单条记忆的正文 */
+  memoryUpdate(id, text) {
+    return ipcRenderer.invoke('hall:memory-update', { id: String(id || ''), text: String(text || '') });
+  },
+
+  /** 撤销刚才的删除（把原行加回去） */
+  memoryUndo(line) {
+    return ipcRenderer.invoke('hall:memory-undo', { line: String(line || '') });
+  },
+
+  memoryExport() {
+    return ipcRenderer.invoke('hall:memory-export');
+  },
+
+  memoryImport() {
+    return ipcRenderer.invoke('hall:memory-import');
+  },
+
   // ---- 诊断 ----
 
   /** dsh 路径、版本、端口、最近日志与可复制的诊断文本 */
@@ -117,6 +135,39 @@ contextBridge.exposeInMainWorld('hallAPI', {
   /** 通过主进程写系统剪贴板（file:// 下 navigator.clipboard 不一定可用） */
   copyText(text) {
     return ipcRenderer.invoke('hall:copy-text', String(text || ''));
+  },
+
+  // ---- 统计 / 场景 / 提醒 / 台词 ----
+
+  /** 今日陪伴、对话次数、最长专注与最近 7 天 */
+  stats() {
+    return ipcRenderer.invoke('hall:stats');
+  },
+
+  /** 手动切场景：work | eat | sleep */
+  setState(next) {
+    return ipcRenderer.invoke('hall:set-state', String(next || ''));
+  },
+
+  getNotifyMode() {
+    return ipcRenderer.invoke('hall:get-notify-mode');
+  },
+
+  setNotifyMode(mode) {
+    return ipcRenderer.invoke('hall:set-notify-mode', String(mode || ''));
+  },
+
+  /** 当前工作区 .pet/quotes.json 里的自定义台词 */
+  quotes() {
+    return ipcRenderer.invoke('hall:quotes');
+  },
+
+  openLog() {
+    return ipcRenderer.invoke('hall:open-log');
+  },
+
+  focusWindow() {
+    return ipcRenderer.invoke('hall:focus-window');
   },
 
   // ---- 人格包 ----

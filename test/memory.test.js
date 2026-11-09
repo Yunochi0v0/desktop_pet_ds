@@ -103,3 +103,93 @@ test('单条遗忘：id 不存在时返回可读错误，不改文件', () => {
     assert.equal(fs.readFileSync(logFile, 'utf8'), original);
   });
 });
+
+test('单条遗忘返回原始行，可直接撤销', () => {
+  withWorkspace((dir) => {
+    const petDir = path.join(dir, '.pet');
+    fs.mkdirSync(petDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(petDir, 'memory.log'),
+      '- [2026-11-09] (偏好) 称呼我为阿哲\n',
+      'utf8'
+    );
+
+    const target = memory.readEntries(dir)[0];
+    const removed = memory.removeEntry(dir, target.id);
+    assert.equal(removed.ok, true);
+    assert.match(removed.removedText, /称呼我为阿哲/);
+
+    const restored = memory.importEntries(dir, [removed.removedText]);
+    assert.equal(restored.ok, true);
+    assert.equal(restored.added, 1);
+    assert.equal(memory.readEntries(dir).length, 1);
+  });
+});
+
+test('编辑单条：保留日期与类型，只换正文', () => {
+  withWorkspace((dir) => {
+    const petDir = path.join(dir, '.pet');
+    fs.mkdirSync(petDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(petDir, 'memory.log'),
+      '- [2026-11-09] (偏好) 称呼我为阿哲\n- [2026-11-08] (习惯) 回答不超过三句\n',
+      'utf8'
+    );
+
+    const target = memory.readEntries(dir).find((e) => e.text === '称呼我为阿哲');
+    const result = memory.updateEntry(dir, target.id, '叫我阿哲就行');
+
+    assert.equal(result.ok, true);
+    const entries = memory.readEntries(dir);
+    assert.equal(entries.length, 2);
+    const updated = entries.find((e) => e.text === '叫我阿哲就行');
+    assert.equal(updated.at, '2026-11-09');
+    assert.equal(updated.kind, '偏好');
+    assert.equal(entries.some((e) => e.text === '称呼我为阿哲'), false);
+  });
+});
+
+test('编辑单条：空正文被拒绝', () => {
+  withWorkspace((dir) => {
+    const petDir = path.join(dir, '.pet');
+    fs.mkdirSync(petDir, { recursive: true });
+    fs.writeFileSync(path.join(petDir, 'memory.log'), '- [2026-11-09] (偏好) 称呼我为阿哲\n', 'utf8');
+
+    const target = memory.readEntries(dir)[0];
+    const result = memory.updateEntry(dir, target.id, '   ');
+    assert.equal(result.ok, false);
+    assert.match(result.message, /不能为空/);
+  });
+});
+
+test('导入记忆：按日期+类型+正文去重，不覆盖已有', () => {
+  withWorkspace((dir) => {
+    const petDir = path.join(dir, '.pet');
+    fs.mkdirSync(petDir, { recursive: true });
+    fs.writeFileSync(path.join(petDir, 'memory.log'), '- [2026-11-09] (偏好) 称呼我为阿哲\n', 'utf8');
+
+    const result = memory.importEntries(dir, [
+      { at: '2026-11-09', kind: '偏好', text: '称呼我为阿哲' },
+      { at: '2026-11-07', kind: '习惯', text: '回答不超过三句' },
+      '这个字符串不是标准格式',
+    ]);
+
+    assert.equal(result.ok, true);
+    // 重复的那条不加，非标准字符串被忽略
+    assert.equal(result.added, 1);
+    assert.equal(memory.readEntries(dir).length, 2);
+  });
+});
+
+test('导出条目只包含 at/kind/text', () => {
+  withWorkspace((dir) => {
+    const petDir = path.join(dir, '.pet');
+    fs.mkdirSync(petDir, { recursive: true });
+    fs.writeFileSync(path.join(petDir, 'memory.log'), '- [2026-11-09] (偏好) 称呼我为阿哲\n', 'utf8');
+
+    const data = memory.exportEntries(dir);
+    assert.equal(data.version, 1);
+    assert.equal(data.entries.length, 1);
+    assert.deepEqual(Object.keys(data.entries[0]).sort(), ['at', 'kind', 'text']);
+  });
+});

@@ -223,6 +223,7 @@ function removeEntry(wsDir, id) {
 
   const kept = [];
   let removed = 0;
+  let removedText = '';
 
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -233,6 +234,7 @@ function removeEntry(wsDir, id) {
     const parsed = parseEntries(trimmed);
     if (parsed.length && idOf(parsed[0]) === target) {
       removed += 1;
+      if (!removedText) removedText = trimmed;
       continue;
     }
     kept.push(line);
@@ -245,7 +247,108 @@ function removeEntry(wsDir, id) {
   persona.writeAtomic(file, `${kept.join('\n')}\n`);
   sync(wsDir);
 
-  return { ok: true, removed, memory: status(wsDir) };
+  return { ok: true, removed, removedText, memory: status(wsDir) };
+}
+
+/**
+ * 编辑单条：保留原来的日期和类型，只替换正文。
+ */
+function updateEntry(wsDir, id, text) {
+  const target = String(id || '').trim();
+  const body = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!target) return { ok: false, message: '没有指定条目' };
+  if (!body) return { ok: false, message: '内容不能为空' };
+
+  const file = logPath(wsDir);
+  let raw = '';
+  try {
+    raw = persona.readText(file);
+  } catch {
+    raw = '';
+  }
+  if (!raw) return { ok: false, message: '还没有记忆' };
+
+  const kept = [];
+  let updated = 0;
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      kept.push(line);
+      continue;
+    }
+    const parsed = parseEntries(trimmed);
+    if (parsed.length && idOf(parsed[0]) === target) {
+      const e = parsed[0];
+      kept.push(`- [${e.at}] (${e.kind}) ${body}`);
+      updated += 1;
+      continue;
+    }
+    kept.push(line);
+  }
+
+  if (!updated) return { ok: false, message: '这条已经不在日志里了' };
+
+  while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  persona.writeAtomic(file, `${kept.join('\n')}\n`);
+  sync(wsDir);
+
+  return { ok: true, updated, memory: status(wsDir) };
+}
+
+/**
+ * 导入记忆：接受字符串行或 { at, kind, text }，按日期+类型+正文去重。
+ * 只追加，不覆盖已有条目。
+ */
+function importEntries(wsDir, entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const existing = new Set(readEntries(wsDir).map((e) => `${e.at}|${e.kind}|${e.text}`));
+  const lines = [];
+  let added = 0;
+
+  for (const item of list) {
+    let at = '';
+    let kind = '事实';
+    let text = '';
+
+    if (typeof item === 'string') {
+      const parsed = parseEntries(item.startsWith('-') ? item : `- ${item}`);
+      if (!parsed.length) continue;
+      ({ at, kind, text } = parsed[0]);
+    } else if (item && typeof item === 'object') {
+      at = String(item.at || new Date().toISOString().slice(0, 10)).slice(0, 32);
+      kind = String(item.kind || '事实').slice(0, 8);
+      text = String(item.text || '').trim().slice(0, 300);
+    } else {
+      continue;
+    }
+
+    if (!text) continue;
+    const key = `${at}|${kind}|${text}`;
+    if (existing.has(key)) continue;
+    existing.add(key);
+    lines.push(`- [${at}] (${kind}) ${text}`);
+    added += 1;
+    if (added >= 200) break;
+  }
+
+  if (!lines.length) return { ok: true, added: 0, memory: status(wsDir) };
+
+  const dir = persona.petDir(wsDir);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(logPath(wsDir), `${lines.join('\n')}\n`, { mode: 0o600 });
+  sync(wsDir);
+
+  return { ok: true, added, memory: status(wsDir) };
+}
+
+/** 导出用：只给条目，不带 AGENTS 块和路径。 */
+function exportEntries(wsDir) {
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries: readEntries(wsDir).map((e) => ({ at: e.at, kind: e.kind, text: e.text })),
+  };
 }
 
 function status(wsDir) {
@@ -288,5 +391,8 @@ module.exports = {
   clear,
   append,
   removeEntry,
+  updateEntry,
+  importEntries,
+  exportEntries,
   status,
 };

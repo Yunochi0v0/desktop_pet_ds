@@ -40,6 +40,7 @@ const workspaces = require('./workspaces');
 const guide = require('./guide');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
+const stats = require('./stats');
 
 const HALL_HTML = path.join(__dirname, 'index.html');
 const HALL_PRELOAD = path.join(__dirname, 'preload.js');
@@ -123,6 +124,7 @@ let config = {
   dshBin: '',
   workspaceDir: '',
   windowBounds: null,
+  notifyMode: 'all',
 };
 let dshStatus = 'unconfigured'; // unconfigured | loading | ready | error
 let dshMessage = '';
@@ -146,6 +148,20 @@ let lastNotifyAt = 0;
 
 // dsh --version 只查一次；换路径时清空
 let dshVersionCache = null;
+
+// DSH 启动耗时（诊断用）：从拉起进程到页面加载完成
+let dshStartAt = 0;
+let dshStartMs = 0;
+
+// 陪伴统计：按天聚合，60 秒一个 tick
+let hallStats = stats.blank();
+let statsFile = '';
+let statsSaveTimer = null;
+let statsTickTimer = null;
+let lastActiveTickAt = 0;
+let focusStartedAt = 0;
+// 手动切场景后的一段时间内不被空闲判定覆盖
+let manualStateUntil = 0;
 
 let state = 'work'; // work | eat | sleep
 let lastSubmitAt = 0;
@@ -188,6 +204,9 @@ function loadConfig() {
       if (typeof c.autoStart === 'boolean') config.autoStart = c.autoStart;
       if (typeof c.dshBin === 'string') config.dshBin = c.dshBin.trim();
       if (typeof c.workspaceDir === 'string') config.workspaceDir = c.workspaceDir.trim();
+      if (c.notifyMode === 'all' || c.notifyMode === 'bubble' || c.notifyMode === 'off') {
+        config.notifyMode = c.notifyMode;
+      }
       if (c.windowBounds && typeof c.windowBounds === 'object') {
         const b = c.windowBounds;
         const nums = [b.x, b.y, b.width, b.height];
@@ -212,6 +231,7 @@ function saveConfig() {
       dshBin: config.dshBin,
       workspaceDir: config.workspaceDir,
       windowBounds: config.windowBounds,
+      notifyMode: config.notifyMode,
     };
     fs.writeFileSync(configPath(), JSON.stringify(out, null, 2), 'utf8');
   } catch (err) {
@@ -231,6 +251,27 @@ function defaultWorkspaceDir() {
 
 function resolveWorkspaceDir() {
   return config.workspaceDir || defaultWorkspaceDir();
+}
+
+/**
+ * 用户自己的台词写在 <workspace>/.pet/quotes.json，结构：
+ *   { "work": ["..."], "eat": ["..."], "sleep": ["..."], "any": ["..."] }
+ * 只收字符串，限长限量；一份坏文件不该让台词系统整体失效。
+ */
+function sanitizeQuotes(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const groups = ['work', 'eat', 'sleep', 'any'];
+  const out = {};
+  for (const key of groups) {
+    const list = Array.isArray(raw[key]) ? raw[key] : [];
+    out[key] = list
+      .filter((v) => typeof v === 'string')
+      .map((v) => v.trim().slice(0, 80))
+      .filter(Boolean)
+      .slice(0, 60);
+  }
+  const total = groups.reduce((n, key) => n + out[key].length, 0);
+  return total ? out : null;
 }
 
 // DSH 的工作区注册表。人格只能落在一个目录里，把机器上别的工作区也读出来，
@@ -482,6 +523,7 @@ function ensureDshServer() {
   }
 
   dshStarting = true;
+  dshStartAt = Date.now();
   setDshStatus('loading', '正在启动 DSH…');
   console.log('[Hall] 启动 DSH：' + bin);
 
@@ -680,6 +722,10 @@ function createDshView() {
   }
 
   dshView.webContents.on('did-finish-load', () => {
+    if (dshStartAt) {
+      dshStartMs = Date.now() - dshStartAt;
+      dshStartAt = 0;
+    }
     setDshStatus('ready');
     applyDshBounds();
     if (dshViewHidden) return;
@@ -746,6 +792,9 @@ function enterWork() {
 
 function onSubmit() {
   lastSubmitAt = Date.now();
+  manualStateUntil = 0;
+  hallStats = stats.addSubmit(hallStats, new Date());
+  scheduleStatsSave();
 
   // 锁屏/休眠期间不该被输入吵醒，等解锁再恢复
   if (suspended) return;
@@ -773,6 +822,7 @@ function onDshBusy(busy) {
 
   if (busy) {
     busyStartedAt = Date.now();
+    manualStateUntil = 0;
     // 有真实生成信号：等价于一次提交，但保留 10 秒的视觉节奏
     lastSubmitAt = Date.now();
     if (state !== 'work') {
@@ -804,19 +854,28 @@ const NOTIFY_COOLDOWN_MS = 30 * 1000;
 
 function notifyDone(busyFor) {
   if (busyFor < NOTIFY_MIN_BUSY_MS) return;
+  if (config.notifyMode === 'off') return;
   if (!hallWindow || hallWindow.isDestroyed()) return;
   if (hallWindow.isFocused() && hallWindow.isVisible()) return;
   if (Date.now() - lastNotifyAt < NOTIFY_COOLDOWN_MS) return;
   lastNotifyAt = Date.now();
 
+  const long = busyFor >= 2 * 60 * 1000;
+  const text = long
+    ? `答完了，这次跑了 ${Math.max(1, Math.round(busyFor / 60000))} 分钟。`
+    : '答完了，回来看看。';
+
   // 窗口内提示始终发：用户可能只是把工作台放在另一块屏幕上
-  send('hall:notify', { text: '答完了，回来看看。', ms: 5000 });
+  send('hall:notify', { text, ms: 5000, focus: true });
+
+  // 只留气泡时，不再走系统通知
+  if (config.notifyMode === 'bubble') return;
 
   try {
     if (!Notification.isSupported()) return;
     const note = new Notification({
       title: 'Prompt Pet',
-      body: 'DSH 已经答完了，点这里回到工作台。',
+      body: text + '点这里回到工作台。',
     });
     note.on('click', () => {
       if (!hallWindow || hallWindow.isDestroyed()) return;
@@ -827,6 +886,42 @@ function notifyDone(busyFor) {
   } catch (err) {
     console.warn('[Hall] 系统通知发送失败：' + err.message);
   }
+}
+
+// -----------------------------------------------------------------------------
+// 陪伴统计
+//
+// 口径：窗口可见 + 最近 5 分钟内有提交或生成，才计入「陪伴时长」。
+// 每 60 秒累计一次实际经过的时间，挂机不计；最长专注在离开 work 态时结算。
+// -----------------------------------------------------------------------------
+const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
+
+function scheduleStatsSave() {
+  if (statsSaveTimer) return;
+  statsSaveTimer = setTimeout(() => {
+    statsSaveTimer = null;
+    if (statsFile) hallStats = stats.save(statsFile, hallStats);
+  }, 5000);
+  if (typeof statsSaveTimer.unref === 'function') statsSaveTimer.unref();
+}
+
+function tickStats() {
+  const now = Date.now();
+  const elapsed = Math.max(0, Math.min(now - lastActiveTickAt, 90 * 1000));
+  lastActiveTickAt = now;
+
+  if (!statsFile) return;
+  if (!hallWindow || hallWindow.isDestroyed() || !hallWindow.isVisible()) return;
+
+  const recentlyActive = dshBusy || (lastSubmitAt > 0 && now - lastSubmitAt < ACTIVE_WINDOW_MS);
+  if (!recentlyActive) return;
+
+  hallStats = stats.addActive(hallStats, elapsed, new Date(now));
+  scheduleStatsSave();
+}
+
+function statsSnapshot() {
+  return stats.summarize(hallStats, new Date());
 }
 
 function scheduleIdleExit(delay = WORK_HOLD_MS) {
@@ -849,6 +944,12 @@ function tickIdleExit() {
 
   // 锁屏/休眠中：等解锁事件回来再重新排
   if (suspended) return;
+
+  // 用户用快捷键手动切了场景：20 分钟内不自动覆盖
+  if (Date.now() < manualStateUntil) {
+    idleTimer = setTimeout(tickIdleExit, 30 * 1000);
+    return;
+  }
 
   if (dshBusy) {
     const busyFor = Date.now() - lastSubmitAt;
@@ -892,7 +993,15 @@ function pickRestState() {
 
 function setState(next) {
   if (state === next) return;
+
+  if (state === 'work' && focusStartedAt) {
+    hallStats = stats.addFocus(hallStats, Date.now() - focusStartedAt, new Date());
+    focusStartedAt = 0;
+    scheduleStatsSave();
+  }
+
   state = next;
+  if (state === 'work') focusStartedAt = Date.now();
   clearTimeout(workTimer);
   clearTimeout(idleTimer);
   console.log('[Hall] 状态切换 → ' + state);
@@ -1350,6 +1459,17 @@ function registerIpc() {
         dshVersionCache = { bin, version };
       }
 
+      let cookieCount = null;
+      try {
+        if (dshView && !dshView.webContents.isDestroyed()) {
+          const origin = config.dshUrl ? { url: config.dshUrl } : {};
+          const list = await dshView.webContents.session.cookies.get(origin);
+          cookieCount = Array.isArray(list) ? list.length : null;
+        }
+      } catch {
+        cookieCount = null;
+      }
+
       return diagnostics.build({
         dshBin: bin,
         configuredDshBin: config.dshBin,
@@ -1366,6 +1486,8 @@ function registerIpc() {
         workspaceDir: resolveWorkspaceDir(),
         appVersion: appRef ? appRef.getVersion() : '',
         electronVersion: process.versions.electron,
+        dshStartMs,
+        cookieCount,
       });
     } catch (err) {
       return { ok: false, message: err.message };
@@ -1589,12 +1711,154 @@ function registerIpc() {
     }
   });
 
+  // ---- 陪伴统计 / 场景 / 提醒 / 台词 ----
+
+  ipcMain.handle('hall:focus-window', () => {
+    if (hallWindow && !hallWindow.isDestroyed()) {
+      hallWindow.show();
+      hallWindow.focus();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('hall:stats', () => {
+    try {
+      return { ok: true, ...statsSnapshot() };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:set-state', (_event, next) => {
+    if (!['work', 'eat', 'sleep'].includes(next)) {
+      return { ok: false, message: '未知场景' };
+    }
+    // 手动切场景：20 分钟内不让空闲判定覆盖；下一次提交会自动解除
+    manualStateUntil = Date.now() + 20 * 60 * 1000;
+    clearTimeout(workTimer);
+    clearTimeout(idleTimer);
+    setState(next);
+    if (next === 'work') scheduleIdleExit(20 * 60 * 1000);
+    return { ok: true, state };
+  });
+
+  ipcMain.handle('hall:get-notify-mode', () => ({
+    ok: true,
+    mode: config.notifyMode,
+  }));
+
+  ipcMain.handle('hall:set-notify-mode', (_event, mode) => {
+    if (!['all', 'bubble', 'off'].includes(mode)) {
+      return { ok: false, message: '未知提醒模式' };
+    }
+    config.notifyMode = mode;
+    saveConfig();
+    return { ok: true, mode };
+  });
+
+  ipcMain.handle('hall:quotes', () => {
+    try {
+      const file = path.join(resolveWorkspaceDir(), '.pet', 'quotes.json');
+      if (!fs.existsSync(file)) return { ok: true, quotes: null };
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return { ok: true, quotes: sanitizeQuotes(raw) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:open-log', async () => {
+    try {
+      const file = logger.streamPath();
+      if (!file) return { ok: false, message: '还没有日志' };
+      const err = await shell.openPath(file);
+      return err ? { ok: false, message: err } : { ok: true };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
   ipcMain.handle('hall:memory-remove', (_event, payload) => {
     try {
       const id = payload && typeof payload.id === 'string' ? payload.id : '';
       const res = memory.removeEntry(resolveWorkspaceDir(), id);
       if (!res.ok) return { ok: false, message: res.message };
-      return { ok: true, removed: res.removed, memory: res.memory };
+      return {
+        ok: true,
+        removed: res.removed,
+        removedText: res.removedText,
+        memory: res.memory,
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:memory-update', (_event, payload) => {
+    try {
+      const id = payload && typeof payload.id === 'string' ? payload.id : '';
+      const text = payload && typeof payload.text === 'string' ? payload.text : '';
+      const res = memory.updateEntry(resolveWorkspaceDir(), id, text);
+      if (!res.ok) return { ok: false, message: res.message };
+      return { ok: true, memory: res.memory };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:memory-undo', (_event, payload) => {
+    try {
+      const line = payload && typeof payload.line === 'string' ? payload.line : '';
+      if (!line) return { ok: false, message: '没有可撤销的条目' };
+      const res = memory.importEntries(resolveWorkspaceDir(), [line]);
+      return { ok: true, added: res.added, memory: res.memory };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:memory-export', async () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const data = memory.exportEntries(wsDir);
+      if (!data.entries.length) return { ok: false, message: '还没有可导出的记忆' };
+      const stamp = new Date().toISOString().slice(0, 10);
+      const res = await dialog.showSaveDialog(hallWindow || undefined, {
+        title: '导出记忆',
+        defaultPath: path.join(appRef.getPath('downloads'), `prompt-pet-memory-${stamp}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+      const body = JSON.stringify({ ...data, workspace: wsDir }, null, 2);
+      fs.writeFileSync(res.filePath, `${body}\n`, { mode: 0o600 });
+      return { ok: true, path: res.filePath, count: data.entries.length };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:memory-import', async () => {
+    try {
+      const res = await dialog.showOpenDialog(hallWindow || undefined, {
+        title: '导入记忆',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+
+      let raw;
+      try {
+        raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+      } catch (err) {
+        return { ok: false, message: '不是有效的 JSON：' + err.message };
+      }
+      const list = Array.isArray(raw)
+        ? raw
+        : (raw && Array.isArray(raw.entries) ? raw.entries : []);
+      if (!list.length) return { ok: false, message: '文件里没有记忆条目' };
+
+      const out = memory.importEntries(resolveWorkspaceDir(), list);
+      return { ok: true, added: out.added, memory: out.memory };
     } catch (err) {
       return { ok: false, message: err.message };
     }
@@ -1698,6 +1962,14 @@ function init(opts) {
   loadConfig();
   registerIpc();
 
+  statsFile = path.join(appRef.getPath('userData'), 'hall-stats.json');
+  hallStats = stats.load(statsFile);
+  lastActiveTickAt = Date.now();
+  if (!statsTickTimer) {
+    statsTickTimer = setInterval(tickStats, 60 * 1000);
+    if (typeof statsTickTimer.unref === 'function') statsTickTimer.unref();
+  }
+
   // 模型往 memory.log 追加后，最多一分钟回写到 AGENTS，下一个会话就生效
   if (!memoryTimer) {
     memoryTimer = setInterval(() => {
@@ -1717,6 +1989,12 @@ function init(opts) {
 }
 
 function dispose() {
+  clearInterval(statsTickTimer);
+  statsTickTimer = null;
+  clearTimeout(statsSaveTimer);
+  statsSaveTimer = null;
+  if (statsFile) hallStats = stats.save(statsFile, hallStats);
+
   clearInterval(memoryTimer);
   memoryTimer = null;
   clearInterval(idlePollTimer);
