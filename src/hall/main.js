@@ -43,6 +43,11 @@ const DSH_PROBE = path.join(__dirname, 'dsh-probe.js');
 
 const WORK_DELAY_MS = 10 * 1000;      // 提交后 10 秒仍在进行 → 工作态
 const WORK_HOLD_MS = 60 * 1000;       // 无新提交 60 秒 → 退出工作态
+// 生成信号（停止按钮）最长可信多久。一次生成正常不会跑这么久；
+// 超过就说明探针丢了 busy=false，必须自愈，否则会永远停在「工作中」。
+const DSH_BUSY_MAX_MS = 12 * 60 * 1000;
+// 空闲判定被推迟时的重查间隔
+const IDLE_RECHECK_MS = 15 * 1000;
 const DEFAULT_DSH_URL = '';
 const DSH_START_TIMEOUT_MS = 90 * 1000;
 
@@ -627,6 +632,10 @@ function createDshView() {
 
   setDshStatus('loading');
 
+  // 新视图会重新注入探针，busy 信号从干净的 false 起算。
+  // 不清的话，旧视图最后一刻的 busy=true 会一直挂在新视图头上。
+  dshBusy = false;
+
   dshView = new WebContentsView({
     webPreferences: {
       // 探针只做观察：读 DOM、转发事件，不注入脚本到页面主世界
@@ -753,10 +762,14 @@ function onDshBusy(busy) {
   if (busy) {
     // 有真实生成信号：等价于一次提交，但保留 10 秒的视觉节奏
     lastSubmitAt = Date.now();
-    clearTimeout(idleTimer);
     if (state !== 'work') {
+      clearTimeout(idleTimer);
       clearTimeout(workTimer);
       workTimer = setTimeout(enterWork, WORK_DELAY_MS);
+    } else {
+      // 已经在 work 态：必须保持自愈轮询在跑。
+      // 只 clear 不重排的话，一旦 busy=false 丢失就永远出不去。
+      scheduleIdleExit(IDLE_RECHECK_MS);
     }
     return;
   }
@@ -766,14 +779,47 @@ function onDshBusy(busy) {
   if (state === 'work') scheduleIdleExit();
 }
 
-function scheduleIdleExit() {
+function scheduleIdleExit(delay = WORK_HOLD_MS) {
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => {
-    // 生成中 / 锁屏中不切状态
-    if (dshBusy || suspended) return;
-    if (Date.now() - lastSubmitAt < WORK_HOLD_MS - 2000) return;
-    setState(pickRestState());
-  }, WORK_HOLD_MS);
+  idleTimer = setTimeout(tickIdleExit, delay);
+}
+
+/**
+ * 空闲判定。
+ *
+ * 以前这里是一个「一次性」定时器：回调里只要遇到 busy 就直接 return，
+ * 不再重排。一旦探针的 busy=false 丢了（视图重建、渲染进程挂掉重连），
+ * state 就永久停在 work —— 用户会看到「DSH 明明没在干活，大厅还在播工作」。
+ *
+ * 现在改成自愈轮询：任何一条 guard 命中都只是推迟，而不是终止；
+ * busy 持续过久还会被判为失效信号。
+ */
+function tickIdleExit() {
+  idleTimer = null;
+
+  // 锁屏/休眠中：等解锁事件回来再重新排
+  if (suspended) return;
+
+  if (dshBusy) {
+    const busyFor = Date.now() - lastSubmitAt;
+    if (busyFor > DSH_BUSY_MAX_MS) {
+      console.log('[Hall] 生成信号已持续 ' + Math.round(busyFor / 60000) + ' 分钟，判定为失效，恢复空闲计时');
+      dshBusy = false;
+      lastSubmitAt = Date.now() - WORK_HOLD_MS;
+    } else {
+      idleTimer = setTimeout(tickIdleExit, IDLE_RECHECK_MS);
+      return;
+    }
+  }
+
+  if (state !== 'work') return;
+
+  if (Date.now() - lastSubmitAt < WORK_HOLD_MS - 2000) {
+    idleTimer = setTimeout(tickIdleExit, 5 * 1000);
+    return;
+  }
+
+  setState(pickRestState());
 }
 
 function pickRestState() {
@@ -787,7 +833,9 @@ function pickRestState() {
   }
   return lifecycle.pickRestState({
     hour: now.getHours() + now.getMinutes() / 60,
-    idleMs: Date.now() - lastSubmitAt,
+    // lastSubmitAt 为 0 表示「这次启动还没有任何提交」，不能拿它当空闲起点，
+    // 否则 Date.now() - 0 等于 56 年，会直接判成睡了。
+    idleMs: lastSubmitAt > 0 ? Date.now() - lastSubmitAt : 0,
     systemIdleMs,
   });
 }
@@ -1022,12 +1070,16 @@ function open() {
   // 又回来了：取消即将执行的停服，DSH 进程原样复用
   cancelDshIdleStop();
 
-  // 人刚坐下来，先按「正在工作」显示，并把空闲计时的起点重置到现在。
-  // 少了这一步，state 会永远停在初始的 work —— 因为没有任何事件
-  // 去启动 idleTimer，人放下电脑一小时画面也不变。
+  // 打开大厅：只有「最近确实有活动」才显示工作态。
+  // 以前这里无条件把 lastSubmitAt 刷成现在，等于打开就假装在干活——
+  // 用户什么都没做时，大厅会白播一分钟工作画面。
   if (state === 'work') {
-    lastSubmitAt = Date.now();
-    scheduleIdleExit();
+    const hadRecentActivity = lastSubmitAt > 0 && Date.now() - lastSubmitAt < WORK_HOLD_MS;
+    if (hadRecentActivity) {
+      scheduleIdleExit();
+    } else {
+      setState(pickRestState());
+    }
   }
 
   const pet = getPetWindow();
