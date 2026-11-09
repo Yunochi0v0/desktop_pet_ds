@@ -84,14 +84,22 @@ contextBridge.exposeInMainWorld('hallAPI', {
   },
 
   /**
-   * 把人格系统迁入另一个工作区并切过去。
+   * 把某个工作区的人格系统搬到另一个工作区。
    * mode: 'copy' 源保留 / 'move' 搬走后清空源
+   * options.from 源工作区（默认当前）；options.activate 迁完是否切过去
    */
-  migratePersona(target, mode) {
+  migratePersona(target, mode, options = {}) {
     return ipcRenderer.invoke('hall:migrate-persona', {
       path: String(target || ''),
       mode: mode === 'move' ? 'move' : 'copy',
+      from: options.from || '',
+      activate: options.activate !== false,
     });
+  },
+
+  /** 清空某个工作区的人格与记忆，台词保留 */
+  clearWorkspace(target) {
+    return ipcRenderer.invoke('hall:clear-workspace', { path: String(target || '') });
   },
 
   // ---- 记忆 ----

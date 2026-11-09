@@ -577,42 +577,72 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
 .ws-tag.on { border-color: rgba(94,234,212,0.4); color: #5eead4; }
 .ws-more { color: #7b8fa6; }
 
-/* 迁入：行尾小按钮 + 展开后的确认条 */
-.ws-migrate {
-  flex: 0 0 auto; margin-left: 2px;
-  font: inherit; font-size: 9.5px; line-height: 1.4;
-  padding: 1px 7px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(255,255,255,0.14);
-  background: transparent; color: #7b8fa6;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
-}
-.ws-migrate:hover {
-  color: #5eead4; border-color: rgba(94,234,212,0.45);
-  background: rgba(94,234,212,0.08);
-}
-.ws-item.confirming {
-  flex-wrap: wrap; align-items: center; gap: 6px;
-  background: rgba(94,234,212,0.06);
-  cursor: default;
-}
-.ws-item.confirming:hover { background: rgba(94,234,212,0.06); }
-.ws-confirm-text {
-  flex: 1 1 100%;
-  font-size: 10px; color: #c7d7ea;
+/* 工作区行：父目录小字、状态标签、选中态 */
+.ws-parent {
+  flex: 0 1 auto; min-width: 0; max-width: 34%;
+  font-size: 9px; color: #5f7288;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.ws-mode {
+.ws-tags { flex: 0 0 auto; display: flex; gap: 4px; }
+.ws-tag.empty { border-style: dashed; color: #5f7288; }
+.ws-item.selected {
+  background: rgba(94,234,212,0.12);
+  box-shadow: inset 0 0 0 1px rgba(94,234,212,0.35);
+  color: #dbe8f6;
+}
+
+/* 选中工作区后的操作条 */
+.ws-actions {
+  margin: -6px 0 12px; padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(94,234,212,0.05);
+  border: 1px solid rgba(94,234,212,0.18);
+}
+.ws-actions-head {
+  display: flex; align-items: baseline; gap: 8px;
+  margin-bottom: 3px;
+}
+.ws-actions-title { font-size: 11px; color: #dbe8f6; }
+.ws-actions-path {
+  flex: 1 1 auto; min-width: 0; text-align: right;
+  font-size: 9px; color: #5f7288;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-actions-note { font-size: 9.5px; color: #7b8fa6; margin-bottom: 7px; }
+.ws-actions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.ws-act {
   flex: 1 1 0; min-width: 0;
-  font: inherit; font-size: 9.5px; padding: 4px 0;
+  font: inherit; font-size: 9.5px; padding: 5px 0;
   border-radius: 6px; cursor: pointer;
   border: 1px solid rgba(255,255,255,0.12);
   background: rgba(255,255,255,0.04); color: #93a3ba;
   transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
-.ws-mode:hover { color: #5eead4; border-color: rgba(94,234,212,0.4); }
-.ws-mode.danger:hover { color: #fca5a5; border-color: rgba(252,165,165,0.45); background: rgba(252,165,165,0.08); }
-.ws-mode.ghost { flex: 0 0 auto; padding-left: 8px; padding-right: 8px; }
-.ws-mode:disabled { opacity: 0.5; cursor: default; }
+.ws-act:hover:not(:disabled) { color: #5eead4; border-color: rgba(94,234,212,0.4); }
+.ws-act.danger:hover:not(:disabled) {
+  color: #fca5a5; border-color: rgba(252,165,165,0.45);
+  background: rgba(252,165,165,0.08);
+}
+.ws-act:disabled, .ws-target:disabled { opacity: 0.4; cursor: default; }
+.ws-actions-current {
+  flex: 0 0 auto; font-size: 9.5px; color: #5eead4;
+  padding: 5px 2px;
+}
+.ws-actions-hint { flex: 0 0 auto; font-size: 9.5px; color: #7b8fa6; }
+.ws-target {
+  flex: 0 1 auto; max-width: 100%;
+  font: inherit; font-size: 9.5px; padding: 4px 9px;
+  border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(94,234,212,0.3);
+  background: rgba(94,234,212,0.08); color: #b9e9e1;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s;
+}
+.ws-target:hover:not(:disabled) { border-color: rgba(94,234,212,0.55); }
+.ws-target.ghost {
+  border-color: rgba(255,255,255,0.12);
+  background: transparent; color: #7b8fa6;
+}
 
 .persona-seg {
   display: flex; gap: 6px; margin-top: 10px;

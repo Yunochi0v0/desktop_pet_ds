@@ -135,4 +135,23 @@ function migrate(srcWs, dstWs, options = {}) {
   };
 }
 
-module.exports = { migrate, sameDir };
+/**
+ * 清空一个工作区的人格与记忆：关掉人格、删掉自定义人格与记忆文件，
+ * 台词（.pet/quotes.json）保留，那是用户自己写的内容。
+ */
+function clearWorkspace(wsDir) {
+  if (!wsDir) throw new Error('没有指定工作区');
+
+  persona.disable(wsDir);
+  persona.writeConfig(wsDir, { memory: false });
+  try {
+    fs.rmSync(path.join(persona.petDir(wsDir), 'persona.md'), { force: true });
+  } catch {
+    // 已经不存在就算了
+  }
+  memory.clear(wsDir);
+
+  return { status: persona.status(wsDir), memory: memory.status(wsDir) };
+}
+
+module.exports = { migrate, clearWorkspace, sameDir };

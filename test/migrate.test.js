@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const persona = require('../src/hall/persona');
 const memory = require('../src/hall/memory');
-const { migrate } = require('../src/hall/migrate');
+const { migrate, clearWorkspace } = require('../src/hall/migrate');
 
 function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'pet-migrate-'));
@@ -137,4 +137,25 @@ test('人格关着也能迁：只搬配置、记忆与台词，不写人格块',
     ? fs.readFileSync(path.join(dst, 'AGENTS.md'), 'utf8')
     : '';
   assert.ok(!agents.includes(persona.BEGIN));
+});
+
+test('清空工作区：人格块、自定义人格、记忆都移除，台词保留', () => {
+  const ws = tmp();
+  seed(ws);
+
+  const res = clearWorkspace(ws);
+
+  assert.equal(res.status.level, 'off');
+  assert.equal(res.status.present, false);
+  assert.equal(res.status.custom, false);
+  assert.equal(memory.readEntries(ws).length, 0);
+  assert.equal(fs.existsSync(path.join(ws, '.pet', 'persona.md')), false);
+  assert.equal(fs.existsSync(path.join(ws, '.pet', 'memory.log')), false);
+  assert.ok(fs.existsSync(path.join(ws, '.pet', 'quotes.json')));
+
+  // 文件里只有我们写的块时，移除后整个文件会被删掉
+  const agentsFile = path.join(ws, 'AGENTS.md');
+  const agents = fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, 'utf8') : '';
+  assert.ok(!agents.includes(persona.BEGIN));
+  assert.ok(!agents.includes(persona.MEMORY_BEGIN));
 });

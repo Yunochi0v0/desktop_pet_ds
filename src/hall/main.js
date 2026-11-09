@@ -1594,36 +1594,38 @@ function registerIpc() {
     }
   });
 
+  // 列表里的每个工作区都带上「人格 / 记忆」的现状，界面不用再算一遍
+  function describeWorkspace(dir, current) {
+    const p = persona.status(dir);
+    const m = memory.status(dir);
+    const count = m.count || 0;
+    const parentDir = path.dirname(dir);
+    return {
+      path: dir,
+      label: path.basename(dir) || dir,
+      parent: samePath(parentDir, os.homedir()) ? '~' : path.basename(parentDir) || '/',
+      exists: fs.existsSync(dir),
+      current: samePath(dir, current),
+      persona: p.level,
+      present: p.present,
+      custom: p.custom,
+      memoryOn: !!p.memory,
+      memoryCount: count,
+      empty: p.level === 'off' && !p.present && count === 0,
+    };
+  }
+
   ipcMain.handle('hall:workspaces', () => {
     try {
       const current = resolveWorkspaceDir();
       const list = readDshWorkspaces().map((w) => {
-        const p = persona.status(w.path);
-        const m = memory.status(w.path);
-        return {
-          ...w,
-          current: samePath(w.path, current),
-          persona: p.level,
-          present: p.present,
-          memoryCount: m.count || 0,
-        };
+        const info = describeWorkspace(w.path, current);
+        return { ...w, label: info.label, ...info };
       });
 
       // 手动选过的文件夹可能不在 DSH 列表里，也要能看见它现在是当前项
       if (!list.some((w) => w.current)) {
-        const p = persona.status(current);
-        const m = memory.status(current);
-        list.unshift({
-          id: 'custom',
-          path: current,
-          title: path.basename(current) || current,
-          exists: fs.existsSync(current),
-          current: true,
-          persona: p.level,
-          present: p.present,
-          memoryCount: m.count || 0,
-          extra: true,
-        });
+        list.unshift({ id: 'custom', extra: true, ...describeWorkspace(current, current) });
       }
 
       return { ok: true, current, list };
@@ -1651,9 +1653,7 @@ function registerIpc() {
     }
   });
 
-  // 把人格系统（配置、自定义人格、记忆、台词）迁入另一个工作区，
-  // 迁完直接切过去；copy 保留源，move 清空源。
-  // 只选文件夹，不切换、不迁移；给「迁入到其他文件夹」用
+  // 只选文件夹，不切换、不迁移；给「其他文件夹」目标用
   ipcMain.handle('hall:pick-folder', async () => {
     try {
       const current = resolveWorkspaceDir();
@@ -1670,15 +1670,38 @@ function registerIpc() {
     }
   });
 
+  // 清空某个工作区的人格与记忆（台词保留）
+  ipcMain.handle('hall:clear-workspace', (_event, payload) => {
+    try {
+      const target = payload && typeof payload.path === 'string' ? payload.path.trim() : '';
+      if (!target) return { ok: false, message: '没有选中工作区' };
+      const resolved = path.resolve(target);
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+        return { ok: false, message: '这个文件夹已经不在了' };
+      }
+
+      const res = migrate.clearWorkspace(resolved);
+      return { ok: true, ...res.status, memory: res.memory };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
   ipcMain.handle('hall:migrate-persona', (_event, payload) => {
     try {
       const target = payload && typeof payload.path === 'string' ? payload.path.trim() : '';
+      const from = payload && typeof payload.from === 'string' && payload.from.trim()
+        ? payload.from.trim()
+        : resolveWorkspaceDir();
       const mode = payload && payload.mode === 'move' ? 'move' : 'copy';
+      const activate = !payload || payload.activate !== false;
       if (!target) return { ok: false, message: '没有选中工作区' };
 
-      const res = migrate.migrate(resolveWorkspaceDir(), target, { mode });
-      config.workspaceDir = res.target;
-      saveConfig();
+      const res = migrate.migrate(from, target, { mode });
+      if (activate) {
+        config.workspaceDir = res.target;
+        saveConfig();
+      }
 
       return {
         ok: true,
