@@ -1,0 +1,1471 @@
+// =============================================================================
+// Prompt Pet · Hall（工作台大厅）
+//
+// 职责：
+//   1. 管理大厅窗口（左侧场景占位 + 右侧显示器外壳）
+//   2. 在显示器屏幕区域叠一个 WebContentsView，加载用户自己的 DSH
+//   3. 维护「提交后 10 秒 → 工作态」的状态机（当前用占位视觉，后续换视频）
+//   4. 大厅 ↔ 桌宠 的模式切换
+//
+// 设计约束（来自前几轮实测）：
+//   · DSH 的 Web UI 不能 iframe（SameSite=Strict + Sec-Fetch-Site 拦截）
+//   · 只能用顶层 WebContentsView 加载带 token 的 URL
+//   · WebContentsView 是原生层，会盖住 HTML，所以屏幕区域必须是精确矩形
+// =============================================================================
+
+'use strict';
+
+const {
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  screen,
+  shell,
+  dialog,
+  powerMonitor,
+} = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
+const credentials = require('./credentials');
+const dshLogin = require('./dsh-login');
+const persona = require('./persona');
+const memory = require('./memory');
+const pack = require('./pack');
+const lifecycle = require('./lifecycle');
+const workspaces = require('./workspaces');
+const guide = require('./guide');
+
+const HALL_HTML = path.join(__dirname, 'index.html');
+const HALL_PRELOAD = path.join(__dirname, 'preload.js');
+const DSH_PROBE = path.join(__dirname, 'dsh-probe.js');
+
+const WORK_DELAY_MS = 10 * 1000;      // 提交后 10 秒仍在进行 → 工作态
+const WORK_HOLD_MS = 60 * 1000;       // 无新提交 60 秒 → 退出工作态
+const DEFAULT_DSH_URL = '';
+const DSH_START_TIMEOUT_MS = 90 * 1000;
+
+// 关掉大厅后 DSH 不立刻杀：再打开时能秒进，不用重新等启动。
+// 十分钟还没有人回来，才认为这次真的用完了。
+const DSH_IDLE_STOP_MS = 10 * 60 * 1000;
+
+// 系统级空闲（键鼠无输入）超过这个值，就当人不在电脑前
+const SYSTEM_IDLE_SLEEP_MS = 5 * 60 * 1000;
+const SYSTEM_IDLE_POLL_MS = 30 * 1000;
+
+// 桌面版自带的 CLI 优先；其余是常见安装位置
+const DSH_BIN_CANDIDATES = [
+  '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh',
+  '/usr/local/bin/dsh',
+  '/opt/homebrew/bin/dsh',
+];
+
+let appRef = null;
+let getPetWindow = () => null;
+
+let hallWindow = null;
+let dshView = null;
+let lastBounds = null;
+
+let config = {
+  dshUrl: DEFAULT_DSH_URL,
+  manualDshUrl: DEFAULT_DSH_URL,
+  autoStart: true,
+  dshBin: '',
+  workspaceDir: '',
+  windowBounds: null,
+};
+let dshStatus = 'unconfigured'; // unconfigured | loading | ready | error
+let dshMessage = '';
+
+let dshProc = null;
+let dshStarting = false;
+let dshViewHidden = false;
+const manualStops = new WeakSet();
+
+// 自动重连
+let restartTimer = null;
+let restartAttempt = 0;
+
+// DSH 生命周期与窗口解耦：关窗后延迟停服
+let dshIdleTimer = null;
+
+// 真实生成状态（由 dsh-probe 上报）
+let dshBusy = false;
+
+let state = 'work'; // work | eat | sleep
+let lastSubmitAt = 0;
+let workTimer = null;
+let idleTimer = null;
+let ipcReady = false;
+
+// 系统休眠/锁屏
+let suspended = false;
+let preSuspendState = 'work';
+let idleSleep = false;
+let idlePollTimer = null;
+
+// 窗口位置持久化（防抖）
+let boundsSaveTimer = null;
+
+// 电源事件只注册一次
+let systemEventsReady = false;
+
+// -----------------------------------------------------------------------------
+// 配置
+// -----------------------------------------------------------------------------
+function configPath() {
+  return path.join(appRef.getPath('userData'), 'hall-config.json');
+}
+
+function loadConfig() {
+  try {
+    const p = configPath();
+    if (fs.existsSync(p)) {
+      const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (typeof c.manualDshUrl === 'string') config.manualDshUrl = c.manualDshUrl.trim();
+      // 兼容旧版：老配置里只有 dshUrl，且里面可能躺着一个早已失效的 token。
+      // 带 token 的一律视为自动拉起的临时地址，丢掉。
+      else if (typeof c.dshUrl === 'string') {
+        const legacy = c.dshUrl.trim();
+        config.manualDshUrl = /[?&]token=/.test(legacy) ? '' : legacy;
+      }
+      config.dshUrl = config.manualDshUrl;
+      if (typeof c.autoStart === 'boolean') config.autoStart = c.autoStart;
+      if (typeof c.dshBin === 'string') config.dshBin = c.dshBin.trim();
+      if (typeof c.workspaceDir === 'string') config.workspaceDir = c.workspaceDir.trim();
+      if (c.windowBounds && typeof c.windowBounds === 'object') {
+        const b = c.windowBounds;
+        const nums = [b.x, b.y, b.width, b.height];
+        // 只收四个都是有限数字的，坏数据当作没有，交给默认摆放
+        if (nums.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+          config.windowBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[Hall] 读取配置失败：' + err.message);
+  }
+}
+
+function saveConfig() {
+  try {
+    const out = {
+      // 只存用户手填的地址。自动拉起的 URL 里是每次都会变的 token，
+      // 写进去下次启动就会拿一个死地址去打。
+      manualDshUrl: config.manualDshUrl,
+      autoStart: config.autoStart,
+      dshBin: config.dshBin,
+      workspaceDir: config.workspaceDir,
+      windowBounds: config.windowBounds,
+    };
+    fs.writeFileSync(configPath(), JSON.stringify(out, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[Hall] 保存配置失败：' + err.message);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 人格工作区
+//
+// DSH 只在会话 cwd 逐级向上读 AGENTS.md，所以人格必须落在真实的 workspace 目录里。
+// 没指定时用 DSH 桌面版的默认工作区。
+// -----------------------------------------------------------------------------
+function defaultWorkspaceDir() {
+  return path.join(os.homedir(), 'Documents', 'deepseek-harness', 'default-workspace');
+}
+
+function resolveWorkspaceDir() {
+  return config.workspaceDir || defaultWorkspaceDir();
+}
+
+// DSH 的工作区注册表。人格只能落在一个目录里，把机器上别的工作区也读出来，
+// 是为了让人一眼看清「现在写的是哪一个」，而不是以为它跟着走到处都有。
+function dshWorkspaceFile() {
+  return path.join(os.homedir(), '.dsh', 'storages', 'workspace.json');
+}
+
+function samePath(a, b) {
+  try {
+    return path.resolve(a) === path.resolve(b);
+  } catch {
+    return false;
+  }
+}
+
+function readDshWorkspaces() {
+  return workspaces.list(dshWorkspaceFile());
+}
+
+function isAllowedUrl(raw) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 锁住一个 webContents 的导航。
+ *
+ * 大厅页面自己不允许跳走；DSH 视图只允许在本机服务同源内跳转，
+ * 其余外链交给系统浏览器，避免把工作区页面导航到别处。
+ */
+function lockNavigation(wc, allowedOrigin = null) {
+  wc.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  wc.on('will-navigate', (event, url) => {
+    if (allowedOrigin) {
+      try {
+        if (new URL(url).origin === allowedOrigin) return;
+      } catch {
+        /* 非法 URL 一律拦下 */
+      }
+    } else if (url === wc.getURL()) {
+      return;
+    }
+
+    event.preventDefault();
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 与大厅页面通信
+// -----------------------------------------------------------------------------
+function send(channel, payload) {
+  if (hallWindow && !hallWindow.isDestroyed()) {
+    hallWindow.webContents.send(channel, payload);
+  }
+}
+
+function pushState() {
+  send('hall:state', { state, at: Date.now() });
+}
+
+function pushDshStatus() {
+  send('hall:dsh-status', {
+    status: dshStatus,
+    message: dshMessage,
+    url: config.dshUrl,
+    autoStart: config.autoStart,
+    starting: dshStarting,
+  });
+}
+
+function setDshStatus(status, message = '') {
+  dshStatus = status;
+  dshMessage = message;
+  pushDshStatus();
+}
+
+// -----------------------------------------------------------------------------
+// 凭证
+// -----------------------------------------------------------------------------
+function credentialsPath() {
+  const home = process.env.DSH_HOME && process.env.DSH_HOME.trim()
+    ? process.env.DSH_HOME
+    : path.join(os.homedir(), '.dsh');
+  return path.join(home, '.credentials.yaml');
+}
+
+// -----------------------------------------------------------------------------
+// DSH 服务（自动拉起 `dsh web`）
+//   · 用用户自己的 ~/.dsh 配置，直接复用桌面版登录态
+//   · --port 0 让系统挑空闲端口，避免和已有实例冲突
+//   · 从 stdout 里解析带 token 的地址，填进 WebContentsView
+// -----------------------------------------------------------------------------
+function resolveDshBinary() {
+  if (config.dshBin && fs.existsSync(config.dshBin)) return config.dshBin;
+  for (const p of DSH_BIN_CANDIDATES) {
+    if (fs.existsSync(p)) return p;
+  }
+  const pathEnv = process.env.PATH || '';
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
+    const p = path.join(dir, 'dsh');
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch {}
+  }
+  return '';
+}
+
+function stopDshServer() {
+  cancelRestart();
+  cancelDshIdleStop();
+  if (!dshProc) return;
+  const child = dshProc;
+  dshProc = null;
+  manualStops.add(child);
+
+  // 为什么不是简单的 child.kill()：
+  //   dsh 是个启动器，真正干活的是它拉起来的 node 子进程。
+  //   只杀直接子进程的话，服务照样占着端口活着 —— 我们延长了它的存活时间，
+  //   就更得保证能干净收尾，否则测试跑几轮就攒下一堆孤儿。
+  //   spawn 时用了 detached，子进程自成进程组，这里整组发信号。
+  const killTree = (signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch {
+      // 进程组没了就退回单杀（平台不支持负 pid 时也会走到这里）
+      try {
+        child.kill(signal);
+      } catch {}
+    }
+  };
+
+  try {
+    killTree('SIGTERM');
+  } catch (err) {
+    console.warn('[Hall] 停止 DSH 失败：' + err.message);
+  }
+  const force = setTimeout(() => {
+    killTree('SIGKILL');
+  }, 5000);
+  if (typeof force.unref === 'function') force.unref();
+  child.once('exit', () => clearTimeout(force));
+}
+
+// ---- 自动重连 -------------------------------------------------------------
+// DSH 挂掉时不要停在那里等用户点齿轮：桌宠是常驻程序，用户根本不会盯着
+// 一个关掉的大厅窗口看。按 1/2/4/8/16/30 秒退避重试，连续失败太多次才放弃。
+
+function cancelRestart() {
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
+}
+
+function scheduleRestart() {
+  if (restartTimer) return;
+
+  // 窗口已经关了，就别在后台偷偷起服务；等下次 open 时 ensure 会处理
+  if (!hallWindow || hallWindow.isDestroyed()) return;
+
+  if (lifecycle.shouldGiveUp(restartAttempt)) {
+    setDshStatus('error', 'DSH 反复退出，已停止自动重连。点齿轮手动重试');
+    return;
+  }
+
+  const delay = lifecycle.reconnectDelay(restartAttempt);
+  restartAttempt += 1;
+  const seconds = Math.round(delay / 1000);
+  setDshStatus('error', `DSH 已退出，${seconds} 秒后自动重连（第 ${restartAttempt} 次）`);
+
+  restartTimer = setTimeout(() => {
+    restartTimer = null;
+    if (!hallWindow || hallWindow.isDestroyed()) return;
+    if (!config.autoStart) return;
+    ensureDshServer();
+  }, delay);
+  if (typeof restartTimer.unref === 'function') restartTimer.unref();
+}
+
+// ---- 关窗后延迟停服 -------------------------------------------------------
+// 关掉大厅通常是「先看看别的」，马上又切回来。每次都重启 DSH 要等好几秒，
+// 所以留十分钟。期间重开直接复用同一个进程和同一个 token。
+
+function cancelDshIdleStop() {
+  if (dshIdleTimer) {
+    clearTimeout(dshIdleTimer);
+    dshIdleTimer = null;
+  }
+}
+
+function scheduleDshIdleStop() {
+  cancelDshIdleStop();
+  if (!dshProc) return;
+  dshIdleTimer = setTimeout(() => {
+    dshIdleTimer = null;
+    // 期间又打开了就别停
+    if (hallWindow && !hallWindow.isDestroyed()) return;
+    console.log('[Hall] 大厅已关闭 10 分钟，停止 DSH 服务');
+    stopDshServer();
+    // token 跟着进程一起失效，留着只会让下次加载打到死端口
+    config.dshUrl = '';
+    pushDshStatus();
+  }, DSH_IDLE_STOP_MS);
+  if (typeof dshIdleTimer.unref === 'function') dshIdleTimer.unref();
+}
+
+function ensureDshServer() {
+  // 进程还活着且地址可用：直接复用
+  if (dshProc && config.dshUrl) {
+    createDshView();
+    return;
+  }
+  if (dshStarting) return;
+
+  const bin = resolveDshBinary();
+  if (!bin) {
+    setDshStatus('error', '没找到 dsh 命令，可手动填地址，或在设置里指定 dsh 路径');
+    return;
+  }
+
+  dshStarting = true;
+  setDshStatus('loading', '正在启动 DSH…');
+  console.log('[Hall] 启动 DSH：' + bin);
+
+  let child;
+  try {
+    child = spawn(bin, ['web', '--no-open', '--port', '0'], {
+      cwd: os.homedir(),
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // 自成进程组：dsh 会再拉起 node 子进程，
+      // 停服务时要能整组杀干净（见 stopDshServer 的 killTree）
+      detached: true,
+    });
+  } catch (err) {
+    dshStarting = false;
+    setDshStatus('error', '启动失败：' + err.message);
+    return;
+  }
+
+  dshProc = child;
+  let settled = false;
+
+  const finish = (status, message, url) => {
+    if (settled) return;
+    settled = true;
+    dshStarting = false;
+    clearTimeout(timer);
+
+    if (url) {
+      // 自动拉起的 token 每次都会变，只放内存，不写盘
+      config.dshUrl = url;
+      // 起来了就说明之前的故障已经过去，退避计数归零
+      restartAttempt = 0;
+      console.log('[Hall] DSH 已就绪：' + url.replace(/token=[^&]+/, 'token=***'));
+      createDshView();
+      return;
+    }
+    setDshStatus(status, message);
+  };
+
+  const timer = setTimeout(() => {
+    finish('error', 'DSH 启动超时（90 秒）');
+    stopDshServer();
+  }, DSH_START_TIMEOUT_MS);
+
+  let buffer = '';
+  const onData = (chunk) => {
+    buffer += chunk.toString();
+    const m = buffer.match(/https?:\/\/[^\s"'<>]+/);
+    if (m) finish('ready', '', m[0]);
+  };
+
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+
+  child.on('error', (err) => {
+    finish('error', '启动失败：' + err.message);
+  });
+
+  child.on('exit', (code, signal) => {
+    if (dshProc === child) dshProc = null;
+
+    // 我们主动停的（退出程序、换凭证、关掉自动启动）：不需要任何补救
+    if (manualStops.has(child)) return;
+
+    const how = code != null ? 'code ' + code : 'signal ' + signal;
+
+    // 自动拉起的 token 跟着进程一起失效。不清掉的话，下次 ensureDshServer
+    // 看到「还有 dshUrl」会误以为服务可用，直接把视图指到一个死端口。
+    config.dshUrl = '';
+    dshBusy = false;
+
+    if (!settled) {
+      settled = true;
+      dshStarting = false;
+      clearTimeout(timer);
+    }
+
+    if (!config.autoStart) {
+      setDshStatus('error', `DSH 进程退出（${how}）`);
+      return;
+    }
+
+    console.warn('[Hall] DSH 意外退出（' + how + '），准备重连');
+    scheduleRestart();
+  });
+}
+
+// -----------------------------------------------------------------------------
+// DSH 视图
+// -----------------------------------------------------------------------------
+function destroyDshView() {
+  if (!dshView) return;
+  try {
+    if (hallWindow && !hallWindow.isDestroyed()) {
+      hallWindow.contentView.removeChildView(dshView);
+    }
+  } catch (err) {
+    console.warn('[Hall] 移除 DSH 视图失败：' + err.message);
+  }
+  try {
+    dshView.webContents.close();
+  } catch (err) {
+    console.warn('[Hall] 关闭 DSH 视图失败：' + err.message);
+  }
+  dshView = null;
+}
+
+function applyDshBounds() {
+  if (!dshView || !lastBounds) return;
+  try {
+    dshView.setBounds(lastBounds);
+  } catch (err) {
+    console.warn('[Hall] 设置视图 bounds 失败：' + err.message);
+  }
+}
+
+// DSH 每次启动都会新发一个 dsh-auth-<随机名> cookie，旧的不回收。
+// 攒到几十个以后请求头超过上限，服务端直接回 431，页面就是一张白屏。
+const DSH_COOKIE_PREFIX = 'dsh-auth-';
+
+async function pruneDshCookies(webContents) {
+  try {
+    const ses = webContents.session;
+    const all = await ses.cookies.get({});
+    const stale = all.filter((c) => c.name.startsWith(DSH_COOKIE_PREFIX));
+    if (!stale.length) return;
+    for (const c of stale) {
+      const host = c.domain.startsWith('.') ? c.domain.slice(1) : c.domain;
+      const url = `${c.secure ? 'https' : 'http'}://${host}${c.path || '/'}`;
+      try {
+        await ses.cookies.remove(url, c.name);
+      } catch {
+        /* 单个删不掉不影响其余 */
+      }
+    }
+    console.log(`[Hall] 清理旧 DSH 登录 cookie：${stale.length} 个`);
+  } catch (err) {
+    console.warn('[Hall] 清理 DSH cookie 失败：' + err.message);
+  }
+}
+
+function createDshView() {
+  destroyDshView();
+
+  if (!config.dshUrl) {
+    setDshStatus('unconfigured');
+    return;
+  }
+  if (!isAllowedUrl(config.dshUrl)) {
+    setDshStatus('error', '只支持 http / https 地址');
+    return;
+  }
+
+  setDshStatus('loading');
+
+  dshView = new WebContentsView({
+    webPreferences: {
+      // 探针只做观察：读 DOM、转发事件，不注入脚本到页面主世界
+      preload: DSH_PROBE,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  // DSH 页面只在自己这一侧同源跳转，外链走系统浏览器
+  let dshOrigin = null;
+  try {
+    dshOrigin = new URL(config.dshUrl).origin;
+  } catch {
+    dshOrigin = null;
+  }
+  lockNavigation(dshView.webContents, dshOrigin);
+
+  if (hallWindow && !hallWindow.isDestroyed()) {
+    hallWindow.contentView.addChildView(dshView);
+  }
+  applyDshBounds();
+  if (dshViewHidden) {
+    try {
+      dshView.setVisible(false);
+    } catch {}
+  }
+
+  dshView.webContents.on('did-finish-load', () => {
+    setDshStatus('ready');
+    applyDshBounds();
+    if (dshViewHidden) return;
+    try {
+      dshView.webContents.focus();
+    } catch {}
+  });
+
+  dshView.webContents.on(
+    'did-fail-load',
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame) return;
+      setDshStatus('error', `加载失败 ${errorCode}：${errorDescription}`);
+      destroyDshView();
+    }
+  );
+
+  // 渲染进程崩溃：原生视图不会自己消失，只会停在纯白屏，
+  // 必须重建，否则用户看到的就是「工作台坏了」。
+  dshView.webContents.on('render-process-gone', (_event, details) => {
+    const reason = (details && details.reason) || 'unknown';
+    console.warn('[Hall] DSH 渲染进程退出：' + reason);
+    setDshStatus('error', 'DSH 页面崩溃，正在重连…');
+    destroyDshView();
+    scheduleRestart();
+  });
+
+  // 长时间无响应只记录，不立刻销毁：DSH 前端偶尔会有短暂卡顿，
+  // 误杀会让用户在打字中途丢视图。
+  dshView.webContents.on('unresponsive', () => {
+    console.warn('[Hall] DSH 页面无响应');
+  });
+
+  // 不再用 before-input-event：那个接口拿不到输入法状态，
+  // 中文选词的回车会被误判成提交。现在交给 dsh-probe 判断。
+  // 先清掉历史登录 cookie，否则请求头会一路涨到 431。
+  (async () => {
+    await pruneDshCookies(dshView.webContents);
+    if (!dshView || dshView.webContents.isDestroyed()) return;
+    try {
+      await dshView.webContents.loadURL(config.dshUrl);
+    } catch (err) {
+      setDshStatus('error', '加载失败：' + err.message);
+      destroyDshView();
+    }
+  })();
+}
+
+// -----------------------------------------------------------------------------
+// 状态机
+//   提交 → 10 秒后仍在进行 → work
+//   工作态无新提交 60 秒 → 按时间/空闲切 eat 或 sleep
+//
+// 输入信号现在有两个来源，都在 dsh-probe 里判断：
+//   · submit  用户按回车 / 点了发送按钮
+//   · busy    DSH 真的在生成（发送键变成了「停止生成」）
+// 第二个才是「他真的在做事」的硬证据，第一个只能说明他按了一下。
+// -----------------------------------------------------------------------------
+function enterWork() {
+  if (state === 'work') return;
+  setState('work');
+  scheduleIdleExit();
+}
+
+function onSubmit() {
+  lastSubmitAt = Date.now();
+
+  // 锁屏/休眠期间不该被输入吵醒，等解锁再恢复
+  if (suspended) return;
+
+  if (state === 'work') {
+    scheduleIdleExit();
+    return;
+  }
+
+  clearTimeout(workTimer);
+  workTimer = setTimeout(() => {
+    // 10 秒内有新提交就重来
+    if (Date.now() - lastSubmitAt < WORK_DELAY_MS - 800) return;
+    enterWork();
+  }, WORK_DELAY_MS);
+}
+
+/**
+ * DSH 开始/结束生成。
+ * 生成中就说明人还在，任何「该吃饭了」的判定都要往后推。
+ */
+function onDshBusy(busy) {
+  if (dshBusy === busy) return;
+  dshBusy = busy;
+
+  if (suspended) return;
+
+  if (busy) {
+    // 有真实生成信号：等价于一次提交，但保留 10 秒的视觉节奏
+    lastSubmitAt = Date.now();
+    clearTimeout(idleTimer);
+    if (state !== 'work') {
+      clearTimeout(workTimer);
+      workTimer = setTimeout(enterWork, WORK_DELAY_MS);
+    }
+    return;
+  }
+
+  // 生成结束，从这里开始算空闲
+  lastSubmitAt = Date.now();
+  if (state === 'work') scheduleIdleExit();
+}
+
+function scheduleIdleExit() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    // 生成中 / 锁屏中不切状态
+    if (dshBusy || suspended) return;
+    if (Date.now() - lastSubmitAt < WORK_HOLD_MS - 2000) return;
+    setState(pickRestState());
+  }, WORK_HOLD_MS);
+}
+
+function pickRestState() {
+  const now = new Date();
+  let systemIdleMs = 0;
+  try {
+    // 系统级空闲是「人有没有碰键鼠」，比「有没有提交」更准
+    systemIdleMs = powerMonitor.getSystemIdleTime() * 1000;
+  } catch {
+    /* 个别平台拿不到，按 0 处理 */
+  }
+  return lifecycle.pickRestState({
+    hour: now.getHours() + now.getMinutes() / 60,
+    idleMs: Date.now() - lastSubmitAt,
+    systemIdleMs,
+  });
+}
+
+function setState(next) {
+  if (state === next) return;
+  state = next;
+  clearTimeout(workTimer);
+  clearTimeout(idleTimer);
+  console.log('[Hall] 状态切换 → ' + state);
+  pushState();
+}
+
+// ---- 锁屏 / 休眠 ----
+// 合上盖子回来还显示「在吃饭」很出戏。这里把系统事件接进来：
+// 锁屏和挂起一律算睡，解锁后回到工作态（人刚回来，先看着醒着）。
+
+function enterSystemSleep(reason) {
+  if (suspended) return;
+  suspended = true;
+  if (state !== 'sleep') preSuspendState = state;
+  console.log('[Hall] 系统' + reason + '，切到睡眠');
+  setState('sleep');
+}
+
+function leaveSystemSleep() {
+  if (!suspended) return;
+  suspended = false;
+  idleSleep = false;
+  // 刚回来先醒着，60 秒还不动再按饭点/深夜重新判定
+  lastSubmitAt = Date.now();
+  setState(preSuspendState === 'sleep' ? 'work' : preSuspendState);
+  scheduleIdleExit();
+}
+
+function pollSystemIdle() {
+  if (suspended) return;
+  let idleSec = 0;
+  try {
+    idleSec = powerMonitor.getSystemIdleTime();
+  } catch {
+    return;
+  }
+  const idleMs = idleSec * 1000;
+
+  if (idleMs >= SYSTEM_IDLE_SLEEP_MS) {
+    if (!idleSleep) {
+      idleSleep = true;
+      setState('sleep');
+    }
+    return;
+  }
+
+  // 人回来了（最近 20 秒内有输入）
+  if (idleSleep && idleMs < 20 * 1000) {
+    idleSleep = false;
+    lastSubmitAt = Date.now();
+    setState('work');
+    scheduleIdleExit();
+  }
+}
+
+function initSystemEvents() {
+  if (systemEventsReady) return;
+  systemEventsReady = true;
+  try {
+    powerMonitor.on('lock-screen', () => enterSystemSleep('锁屏'));
+    powerMonitor.on('unlock-screen', () => leaveSystemSleep());
+    powerMonitor.on('suspend', () => enterSystemSleep('休眠'));
+    powerMonitor.on('resume', () => leaveSystemSleep());
+  } catch (err) {
+    console.warn('[Hall] 监听电源事件失败：' + err.message);
+  }
+
+  if (!idlePollTimer) {
+    idlePollTimer = setInterval(pollSystemIdle, SYSTEM_IDLE_POLL_MS);
+    if (typeof idlePollTimer.unref === 'function') idlePollTimer.unref();
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 窗口
+// -----------------------------------------------------------------------------
+function showPet() {
+  const pet = getPetWindow();
+  if (pet && !pet.isDestroyed()) {
+    pet.show();
+  }
+}
+
+function defaultHallBounds() {
+  // 用主屏的工作区（不是整块屏幕）：这样不会被菜单栏和 Dock 压住
+  const { workArea } = screen.getPrimaryDisplay();
+  const width = Math.min(1440, workArea.width - 60);
+  const height = Math.min(900, workArea.height - 60);
+  return {
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+function persistHallBounds() {
+  if (!hallWindow || hallWindow.isDestroyed()) return;
+  // 最小化/最大化时的 bounds 没有参考价值，记下来会导致下次开成奇怪尺寸
+  if (hallWindow.isMinimized() || hallWindow.isMaximized()) return;
+  try {
+    config.windowBounds = hallWindow.getBounds();
+    saveConfig();
+  } catch (err) {
+    console.warn('[Hall] 保存窗口位置失败：' + err.message);
+  }
+}
+
+function schedulePersistBounds() {
+  if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+  // 拖动过程中 move 会连发，等停下来 400ms 再写盘
+  boundsSaveTimer = setTimeout(() => {
+    boundsSaveTimer = null;
+    persistHallBounds();
+  }, 400);
+}
+
+function createHallWindow() {
+  const bounds = lifecycle.resolveWindowBounds(
+    config.windowBounds,
+    screen.getAllDisplays(),
+    defaultHallBounds(),
+    { minWidth: 1080, minHeight: 700 }
+  );
+
+  hallWindow = new BrowserWindow({
+    ...bounds,
+    minWidth: 1080,
+    minHeight: 700,
+    title: 'Prompt Pet · Hall',
+    backgroundColor: '#05070c',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 18, y: 16 },
+    show: false,
+    webPreferences: {
+      preload: HALL_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      // preload 只用 contextBridge + ipcRenderer，不需要 Node，沙箱打开
+      sandbox: true,
+      devTools: true,
+    },
+  });
+
+  // 大厅页面不允许被导航走，新窗口一律拒绝
+  lockNavigation(hallWindow.webContents);
+
+  hallWindow.loadFile(HALL_HTML);
+
+  hallWindow.once('ready-to-show', () => {
+    // 注意：这里不能 center()。居中的话上次保存的位置永远用不上。
+    hallWindow.show();
+    hallWindow.focus();
+    hallWindow.moveTop();
+    pushState();
+    pushDshStatus();
+    if (config.autoStart) {
+      ensureDshServer();
+    } else if (config.manualDshUrl) {
+      config.dshUrl = config.manualDshUrl;
+      createDshView();
+    }
+
+    // 调试：PET_HALL_SHOT=/path.png 时把大厅页面截下来，方便验证布局
+    if (process.env.PET_HALL_SHOT) {
+      setTimeout(async () => {
+        try {
+          const image = await hallWindow.webContents.capturePage();
+          fs.writeFileSync(process.env.PET_HALL_SHOT, image.toPNG());
+          console.log('[Hall] 截图已保存：' + process.env.PET_HALL_SHOT);
+        } catch (err) {
+          console.warn('[Hall] 截图失败：' + err.message);
+        }
+      }, 2200);
+    }
+  });
+
+  hallWindow.webContents.on('did-finish-load', () => {
+    pushState();
+    pushDshStatus();
+  });
+
+  hallWindow.on('resize', () => {
+    // renderer 会通过 ResizeObserver 重发 bounds，这里只做兜底
+    setTimeout(applyDshBounds, 30);
+    schedulePersistBounds();
+  });
+
+  hallWindow.on('move', () => schedulePersistBounds());
+
+  // 用 close 而不是 closed：closed 触发时窗口已经销毁，
+  // getBounds() 拿不到东西，isDestroyed() 也是 true。
+  hallWindow.on('close', () => {
+    clearTimeout(boundsSaveTimer);
+    boundsSaveTimer = null;
+    persistHallBounds();
+  });
+
+  hallWindow.on('closed', () => {
+    clearTimeout(boundsSaveTimer);
+    boundsSaveTimer = null;
+
+    destroyDshView();
+    hallWindow = null;
+    lastBounds = null;
+
+    // 关键改动：不再立刻 stopDshServer()。
+    // 关大厅通常只是想看一眼别的，马上又切回来；
+    // 每次重启 DSH 要等好几秒。交给 10 分钟空闲计时器兜底。
+    scheduleDshIdleStop();
+    showPet();
+  });
+
+  if (process.env.PET_DEBUG) {
+    hallWindow.webContents.openDevTools({ mode: 'detach' });
+  }
+}
+
+function open() {
+  if (hallWindow && !hallWindow.isDestroyed()) {
+    hallWindow.show();
+    hallWindow.focus();
+    return;
+  }
+  // 又回来了：取消即将执行的停服，DSH 进程原样复用
+  cancelDshIdleStop();
+
+  // 人刚坐下来，先按「正在工作」显示，并把空闲计时的起点重置到现在。
+  // 少了这一步，state 会永远停在初始的 work —— 因为没有任何事件
+  // 去启动 idleTimer，人放下电脑一小时画面也不变。
+  if (state === 'work') {
+    lastSubmitAt = Date.now();
+    scheduleIdleExit();
+  }
+
+  const pet = getPetWindow();
+  if (pet && !pet.isDestroyed()) pet.hide();
+  createHallWindow();
+}
+
+function close() {
+  if (hallWindow && !hallWindow.isDestroyed()) {
+    hallWindow.close();
+  }
+}
+
+function toggle() {
+  if (hallWindow && !hallWindow.isDestroyed() && hallWindow.isVisible()) {
+    close();
+  } else {
+    open();
+  }
+}
+
+// -----------------------------------------------------------------------------
+// IPC
+// -----------------------------------------------------------------------------
+function registerIpc() {
+  if (ipcReady) return;
+  ipcReady = true;
+
+  ipcMain.on('hall:set-dsh-bounds', (_event, rect) => {
+    if (!rect || typeof rect !== 'object') return;
+    const { x, y, width, height } = rect;
+    if (![x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n))) return;
+    lastBounds = {
+      x: Math.round(x),
+      y: Math.round(y),
+      width: Math.max(0, Math.round(width)),
+      height: Math.max(0, Math.round(height)),
+    };
+    applyDshBounds();
+  });
+
+  // 来自 dsh-probe.js 的观察结果。只接受当前 DSH 视图发来的消息，
+  // 否则大厅页面（或任何其他 webContents）都能伪造「用户提交了」。
+  ipcMain.on('hall:dsh-event', (event, payload) => {
+    if (!dshView || event.sender !== dshView.webContents) return;
+    if (!payload || typeof payload !== 'object') return;
+
+    if (payload.type === 'submit') {
+      onSubmit();
+      return;
+    }
+    if (payload.type === 'busy') {
+      onDshBusy(Boolean(payload.busy));
+    }
+  });
+
+  ipcMain.handle('hall:get-config', () => ({
+    dshUrl: config.dshUrl,
+    autoStart: config.autoStart,
+    state,
+    busy: dshBusy,
+  }));
+
+  ipcMain.handle('hall:get-onboarding', () => {
+    const file = credentialsPath();
+    const raw = credentials.readText(file);
+    const forced = process.env.PET_HALL_FORCE_ONBOARD === '1';
+    return {
+      needsOnboarding: forced || !credentials.hasUsableCredentials(file),
+      hasApiKey: credentials.hasApiKey(raw),
+      hasAccount: credentials.hasAccountGrant(raw),
+      credentialsPath: file,
+    };
+  });
+
+  ipcMain.handle('hall:save-api-key', (_event, key) => {
+    try {
+      const result = credentials.writeApiKey(credentialsPath(), key);
+      // 自建服务缓存了旧凭证，需要重启才会读到新 key
+      if (config.autoStart) {
+        stopDshServer();
+        config.dshUrl = '';
+        pushDshStatus();
+        setTimeout(() => ensureDshServer(), 500);
+      }
+      return {
+        ok: true,
+        backupPath: result.backupPath,
+        needsRestart: !config.autoStart,
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // 账号登录：走平台 OAuth（PKCE + 本地回调），成功后写 grant 并重启服务
+  let loginRunning = false;
+
+  ipcMain.handle('hall:start-login', async () => {
+    if (loginRunning) return { ok: false, message: '登录已经开始了' };
+
+    const file = credentialsPath();
+    const pushLoginStatus = (payload) => {
+      if (hallWindow && !hallWindow.isDestroyed()) {
+        hallWindow.webContents.send('hall:login-status', payload);
+      }
+    };
+
+    loginRunning = true;
+    try {
+      const result = await dshLogin.authorize({
+        deviceId: credentials.readDeviceId(credentials.readText(file)),
+        locale: 'zh_CN',
+        onStatus: pushLoginStatus,
+        openExternal: (url) => shell.openExternal(url),
+      });
+
+      const saved = credentials.writeAccountGrant(file, {
+        token: result.token,
+        issuer: result.issuer,
+        deviceId: result.deviceId,
+      });
+
+      if (config.autoStart) {
+        stopDshServer();
+        config.dshUrl = '';
+        pushDshStatus();
+        setTimeout(() => ensureDshServer(), 500);
+      }
+
+      const hasApiKey = credentials.hasApiKey(credentials.readText(file));
+      pushLoginStatus({ phase: 'saved', needsRestart: !config.autoStart, hasApiKey });
+      return { ok: true, backupPath: saved.backupPath, needsRestart: !config.autoStart, hasApiKey };
+    } catch (err) {
+      const message = err && err.message ? err.message : '登录失败';
+      pushLoginStatus({ phase: 'failed', message });
+      return { ok: false, message };
+    } finally {
+      loginRunning = false;
+    }
+  });
+
+  ipcMain.handle('hall:cancel-login', () => {
+    const cancelled = dshLogin.cancel();
+    return { ok: cancelled };
+  });
+
+  // 账号已登录时，refs 里的 API Key 不会再被调用，允许用户删掉
+  ipcMain.handle('hall:remove-api-key', () => {
+    try {
+      const result = credentials.removeApiKey(credentialsPath());
+      return { ok: true, removed: result.removed, backupPath: result.backupPath };
+    } catch (err) {
+      return { ok: false, message: err && err.message ? err.message : '删除失败' };
+    }
+  });
+
+  ipcMain.handle('hall:set-dsh-url', (_event, url) => {    const next = String(url || '').trim();
+    if (next && !isAllowedUrl(next)) {
+      return { ok: false, message: '只支持 http / https 地址' };
+    }
+    config.manualDshUrl = next;
+    config.dshUrl = next;
+    saveConfig();
+    // 手动指定地址时不再保留自建服务
+    if (next && dshProc) stopDshServer();
+    createDshView();
+    return { ok: true, dshUrl: config.dshUrl };
+  });
+
+  ipcMain.handle('hall:set-auto-start', (_event, enabled) => {
+    config.autoStart = Boolean(enabled);
+    if (!config.autoStart) {
+      stopDshServer();
+      // 自动地址是临时的，切回手动时清掉，避免拿到过期 token
+      config.dshUrl = '';
+      config.manualDshUrl = '';
+    }
+    saveConfig();
+    pushDshStatus();
+    return { ok: true, autoStart: config.autoStart };
+  });
+
+  ipcMain.handle('hall:reconnect', () => {
+    // 手动点重连等于重置退避计数，否则之前失败几次就再也不试了
+    restartAttempt = 0;
+    cancelRestart();
+    if (config.autoStart) {
+      ensureDshServer();
+    } else {
+      createDshView();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.on('hall:close', () => close());
+  ipcMain.on('hall:set-dsh-visible', (_event, visible) => {
+    dshViewHidden = !visible;
+    if (!dshView) return;
+    try {
+      dshView.setVisible(Boolean(visible));
+    } catch (err) {
+      console.warn('[Hall] 切换 DSH 可见性失败：' + err.message);
+    }
+  });
+
+  // ---- 人格系统（第一阶段：注入 + 开关）----
+
+  ipcMain.handle('hall:persona-status', () => {
+    try {
+      return { ok: true, ...persona.status(resolveWorkspaceDir()) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:persona-apply', (_event, payload) => {
+    try {
+      const { level, scope } = payload || {};
+      const wsDir = resolveWorkspaceDir();
+      const res = persona.apply(wsDir, { level, scope });
+      // 人格换文件时，记忆块跟着搬
+      memory.relocate(wsDir);
+      return { ...res, memory: memory.status(wsDir) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:persona-disable', () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const res = persona.disable(wsDir);
+      // 人格关掉后记忆块也要撤掉，否则文件里会留下孤儿块
+      memory.relocate(wsDir);
+      return { ...res, memory: memory.status(wsDir) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:workspaces', () => {
+    try {
+      const current = resolveWorkspaceDir();
+      const list = readDshWorkspaces().map((w) => {
+        const p = persona.status(w.path);
+        const m = memory.status(w.path);
+        return {
+          ...w,
+          current: samePath(w.path, current),
+          persona: p.level,
+          present: p.present,
+          memoryCount: m.count || 0,
+        };
+      });
+
+      // 手动选过的文件夹可能不在 DSH 列表里，也要能看见它现在是当前项
+      if (!list.some((w) => w.current)) {
+        const p = persona.status(current);
+        const m = memory.status(current);
+        list.unshift({
+          id: 'custom',
+          path: current,
+          title: path.basename(current) || current,
+          exists: fs.existsSync(current),
+          current: true,
+          persona: p.level,
+          present: p.present,
+          memoryCount: m.count || 0,
+          extra: true,
+        });
+      }
+
+      return { ok: true, current, list };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:use-workspace', (_event, payload) => {
+    try {
+      const target = payload && typeof payload.path === 'string' ? payload.path.trim() : '';
+      if (!target) return { ok: false, message: '没有选中工作区' };
+      if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+        return { ok: false, message: '这个文件夹已经不在了' };
+      }
+      config.workspaceDir = target;
+      saveConfig();
+      return {
+        ok: true,
+        ...persona.status(target),
+        memory: memory.status(target),
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:choose-workspace', async () => {
+    try {
+      const current = resolveWorkspaceDir();
+      const picked = await dialog.showOpenDialog(hallWindow || undefined, {
+        title: '选择人格所在的工作区',
+        defaultPath: fs.existsSync(current) ? current : os.homedir(),
+        properties: ['openDirectory', 'createDirectory'],
+        buttonLabel: '用这个文件夹',
+      });
+      if (picked.canceled || !picked.filePaths.length) return { ok: false, canceled: true };
+      config.workspaceDir = picked.filePaths[0];
+      saveConfig();
+      return {
+        ok: true,
+        ...persona.status(config.workspaceDir),
+        memory: memory.status(config.workspaceDir),
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // ---- 记忆 ----
+
+  ipcMain.handle('hall:memory-status', () => {
+    try {
+      return { ok: true, ...memory.status(resolveWorkspaceDir()) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:memory-set', (_event, payload) => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const on = Boolean(payload && payload.enabled);
+      if (on) {
+        memory.enable(wsDir, persona.readConfig(wsDir).scope);
+      } else {
+        memory.disable(wsDir);
+      }
+      return {
+        ok: true,
+        status: persona.status(wsDir),
+        memory: memory.status(wsDir),
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:memory-sync', () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      memory.sync(wsDir);
+      return { ok: true, memory: memory.status(wsDir) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // ---- 人格包：导出 / 导入 ----
+
+  ipcMain.handle('hall:pack-export', async () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const data = pack.build(wsDir);
+      const target = await dialog.showSaveDialog(hallWindow || undefined, {
+        title: '导出人格包',
+        defaultPath: path.join(os.homedir(), `${data.name || 'persona'}.petpack.json`),
+        filters: [{ name: '人格包', extensions: ['json'] }],
+        buttonLabel: '导出',
+      });
+      if (target.canceled || !target.filePath) return { ok: false, canceled: true };
+      fs.writeFileSync(target.filePath, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+      return { ok: true, path: target.filePath, summary: pack.summarize(data) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:pack-pick', async () => {
+    try {
+      const picked = await dialog.showOpenDialog(hallWindow || undefined, {
+        title: '选择人格包',
+        properties: ['openFile'],
+        filters: [{ name: '人格包', extensions: ['json'] }],
+        buttonLabel: '选择',
+      });
+      if (picked.canceled || !picked.filePaths.length) return { ok: false, canceled: true };
+      const raw = fs.readFileSync(picked.filePaths[0], 'utf8');
+      const data = JSON.parse(raw);
+      return { ok: true, path: picked.filePaths[0], summary: pack.summarize(data) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:pack-apply', (_event, payload) => {
+    try {
+      const filePath = payload && payload.path;
+      if (!filePath) return { ok: false, message: '没有选择文件' };
+      const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const wsDir = resolveWorkspaceDir();
+      const res = pack.apply(wsDir, data, { keepPersona: Boolean(payload.keepPersona) });
+      return {
+        ...res,
+        status: persona.status(wsDir),
+        memory: memory.status(wsDir),
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // ---- 使用说明 ----
+  // 每次打开都重新读一遍文档，改完 docs 不用重开应用。
+  // 渲染结果直接交给大厅里的弹窗，不再单开窗口。
+
+  ipcMain.handle('hall:guide', () => {
+    try {
+      const file = locateGuide();
+      if (!file) return { ok: false, message: '找不到使用说明文件' };
+      return {
+        ok: true,
+        html: guide.render(fs.readFileSync(file, 'utf8'), path.dirname(file)),
+        source: file,
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:get-state', () => ({ state, lastSubmitAt }));
+}
+
+// -----------------------------------------------------------------------------
+// 生命周期
+// -----------------------------------------------------------------------------
+let memoryTimer = null;
+
+// 说明文档的开发位置：仓库根 docs/；打包后可能在 resources/docs/。
+function locateGuide() {
+  const appRoot = appRef ? appRef.getAppPath() : path.join(__dirname, '..', '..');
+  return guide.findGuide([
+    path.join(appRoot, '..', 'docs'),
+    path.join(__dirname, '..', '..', '..', 'docs'),
+    path.join(process.resourcesPath || '', 'docs'),
+  ]);
+}
+
+function init(opts) {
+  appRef = opts.app;
+  getPetWindow = opts.getPetWindow || (() => null);
+  loadConfig();
+  registerIpc();
+
+  // 模型往 memory.log 追加后，最多一分钟回写到 AGENTS，下一个会话就生效
+  if (!memoryTimer) {
+    memoryTimer = setInterval(() => {
+      try {
+        const wsDir = resolveWorkspaceDir();
+        if (persona.readConfig(wsDir).memory) memory.sync(wsDir);
+      } catch (err) {
+        console.warn('[Hall] 记忆同步失败：', err.message);
+      }
+    }, 60_000);
+    if (typeof memoryTimer.unref === 'function') memoryTimer.unref();
+  }
+
+  initSystemEvents();
+
+  console.log('[Hall] 已初始化（手填地址: ' + (config.manualDshUrl || '无') + '）');
+}
+
+function dispose() {
+  clearInterval(memoryTimer);
+  memoryTimer = null;
+  clearInterval(idlePollTimer);
+  idlePollTimer = null;
+  clearTimeout(workTimer);
+  clearTimeout(idleTimer);
+  clearTimeout(boundsSaveTimer);
+  boundsSaveTimer = null;
+  cancelRestart();
+  cancelDshIdleStop();
+  destroyDshView();
+  stopDshServer();
+  if (hallWindow && !hallWindow.isDestroyed()) {
+    hallWindow.destroy();
+  }
+  hallWindow = null;
+}
+
+module.exports = {
+  init,
+  open,
+  close,
+  toggle,
+  dispose,
+  get window() {
+    return hallWindow;
+  },
+};

@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self' file:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data:; font-src 'self' file:;" />
+<title>Prompt Pet · Hall</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body data-state="work" data-dsh="unconfigured">
+
+<div class="stage">
+  <div class="face-glow"></div>
+
+  <header class="titlebar">
+    <div class="brand">
+      <span class="logo"></span>
+      <span class="name">PROMPT PET<small>HALL</small></span>
+    </div>
+    <div class="drag-space"></div>
+    <div class="state-pill" id="state-pill"><i></i><b>工作中</b><span id="clock">21:47</span></div>
+    <button class="icon-btn" id="btn-settings" title="连接 DSH">⚙</button>
+    <button class="icon-btn" id="btn-close" title="回到桌宠">✕</button>
+  </header>
+
+  <div class="layout">
+    <div class="work-scene" id="work-scene">
+      <video class="work-video" autoplay muted loop playsinline preload="auto" poster="assets/work-poster.jpg">
+        <source src="assets/work-loop.mp4" type="video/mp4" />
+      </video>
+      <video class="eat-video" muted loop playsinline preload="auto" poster="assets/eat-poster.jpg">
+        <source src="assets/eat-loop.mp4" type="video/mp4" />
+      </video>
+      <video class="sleep-video" muted loop playsinline preload="auto" poster="assets/sleep-poster.jpg">
+        <source src="assets/sleep-loop.mp4" type="video/mp4" />
+      </video>
+    </div>
+
+    <section class="hall-side">
+      <div class="side-copy">
+        <div class="eyebrow">LATE NIGHT · STUDIO</div>
+        <h1 id="side-title">今晚也一起<br />写点东西吧。</h1>
+        <p id="side-text">屏幕亮着，房间很安静。你写，我陪着。</p>
+      </div>
+
+      <div class="bubble" id="bubble">
+        <div class="bubble-name"><i></i><span id="bubble-name">专注模式</span></div>
+        <p id="bubble-text">大厅已就位。右边是你的工作台，左边是我。</p>
+      </div>
+
+      <div class="metas">
+        <div class="meta"><div class="k">TIME</div><div class="v" id="meta-time">21:47</div></div>
+        <div class="meta"><div class="k">STATE</div><div class="v"><span class="dot"></span><span id="meta-state">工作中</span></div></div>
+      </div>
+
+      <button class="back-btn" id="btn-back">回到桌宠</button>
+    </section>
+
+    <section class="monitor-area">
+      <div class="monitor-unit">
+        <div class="laptop">
+          <div class="lid">
+            <div class="screen-glow"></div>
+            <div class="bezel">
+              <div class="camera"></div>
+              <div class="screen">
+                <div class="dsh-slot" id="dsh-slot">
+                  <div class="placeholder" id="placeholder">
+                    <div class="ph-mark">DS</div>
+                    <div class="ph-title" id="ph-title">连接你的 DSH</div>
+                    <div class="ph-desc" id="ph-desc">在终端运行 dsh web --no-open，把带 token 的地址粘贴进来</div>
+                    <button class="ph-btn" id="ph-btn">配置地址</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="hinge"></div>
+          </div>
+          <div class="deck">
+            <div class="deck-keys"></div>
+            <div class="deck-notch"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="settings" id="settings" hidden>
+    <div class="settings-card">
+      <h2>工作台连接</h2>
+      <label class="setting-row">
+        <input type="checkbox" id="auto-start" checked />
+        <span>
+          <b>自动启动 DSH</b>
+          <small>打开大厅时由桌宠运行 dsh web，直接复用你的登录态</small>
+        </span>
+      </label>
+      <p class="setting-note">关掉后需要手动运行 <code>dsh web --no-open</code>，把打印出的带 token 地址粘贴到下面。</p>
+      <input id="dsh-url" type="text" spellcheck="false" placeholder="http://127.0.0.1:3080/?token=..." />
+      <button class="link-btn" id="btn-open-key">更换 DeepSeek API Key</button>
+      <div class="settings-actions">
+        <button class="ghost" id="btn-cancel">取消</button>
+        <button class="primary" id="btn-save">保存并连接</button>
+      </div>
+      <div class="settings-msg" id="settings-msg"></div>
+
+      <div class="settings-divider"></div>
+
+      <div class="persona-panel" id="persona-panel">
+        <div class="persona-head">
+          <span class="persona-title">人格</span>
+          <span class="persona-state" id="persona-state">未启用</span>
+        </div>
+
+        <div class="persona-ws-row">
+          <button class="link-btn persona-workspace" id="btn-persona-workspace" title="点击切换工作区">
+            —
+          </button>
+          <span class="persona-ws-hint" id="persona-ws-hint"></span>
+        </div>
+        <ul class="ws-list" id="ws-list" hidden></ul>
+
+        <label class="setting-row">
+          <input type="checkbox" id="persona-enabled" />
+          <span>
+            <b>让这个工作区带上人格</b>
+            <small>只写进这一个文件夹的 AGENTS.md，换到别的工作区不会跟过去</small>
+          </span>
+        </label>
+
+        <div class="persona-seg" id="persona-levels" hidden>
+          <button type="button" data-level="tone">仅语气</button>
+          <button type="button" data-level="full">完整</button>
+        </div>
+
+        <div class="persona-seg" id="persona-scope" hidden>
+          <button type="button" data-scope="team">项目共用</button>
+          <button type="button" data-scope="private">只有我</button>
+        </div>
+
+        <p class="setting-note persona-note" id="persona-note">
+          写进这个文件夹的 <code>AGENTS.md</code>，Cursor、Claude Code 等工具也会读到。关掉就会移除。
+        </p>
+
+        <label class="setting-row persona-memory-row">
+          <input type="checkbox" id="memory-enabled" />
+          <span>
+            <b>记录长期偏好</b>
+            <small>发现稳定的习惯或忌讳时，让模型自己写进 .pet/memory.log</small>
+          </span>
+        </label>
+
+        <div class="memory-list" id="memory-list" hidden></div>
+
+        <div class="persona-migrate">
+          <button type="button" class="link-btn" id="btn-pack-export">导出人格包</button>
+          <span class="migrate-sep">·</span>
+          <button type="button" class="link-btn" id="btn-pack-import">从人格包导入</button>
+          <button type="button" class="link-btn guide-btn" id="btn-open-guide" title="查看人格迁移的使用说明">使用说明</button>
+        </div>
+
+        <div class="persona-confirm" id="pack-confirm" hidden>
+          <p id="pack-confirm-text"></p>
+          <div class="persona-confirm-actions">
+            <button type="button" class="ghost" id="btn-pack-cancel">取消</button>
+            <button type="button" class="primary" id="btn-pack-ok">导入</button>
+          </div>
+        </div>
+
+        <div class="persona-confirm" id="persona-confirm" hidden>
+          <p>这个文件对所有 AI 工具生效。确认写进这个文件夹？</p>
+          <div class="persona-confirm-actions">
+            <button type="button" class="ghost" id="btn-persona-cancel">取消</button>
+            <button type="button" class="primary" id="btn-persona-ok">确认开启</button>
+          </div>
+        </div>
+
+        <p class="persona-msg" id="persona-msg"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="guide-modal" id="guide-modal" hidden>
+    <div class="guide-card" role="dialog" aria-modal="true" aria-label="人格迁移使用指南">
+      <div class="guide-head">
+        <span class="guide-eyebrow">使用说明</span>
+        <button class="icon-btn guide-close" id="btn-guide-close" title="关闭">✕</button>
+      </div>
+      <div class="guide-body" id="guide-body" tabindex="-1"></div>
+    </div>
+  </div>
+
+  <div class="onboard" id="onboard" hidden>
+    <div class="onboard-card">
+      <div class="onboard-eyebrow" id="onboard-eyebrow">FIRST RUN</div>
+      <h2 id="onboard-title">先连上你的 DeepSeek</h2>
+      <p id="onboard-desc">工作台需要一份能调用模型的凭证。登录账号，或直接填一个 API Key，任选其一。</p>
+
+      <div class="onboard-login" id="onboard-login">
+        <button class="primary wide" id="btn-onboard-login">用 DeepSeek 账号登录</button>
+        <div class="onboard-hint" id="login-hint">
+          <span id="login-hint-text">会打开浏览器完成授权，完成后自动回到这里</span>
+          <button class="link-btn" id="btn-cancel-login" hidden>取消</button>
+        </div>
+      </div>
+
+      <div class="onboard-divider" id="onboard-divider"><span>或</span></div>
+
+      <label class="onboard-field" id="onboard-field">
+        <span>DeepSeek API Key</span>
+        <input id="api-key" type="password" spellcheck="false" autocomplete="off" placeholder="sk-..." />
+      </label>
+      <div class="onboard-actions" id="onboard-actions">
+        <button class="ghost" id="btn-onboard-skip">我已经配好了</button>
+        <button class="primary" id="btn-onboard-save">保存并进入</button>
+      </div>
+      <div class="onboard-msg" id="onboard-msg"></div>
+
+      <div class="onboard-cleanup" id="key-cleanup" hidden>
+        <p>账号已经登录好了。之前填的 API Key 现在不会再被用到，建议删掉，少一份明文凭证留在本机。</p>
+        <div class="onboard-actions">
+          <button class="ghost" id="btn-keep-key">先留着</button>
+          <button class="primary" id="btn-remove-key">删除并进入</button>
+        </div>
+      </div>
+
+      <div class="onboard-foot" id="onboard-foot">登录后可查看用量与余额；API Key 在 platform.deepseek.com 创建，形如 sk-...</div>
+    </div>
+  </div>
+</div>
+
+<script src="renderer.js"></script>
+</body>
+</html>

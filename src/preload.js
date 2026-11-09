@@ -43,6 +43,15 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /**
+   * 进入工作台大厅。
+   * 主进程会隐藏桌宠窗口；关掉大厅后桌宠自动回来（hall 的 closed 里 showPet）。
+   * 不返回 Promise：打开窗口是「点火即忘」的操作，失败也只体现在大厅自己的状态里。
+   */
+  openHall() {
+    ipcRenderer.send('pet:open-hall');
+  },
+
+  /**
    * [AI-GEN] Phase 3.26：获取「日期 + 实时天气」。
    * 网络请求在主进程完成，渲染进程只拿到归一化后的数据：
    *   { ok, date, dateISO, weekday, location, weather: { temperature, windSpeed, condition, kind, ... } }
@@ -198,5 +207,101 @@ contextBridge.exposeInMainWorld('petAPI', {
     };
     ipcRenderer.on('clipboard:hint', listener);
     return () => ipcRenderer.removeListener('clipboard:hint', listener);
+  },
+
+  // ---------------------------------------------------------------------------
+  // [AI-GEN] Phase 4：系统级助理（文件 / 应用 / 网页）
+  //
+  // 这里只是把 7 个固定通道包一层，**不暴露 ipcRenderer 本体**：
+  // 渲染进程没法自己拼 channel，也就没法调用白名单之外的任何主进程能力。
+  //
+  // 所有方法都返回 { ok: true, ... } 或 { ok: false, error: string }，
+  // 不会把异常抛到页面里（主进程已经统一兜住了）。
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 在指定目录下按文件名搜索；不传目录时主进程默认搜家目录。
+   * @param {string} dirPath 目录（支持 ~ / 桌面 / 中文别名）
+   * @param {string} keyword 文件名关键词（支持 * ? 通配）
+   * @returns {Promise<{ok: boolean, start?: string, results?: Array<object>, error?: string}>}
+   */
+  findFile(dirPath, keyword) {
+    return ipcRenderer.invoke('sys-find-file', dirPath, keyword);
+  },
+
+  /**
+   * 新建空文件（父目录不存在会自动创建；已存在则失败，绝不覆盖）。
+   * @param {string} fullPath
+   * @returns {Promise<{ok: boolean, path?: string, error?: string}>}
+   */
+  createFile(fullPath) {
+    return ipcRenderer.invoke('sys-create-file', fullPath);
+  },
+
+  /**
+   * 新建文件夹（父目录不存在会自动创建；已存在则失败，绝不覆盖）。
+   * 与 createFile 共用主进程红线，同样要过二次确认。
+   * @param {string} fullPath
+   * @returns {Promise<{ok: boolean, path?: string, isDir?: boolean, error?: string}>}
+   */
+  createDir(fullPath) {
+    return ipcRenderer.invoke('sys-create-dir', fullPath);
+  },
+
+  /**
+   * 移动 / 重命名。
+   * @param {string} oldPath
+   * @param {string} newPath 纯文件名时相对源文件所在目录
+   * @returns {Promise<{ok: boolean, from?: string, to?: string, error?: string}>}
+   */
+  moveFile(oldPath, newPath) {
+    return ipcRenderer.invoke('sys-move-file', oldPath, newPath);
+  },
+
+  /**
+   * 移入系统回收箱（shell.trashItem）。
+   * ⚠️ 主进程没有任何 fs.unlink 路径，删除不可逆的物理删除在这里不存在。
+   * @param {string} fullPath
+   * @returns {Promise<{ok: boolean, path?: string, error?: string}>}
+   */
+  trashFile(fullPath) {
+    return ipcRenderer.invoke('sys-trash-file', fullPath);
+  },
+
+  /**
+   * 打开 macOS 应用。
+   * @param {string} appName 例如「计算器」「Visual Studio Code」
+   * @returns {Promise<{ok: boolean, app?: string, error?: string}>}
+   */
+  openApp(appName) {
+    return ipcRenderer.invoke('sys-open-app', appName);
+  },
+
+  /**
+   * 打开网页（只允许 http / https）。
+   * @param {string} url
+   * @returns {Promise<{ok: boolean, url?: string, error?: string}>}
+   */
+  openUrl(url) {
+    return ipcRenderer.invoke('sys-open-url', url);
+  },
+
+  /**
+   * 当前系统时间。
+   * @returns {Promise<{ok: boolean, date: string, clock: string, weekday: string, ...}>}
+   */
+  getTime() {
+    return ipcRenderer.invoke('sys-get-time');
+  },
+
+  /**
+   * 解析用户输入的路径（展开 ~ / 中文别名 / 相对路径），只读、不写盘。
+   * 确认气泡用它显示绝对路径，解析规则和真正执行时一致。
+   * @param {string} rawPath
+   * @param {string} [baseDir] 相对路径基准（移动/重命名时传源文件所在目录）
+   * @returns {Promise<{ok: boolean, path?: string, dir?: string, error?: string}>}
+   */
+  resolvePath(rawPath, baseDir, sourcePath) {
+    return ipcRenderer.invoke('sys-resolve-path', rawPath, baseDir, sourcePath);
   },
 });

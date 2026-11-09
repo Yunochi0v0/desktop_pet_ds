@@ -152,6 +152,24 @@
               </button>
             </div>
 
+            <!-- 放大：只有用户点这里，气泡才会超过默认上限变大。
+                 默认尺寸被 CSS 的 --bubble-max-h 卡死，内容再多也只内部滚动。 -->
+            <button
+              id="bubble-expand"
+              class="bubble-gear bubble-expand"
+              type="button"
+              title="放大对话框"
+              aria-label="放大对话框"
+              aria-pressed="false"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">
+                <path
+                  fill="currentColor"
+                  d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"
+                />
+              </svg>
+            </button>
+
             <!-- 齿轮：点一下在「聊天」和「设置」之间切换 -->
             <button
               id="bubble-gear"
@@ -180,6 +198,80 @@
           <div id="bubble-log" class="bubble-log" role="log" aria-live="polite"></div>
 
           <!--
+            Phase 3.35：原来的右键菜单并入对话框。
+
+            为什么只留三个：
+              · 待办 / 天气 —— 顶部标签页本来就能切，菜单里再列一遍是重复入口；
+              · 设置 —— 右上角齿轮一直在，也是重复入口；
+              · 剩下的番茄钟 / 猜拳 / 余额才是真正需要额外入口的动作。
+
+            好处不只是少一个浮层：不用再算菜单位置、不用把菜单塞进鼠标穿透的
+            可交互区域、也不会出现菜单把聊天内容挡住的情况。
+
+            番茄钟按钮的文案由 renderer.js 的 syncQuickActions() 跟着 phase 换：
+              空闲   🍅 专注 25 分
+              专注中 🛑 停止 24:59
+              休息中 🛑 休息 04:12
+          -->
+          <div id="quick-actions" class="quick-actions" role="toolbar" aria-label="快捷操作">
+            <!--
+              工作台入口：单独放在最左边，不塞进「其他」抽屉。
+              理由：进工作台是「换个地方待着」，不是一个小功能，
+              每天要点很多次，而且要和桌宠本身的身份绑在一起。
+              快捷键 ⌃⌥H 走的是同一条路径（main.js 的 hall.open）。
+            -->
+            <button
+              id="quick-hall"
+              class="quick-action quick-hall"
+              type="button"
+              data-action="hall"
+              title="进入工作台（⌃⌥H）"
+            >
+              <span class="quick-hall-icon" aria-hidden="true"></span>
+              工作台
+            </button>
+
+            <button
+              id="quick-more"
+              class="quick-more-toggle"
+              type="button"
+              data-action="more"
+              aria-expanded="false"
+              aria-controls="quick-more-panel"
+            >
+              <span class="quick-more-text">其他</span>
+              <span id="quick-more-badge" class="quick-more-badge" hidden></span>
+              <span class="quick-more-chevron" aria-hidden="true"></span>
+            </button>
+
+            <!--
+              「其他」抽屉：默认收起（hidden 由 renderer.js 的 setMoreOpen 控制）。
+              放在气泡文档流里而不是浮层 —— 浮层会溢出 #bubble 的 rect，
+              鼠标穿透判定（isPointInteractive）就点不到它了。
+
+              约定：以后新加的小功能默认塞进这里（加一个 button[data-action] 即可，
+              事件委托会自动接管）。只有「每天高频、且需要在视图切换瞬间就能点」的，
+              才升级成工具栏顶层的独立按钮。
+            -->
+            <div id="quick-more-panel" class="quick-more-panel" role="group" aria-label="其他功能" hidden>
+              <button
+                id="quick-pomo"
+                class="quick-action"
+                type="button"
+                data-action="pomodoro-toggle"
+              >
+                🍅 专注 25 分
+              </button>
+              <button id="quick-game" class="quick-action" type="button" data-action="game">
+                ✊ 猜拳
+              </button>
+              <button id="quick-wallet" class="quick-action" type="button" data-action="wallet">
+                👛 余额
+              </button>
+            </div>
+          </div>
+
+          <!--
             spellcheck 关掉，避免桌面宠上出现红色波浪线。
             ↩ 换行、⌘/Ctrl+↵ 发送（见 renderer.js 的 phase3 事件绑定）。
           -->
@@ -199,6 +291,62 @@
               发送
             </button>
           </div>
+
+          <!--
+            Phase 3.31：思考深度 —— 从滑轨改成三段式选择器。
+
+            为什么换成这种形式：
+              滑轨是「连续量」的隐喻，暗示中间有无限多档；但这里只有三个离散档位，
+              拖到两档之间既没有意义、也没有对应行为。三个按钮直接铺开，
+              「一共几档、现在在哪档」一眼就清楚 —— ChatGPT 的推理强度选择器
+              也是这个思路。
+
+            三个按钮的 id 与 renderer.js 的 depthOpts 一一对应，data-depth 存 key：
+              depth-opt-low  = 轻量（low）  / depth-opt-high = 标准（high）
+              depth-opt-max  = 极致（max）
+            选中态用 aria-checked 表达，renderer.js 只改这个属性，样式全部交给 CSS。
+          -->
+          <div class="bubble-depth">
+            <span id="depth-label" class="bubble-depth-label">思考深度</span>
+
+            <div class="bubble-depth-seg" role="radiogroup" aria-labelledby="depth-label">
+              <button
+                type="button"
+                id="depth-opt-low"
+                class="bubble-depth-opt"
+                role="radio"
+                data-depth="low"
+                aria-checked="true"
+                tabindex="0"
+              >
+                轻量
+              </button>
+              <button
+                type="button"
+                id="depth-opt-high"
+                class="bubble-depth-opt"
+                role="radio"
+                data-depth="high"
+                aria-checked="false"
+                tabindex="-1"
+              >
+                标准
+              </button>
+              <button
+                type="button"
+                id="depth-opt-max"
+                class="bubble-depth-opt"
+                role="radio"
+                data-depth="max"
+                aria-checked="false"
+                tabindex="-1"
+              >
+                极致
+              </button>
+            </div>
+
+            <p id="depth-status" class="bubble-depth-status">直答模式，不展示推理过程</p>
+          </div>
         </div>
 
         <!--
@@ -208,9 +356,11 @@
             · 卡片之间留白比卡片内部大，眼睛能自然分段；
             · 危险操作（清空记忆）锁在它所属的卡片里，不再和「保存」挤在同一行。
 
-          ⚠️ 所有 id 都没变（key-input / key-status / depth-select / depth-status /
-             memory-status / memory-clear / key-clear / key-save），renderer.js 的
-             绑定和单测断言都不用改。
+          ⚠️ 其余 id 都没变（key-input / key-status / memory-status / memory-clear /
+             key-clear / key-save），renderer.js 的绑定和单测断言都不用改。
+             Phase 3.30/3.31：思考深度已从这里搬到聊天视图底部
+             （depth-opt-low / depth-opt-high / depth-opt-max + depth-status），
+             设置页不再有深度控件。
         -->
         <div id="view-settings" class="bubble-view settings" hidden>
           <!--
@@ -219,10 +369,12 @@
            「下拉框被按钮切掉一半」的画面。
           -->
           <div class="settings-scroll">
-          <!-- ---------- 区块一：API 与模型 ---------- -->
+          <!-- ---------- 区块一：API Key ----------
+               Phase 3.30：思考深度搬到聊天框下方后，这张卡片只剩密钥，
+               标题也从「API 与模型」改成「API Key」，免得用户在里面找模型选项。 -->
           <section class="settings-card" aria-labelledby="settings-api-title">
             <div class="settings-card-head">
-              <h3 id="settings-api-title" class="settings-card-title">API 与模型</h3>
+              <h3 id="settings-api-title" class="settings-card-title">API Key</h3>
               <span class="settings-card-meta">本机保存</span>
             </div>
 
@@ -254,26 +406,6 @@
               </p>
             </div>
 
-            <div class="settings-field">
-              <label class="settings-label" for="depth-select">思考深度</label>
-
-              <!--
-                一个开关同时管两件事 ——
-                  ① 换装：用哪张立绘、桌宠多大（Phase 3.5）；
-                  ② 换脑子：请求发给哪个模型、回答预算多少、要不要显示推理过程（Phase 3.6）。
-                采用原生 <select>：macOS 会弹出系统菜单，键盘/触控板都好用，
-                而且不需要自己实现一遍下拉列表（少一份可能出错的状态机）。
-                三个 value 必须与 renderer.js 的 DEPTHS 键名一致：low / high / max。
-              -->
-              <div class="bubble-select-wrap">
-                <select id="depth-select" class="bubble-select settings-control" aria-label="思考深度">
-                  <option value="low">轻量 · 快速直答</option>
-                  <option value="high">标准 · 周到一些</option>
-                  <option value="max">极致 · 会推理</option>
-                </select>
-              </div>
-              <p id="depth-status" class="settings-note key-status">当前模型支持推理过程展示</p>
-            </div>
           </section>
 
           <!-- ---------- 区块二：记忆管理 ---------- -->
@@ -292,7 +424,29 @@
               </span>
             </div>
 
-            <p class="settings-note">只清聊天记录，好感度不受影响。</p>
+            <p class="settings-note">只清聊天记录和情节记忆，好感度不受影响。</p>
+
+            <!--
+              Phase 3.33：她记得的事。
+              默认收起，点开才渲染列表：设置页本来就不高，常驻列表会把按钮挤出去。
+              每条都能单独「忘掉」—— 记忆可校准，比记忆更多更重要。
+            -->
+            <div class="memory-fold">
+              <button
+                id="memory-toggle"
+                class="settings-link"
+                type="button"
+                aria-expanded="false"
+                aria-controls="memory-panel"
+              >
+                看看她记得什么
+              </button>
+
+              <div id="memory-panel" class="memory-panel" hidden>
+                <p id="memory-profile" class="memory-profile" hidden></p>
+                <ul id="memory-list" class="memory-list"></ul>
+              </div>
+            </div>
 
             <!--
               [AI-GEN] Phase 3.12：本地记忆
@@ -305,7 +459,7 @@
               id="memory-clear"
               class="settings-danger"
               type="button"
-              title="清空 chat_history（不可撤销）"
+              title="清空 chat_history 与情节记忆（不可撤销）"
             >
               清空聊天记忆
             </button>
@@ -373,11 +527,12 @@
               「面板点不动」或者「气泡和角色各飘各的」；
             · 游戏是「跟她说话」的一种，本来就该长在同一个气泡里。
 
-          结构分三段，由 renderer.js 的 renderGameRound() 切换：
-            .game-hands   出拳按钮（可玩状态）
-            .game-actions 结果后的【再来一局】/【不玩了】
-          两段用 hidden 互斥，⚠️ CSS 必须补 .game-hands[hidden] / .game-actions[hidden]
-          的 display:none（下面给了 flex/grid，作者样式会压过 UA 的 [hidden]）。
+          结构只有两段：标题行（比分 + ✕）和手牌区。
+          Phase 3.34 删掉了结果后的【再来一局】/【不玩了】：
+            · 「不玩了」和右上角 ✕ 完全重复；
+            · 「再来一局」和「直接点一张手牌」完全重复 ——
+              结果出来后再点任意手势就是下一局，比多按一次按钮更顺手。
+          所以手牌区常驻、从不出隐藏，玩家永远只有「出一拳」和「关掉」两个动作。
 
           [X] 放在面板自己的标题行，而不是复用右上角齿轮：
           齿轮是「切到设置」的入口，游戏期间点它会把牌局丢在后台，语义不对。
@@ -416,10 +571,6 @@
             </button>
           </div>
 
-          <div id="game-actions" class="game-actions" hidden>
-            <button id="game-again" class="game-btn" type="button">再来一局</button>
-            <button id="game-quit" class="game-btn game-btn--ghost" type="button">不玩了</button>
-          </div>
         </div>
 
         <!--
@@ -650,66 +801,6 @@
     -->
     <div id="pomo-chip" class="pomo-chip" role="timer" aria-live="off" aria-hidden="true">
       <span id="pomo-chip-text" class="pomo-chip-text">⏳ 专注中 25:00</span>
-    </div>
-
-    <!--
-      Phase 3.18：右键菜单
-      以前右键桌宠是「直接查余额」，加了番茄钟之后一个动作要承载四件事，
-      只能升级成菜单。菜单是普通 DOM 按钮（不是原生 Menu），原因：
-        · 原生菜单弹出时会抢走窗口焦点，桌宠的鼠标穿透状态会错乱；
-        · 原生菜单无法跟着桌宠的缩放 / 位置走，在小屏幕上容易飘出屏幕。
-      ⚠️ 打开菜单时必须把它算进「可交互区域」，否则鼠标穿透会让按钮点不动。
-    -->
-    <div id="pet-menu" class="pet-menu" role="menu" aria-label="桌宠菜单" aria-hidden="true">
-      <!--
-        Phase 3.22：牌局进行中，菜单只留「停止计时」可用（安全阀），
-        其余项置灰并显示这句提示 —— 由 renderer.js 的 lockMenuForGame() 控制。
-      -->
-      <div id="pet-menu-note" class="pet-menu-note" hidden>牌局进行中，先打完这局</div>
-      <button class="pet-menu-item" type="button" role="menuitem" data-action="pomodoro-focus">
-        🍅 开启专注
-      </button>
-      <button class="pet-menu-item" type="button" role="menuitem" data-action="pomodoro-rest">
-        ☕ 开启休息
-      </button>
-      <button class="pet-menu-item" type="button" role="menuitem" data-action="pomodoro-stop">
-        🛑 停止计时
-      </button>
-      <div class="pet-menu-sep" role="separator"></div>
-      <!-- Phase 3.22：纯本地小游戏，不联网、不写记忆 -->
-      <button class="pet-menu-item" type="button" role="menuitem" data-action="game">
-        ✊ 跟大肥鱼猜拳
-      </button>
-      <!--
-        [AI-GEN] Phase 3.24：待办事项入口。
-        文案由 renderer.js 的 setMenuTodoLabel() 按「待办页是否展开」动态切换，
-        所以这里写「呼出」，打开后会变成「收起」。
-      -->
-      <button
-        id="pet-menu-todo"
-        class="pet-menu-item"
-        type="button"
-        role="menuitem"
-        data-action="todo"
-      >
-        📝 呼出待办事项
-      </button>
-      <!-- [AI-GEN] Phase 3.27：天气页开关（点击显示 / 隐藏） -->
-      <button
-        id="pet-menu-weather"
-        class="pet-menu-item"
-        type="button"
-        role="menuitem"
-        data-action="weather"
-      >
-        📅 查看今日天气
-      </button>
-      <button class="pet-menu-item" type="button" role="menuitem" data-action="wallet">
-        👛 查余额
-      </button>
-      <button class="pet-menu-item" type="button" role="menuitem" data-action="settings">
-        ⚙️ 设置
-      </button>
     </div>
 
     <script src="renderer.js"></script>

@@ -66,6 +66,7 @@ const petSprite = document.getElementById('pet-sprite');
 // <img> 自己有呼吸/摇摆动画（都在 transform 上），抢同一个属性会打架。
 const petCore = document.querySelector('.pet-core');
 const bubbleGear = document.getElementById('bubble-gear');
+const bubbleExpand = document.getElementById('bubble-expand');
 const bubbleTitle = document.getElementById('bubble-title');
 const bubbleTag = document.getElementById('bubble-tag');
 const bubbleSend = document.getElementById('bubble-send');
@@ -89,23 +90,42 @@ const gameClose = document.getElementById('game-close');
 const gameMoves = document.getElementById('game-moves');
 const gameLine = document.getElementById('game-line');
 const gameHands = document.getElementById('game-hands');
-const gameActions = document.getElementById('game-actions');
-const gameAgain = document.getElementById('game-again');
-const gameQuit = document.getElementById('game-quit');
-// 牌局进行中右键菜单顶部那行「先打完这局」
-const petMenuNote = document.getElementById('pet-menu-note');
+// Phase 3.34：结果后的【再来一局】/【不玩了】已删除 ——
+// 「再来一局」等价于再点一张手牌，「不玩了」等价于右上角 ✕。
+// 手牌区因此常驻，不再有需要互相切换的第二块区域。
+
+// Phase 3.35：快捷操作条（原右键菜单并入对话框）。
+// Phase 3.36：番茄钟 / 猜拳 / 余额收进「其他」抽屉，抽屉本身只是一个
+// display 开关 —— 不进 state.panel，因为它们共享同一个聊天视图。
+const quickActions = document.getElementById('quick-actions');
+const quickMore = document.getElementById('quick-more');
+const quickMorePanel = document.getElementById('quick-more-panel');
+const quickMoreBadge = document.getElementById('quick-more-badge');
+const quickPomo = document.getElementById('quick-pomo');
 const keyInput = document.getElementById('key-input');
 const keySave = document.getElementById('key-save');
 const keyClear = document.getElementById('key-clear');
 const keyStatus = document.getElementById('key-status');
 
-// Phase 3.5 新增：思考深度下拉框 + 它下面的状态行
-const depthSelect = document.getElementById('depth-select');
+// Phase 3.5 新增，Phase 3.31 由滑轨改成三段式选择器：
+//   三个按钮各自对应一个档位（data-depth 存 low/high/max），
+//   选中态由 aria-checked 表达 —— 这里只负责改属性，长什么样归 CSS。
+//   用固定 id 取元素而不是 querySelectorAll：单测的 mock DOM 只按 id 建节点。
+const depthOpts = [
+  { key: 'low', el: document.getElementById('depth-opt-low') },
+  { key: 'high', el: document.getElementById('depth-opt-high') },
+  { key: 'max', el: document.getElementById('depth-opt-max') },
+];
 const depthStatus = document.getElementById('depth-status');
 
 // Phase 3.12 新增：记忆/好感度状态行 + 清空按钮
 const memoryStatus = document.getElementById('memory-status');
 const memoryClear = document.getElementById('memory-clear');
+// Phase 3.33 新增：她记得的事（可展开、可单条删除）
+const memoryToggle = document.getElementById('memory-toggle');
+const memoryPanel = document.getElementById('memory-panel');
+const memoryProfile = document.getElementById('memory-profile');
+const memoryList = document.getElementById('memory-list');
 
 // Phase 3.21 新增：语音播报 / 剪贴板吐槽 两个下拉框 + 状态行
 const speechSelect = document.getElementById('speech-select');
@@ -115,7 +135,6 @@ const clipSelect = document.getElementById('clip-select');
 // Phase 3.18 新增：番茄钟倒计时胶囊 + 右键菜单
 const pomoChip = document.getElementById('pomo-chip');
 const pomoChipText = document.getElementById('pomo-chip-text');
-const petMenu = document.getElementById('pet-menu');
 
 // Phase 3.27 新增：天气页（#bubble 的第六个视图，不再是独立卡片）
 const weatherPage = document.getElementById('weather-page');
@@ -129,7 +148,6 @@ const weatherSay = document.getElementById('weather-say');
 const weatherUpdated = document.getElementById('weather-updated');
 const weatherRefresh = document.getElementById('weather-refresh');
 const weatherClose = document.getElementById('weather-close');
-const petMenuWeather = document.getElementById('pet-menu-weather');
 
 // —— Phase 3.28：地区选择 ——
 const weatherLocBtn = document.getElementById('weather-loc-btn');
@@ -146,7 +164,6 @@ const weatherLocQuick = document.getElementById('weather-loc-quick');
 
 // Phase 3.24 新增：待办视图（Phase 3.25 起并入 #bubble，不再独立悬浮）。
 // 全部做判空：浏览器里单独打开 index.html / 老版本 HTML 时不至于整页崩。
-const petMenuTodo = document.getElementById('pet-menu-todo');
 const todoPanel = document.getElementById('todo-panel');
 const todoSay = document.getElementById('todo-say');
 const todoForm = document.getElementById('todo-form');
@@ -279,6 +296,16 @@ const BUBBLE_GAP = 14;
 // 注意：w 必须和 style.css 的 --bubble-w 保持一致，否则首帧会闪一下
 const BUBBLE_FALLBACK = { w: 300, h: 150 };
 
+/**
+ * 对话框的「放大」是纯手动行为：
+ *   默认 → 宽 300、高最多 min(60vh, 440px)，内容再多只在列表里滚动；
+ *   放大 → 只有用户点 #bubble-expand 才写入下面这组固定尺寸。
+ * 任何自动流程（发消息、长回复）都不得改写气泡尺寸。
+ */
+const BUBBLE_EXPANDED_KEY = 'pet_bubble_expanded';
+const BUBBLE_EXPANDED_W = 'min(440px, calc(100vw - 24px))';
+const BUBBLE_EXPANDED_H = 'min(86vh, 760px)';
+
 // -----------------------------------------------------------------------------
 // Phase 3：接口与文案常量（集中放这里，方便以后改）
 // -----------------------------------------------------------------------------
@@ -383,6 +410,109 @@ const FAVOR_BOOST_DELTA = 10;
 const FAVOR_DAILY_DELTA = -1;
 
 // -----------------------------------------------------------------------------
+// Phase 3.32：情绪层（快变量）
+//
+// 为什么要把「关系」和「情绪」拆开：
+//   favor 是**关系**（0–100，天/周尺度，只受重要事件影响，不清零）；
+//   mood 是**情绪**（valence/arousal，分钟/小时尺度，会自己衰减回基线）。
+// 之前两者共用一个数字，结果是「刚被投喂」和「认识很久了」被记成同一件事，
+// 表现就是：一次 +10 立刻变脸，三天不理也毫无反应。
+//
+// 存储只存 { v, a, at }：
+//   v = 愉悦度 -1..1（负=烦、正=开心）
+//   a = 唤醒度  0..1（低=懒散，高=炸毛/兴奋）
+//   at = 上次结算时间戳（ms，Date.now）
+// 读出来先按半衰期衰减到「现在」，再参与判断 —— 情绪不会因为程序关着就冻住。
+// -----------------------------------------------------------------------------
+const MOOD_STORAGE_KEY = 'pet_mood';
+/** 上次真正聊过一次的时间：启动时用它算「主人隔了多久才回来」 */
+const LAST_SEEN_STORAGE_KEY = 'pet_last_seen';
+/** 情绪基线：她本来就是半睁死鱼眼的懒散状态，不是 0 的中性 */
+const MOOD_BASELINE = { v: 0.15, a: 0.3 };
+/** 半衰期：20 分钟后强度剩一半。生气半小时还没消，就是这个效果 */
+const MOOD_HALF_LIFE_MS = 20 * 60 * 1000;
+/** 衰减到这个距离以内就直接吸附到基线，免得永远不会「真的消气」 */
+const MOOD_DECAY_FLOOR = 0.03;
+
+/**
+ * 事件 → 情绪增量。
+ * 单位是「情绪量」，不是好感度；好感度的增减仍由 FAVOR_* / MOOD_FAVOR_DELTA 管。
+ * 想加新反应：在 MOOD_EVENT_WORDS 里挂关键词，再在这里加一行 delta。
+ */
+const MOOD_EVENTS = {
+  insult: { v: -0.7, a: 0.55 }, // 被叫大肥鱼：真的炸毛
+  neglect: { v: -0.3, a: -0.2 }, // 敷衍 / 冷淡：失落，不是生气
+  praise: { v: 0.45, a: 0.2 }, // 被夸：嘴上不认，心里受用
+  feed: { v: 0.65, a: 0.15 }, // 投喂：最快哄好的方式
+  task: { v: 0.3, a: 0.15 }, // 帮她干完活 / 待办完成
+  win: { v: 0.35, a: 0.35 }, // 猜拳赢
+  lose: { v: -0.25, a: 0.25 }, // 猜拳输
+  fling: { v: -0.55, a: 0.85 }, // 被甩飞：又吓又气
+  wake: { v: -0.2, a: 0.3 }, // 被戳醒
+  quiet: { v: -0.12, a: -0.15 }, // 长时间没人理
+};
+
+/**
+ * 事件关键词（兜底用）。
+ * 注意顺序：先判「大肥鱼真棒」这类组合，再看 insult，
+ * 否则「夸她」会被「大肥鱼」抢先判成冒犯。
+ */
+const MOOD_EVENT_WORDS = {
+  insultFirst: ['大肥鱼真棒'],
+  insult: ['大肥鱼', '肥鱼', '胖鱼', '肥婆', '死肥'],
+  feed: ['白米饭', '红烧肉', '投喂', '喂你', '请你吃'],
+  praise: ['真棒', '好厉害', '可爱', '喜欢你', '辛苦了', '谢谢', '爱你', '最好了'],
+  neglect: ['哦', '嗯', '随便', '算了', '懒得', '不想聊', '没事', '行吧'],
+};
+
+/** 事件对 favor（关系层）的影响。insult 是这次新增的真实后果 */
+const MOOD_FAVOR_DELTA = {
+  insult: -6,
+  neglect: -3,
+  praise: FAVOR_BOOST_DELTA,
+  feed: FAVOR_BOOST_DELTA,
+  task: 2,
+  win: 3,
+  lose: -1,
+  fling: 0, // 甩飞只影响心情，不扣关系：那是玩法，不是冒犯
+  wake: 0,
+  quiet: -1,
+  neutral: FAVOR_DAILY_DELTA,
+};
+
+/** 连续几条「敷衍短句」才算被冷落。1 条不算，3 条才有点在意 */
+const NEGLECT_STREAK_LIMIT = 3;
+/** 超过这么久没互动，算「一阵子没来了」（8 小时） */
+const ABSENCE_MS = 8 * 60 * 60 * 1000;
+
+// -----------------------------------------------------------------------------
+// Phase 3.33：情节记忆（中期）
+//
+// chat_history 只是「最近说了什么」，滚过去就没了；
+// episodes 是「发生过什么」：{ id, ts, topic, text, importance, hits }。
+//   · text 用**她的视角**写，不是原话摘录 —— 这是记忆有人格的关键；
+//   · importance 0..1，决定召回权重和遗忘速度；
+//   · hits 记录被想起过几次，常用的记忆更牢。
+//
+// 生成方式：每 MEMORY_DISTILL_EVERY 轮成功对话，后台调一次小请求把这段压成条目。
+// 失败 / 没 key / 断网都静默跳过，绝不影响聊天本身。
+// -----------------------------------------------------------------------------
+const EPISODE_STORAGE_KEY = 'pet_episodes';
+const PROFILE_STORAGE_KEY = 'pet_profile';
+/** 最多留 40 条情节，够用又不撑爆 localStorage */
+const EPISODE_STORE_LIMIT = 40;
+/** 每次请求注入的召回条数 */
+const EPISODE_RECALL_LIMIT = 4;
+/** 每 6 轮成功对话压缩一次：太少会碎，太多会漏 */
+const MEMORY_DISTILL_EVERY = 6;
+/** 一次压缩最多产出几条，防止模型一口气写十行 */
+const EPISODE_PER_DISTILL = 3;
+/** 压缩请求的 token 上限（只要 JSON，不需要长篇） */
+const MEMORY_DISTILL_MAX_TOKENS = 600;
+/** 记忆召回的最低分：低于它宁可不想起来，也别硬塞无关内容 */
+const EPISODE_RECALL_MIN_SCORE = 0.18;
+
+// -----------------------------------------------------------------------------
 // Phase 3.24：待办事项
 //
 // 存储格式（需求指定）：
@@ -429,7 +559,7 @@ const DEPTHS = {
     maxTokens: 600,
     temperature: 0.6,
     timeoutMs: 60000,
-    style: '回答从简：先给结论，最多三句话，不展开、不列标题。',
+    style: '回答从简：先给结论，最多三句话。像在桌面上跟人说话，不要用标题和列表。',
     showReasoning: false,
   },
   high: {
@@ -442,7 +572,7 @@ const DEPTHS = {
     maxTokens: 1600,
     temperature: 0.35,
     timeoutMs: 60000,
-    style: '回答周全一些：给结论 + 关键步骤或要点，必要时用列表，但别写客套话。',
+    style: '回答周全一些：给结论 + 关键步骤或要点，必要时用短的列表；但语气仍像聊天，不要写客套话，也不要用一级标题。',
     showReasoning: false,
   },
   max: {
@@ -456,7 +586,7 @@ const DEPTHS = {
     maxTokens: 16000, // reasoning 也占用额度，给足
     temperature: null, // reasoner 不接受 temperature，必须不发
     timeoutMs: 180000,
-    style: '回答要严谨：先在心里完整推演，再给结构化结论；涉及代码或步骤要写清楚。',
+    style: '回答要严谨：先在心里完整推演，再给结构化结论；涉及代码或步骤要写清楚。可以用小标题和列表，但开场仍要是她本人在说话，不要变成说明书。',
     showReasoning: true,
   },
 };
@@ -697,11 +827,6 @@ function pickWeatherLine(kind) {
   const key = WEATHER_LINES[kind] ? kind : 'other';
   const lines = WEATHER_LINES[key];
   return lines[Math.floor(Math.random() * lines.length)] || lines[0];
-}
-
-function setMenuWeatherLabel() {
-  if (!petMenuWeather) return;
-  petMenuWeather.textContent = state.weatherOpen ? '📅 隐藏今日天气' : '📅 查看今日天气';
 }
 
 /** 天气页底部的旁白。没有自动消失：用户切走 / 刷新时才替换。 */
@@ -1253,7 +1378,6 @@ function bindWeatherEvents() {
     });
   }
 
-  setMenuWeatherLabel();
 }
 
 const state = {
@@ -1269,6 +1393,7 @@ const state = {
   hitPadding: 6, // 命中判定容差（px），让球的边缘更好点
   margin: { right: 40, bottom: 80 }, // 初始位置距离屏幕右下的距离
   bubbleOpen: false, // 气泡是否展开
+  moreOpen: false, // Phase 3.36：「其他」抽屉是否展开（纯显示层，不进 panel）
   bubblePos: { x: 0, y: 0 }, // 气泡左上角坐标
   bubbleSize: { w: BUBBLE_FALLBACK.w, h: BUBBLE_FALLBACK.h }, // 气泡实测尺寸
 
@@ -1279,8 +1404,28 @@ const state = {
   abort: null, // 当前请求的 AbortController
   balanceSeq: 0, // 右键查余额的「第几次」，防止连点右键时旧结果覆盖新结果
   timeoutId: 0, // 超时定时器 id
-  history: [], // 对话记录 [{ role, content }]，System Prompt 不存这里；会持久化
-  favor: FAVOR_DEFAULT, // 好感度 0–100（后台数值，UI 不显示）
+  history: [], // 对话记录 [{ role, content, ts }]，System Prompt 不存这里；会持久化
+  favor: FAVOR_DEFAULT, // 关系层：好感度 0–100（后台数值，UI 不显示）
+
+  // —— Phase 3.32：情绪层（快变量，和 favor 分开）——
+  // mood 永远是「已结算到某个时刻」的值；读取一律走 currentMood()，
+  // 它会先按半衰期衰减，再返回，避免各处自己算一副不同的心情。
+  mood: { v: MOOD_BASELINE.v, a: MOOD_BASELINE.a },
+  moodAt: Date.now(), // mood 的结算时间戳（Date.now，不是 performance.now）
+  lastSeenAt: 0, // 上次「真正聊过一次」的时间；启动时用它判断隔了多久
+  lastEventLabel: '', // 最近一次情绪事件（'insult' 等），用于调试与场景提示
+  /** 用户这段话的轻量统计：她靠它判断「你今天话很少」 */
+  userStats: {
+    shortStreak: 0, // 连续几条极短回复
+    total: 0, // 本机累计对话轮数（不持久化也无所谓）
+  },
+
+  // —— Phase 3.33：情节记忆 + 用户画像 ——
+  episodes: [], // [{ id, ts, topic, text, importance, hits }]
+  profile: '', // 一小段稳定画像（称呼、在做什么、作息、雷点）
+  episodePending: 0, // 距下次压缩还攒了几轮
+  distilling: false, // 压缩请求进行中（防重入）
+  memoryOpen: false, // 设置页「她记得的事」列表是否展开
   // —— 变身动画（Phase 3.7）——
   booting: true, // 启动时恢复档位不播动画（否则一开屏角色先消失一下）
   morphSeq: 0, // 动画序号：连点切换时只让最后一次生效
@@ -1305,9 +1450,6 @@ const state = {
   // 定时器被节流的常驻窗口里一旦漏掉一次，她就会永远举着手。
   cheerUntil: 0,
   cheerTimer: 0, // 只为让单元测试能立刻清干净，复位本身靠 cheerUntil 判定
-  menuOpen: false, // 右键菜单是否展开
-  menuPos: { x: 0, y: 0 }, // 菜单左上角
-  menuSize: { w: 0, h: 0 }, // 菜单实测尺寸
   bigDialogTimer: 0, // 大号对话框的复位定时器
 
   // —— Phase 3.21：剪贴板吐槽 + 语音 ——
@@ -1483,21 +1625,9 @@ function isPointOnBubble(clientX, clientY) {
   );
 }
 
-/** 指针是否落在打开中的右键菜单上 */
-function isPointOnMenu(clientX, clientY) {
-  if (!state.menuOpen) return false;
-  const p = state.menuPos;
-  const { w, h } = state.menuSize;
-  return clientX >= p.x && clientX <= p.x + w && clientY >= p.y && clientY <= p.y + h;
-}
-
-/** 可交互区域 = 球体 ∪ 打开中的气泡 ∪ 打开中的菜单。只有在这里面才关闭穿透。 */
+/** 可交互区域 = 球体 ∪ 打开中的气泡。只有在这里面才关闭穿透。 */
 function isPointInteractive(clientX, clientY) {
-  return (
-    isPointOnPet(clientX, clientY) ||
-    isPointOnBubble(clientX, clientY) ||
-    isPointOnMenu(clientX, clientY)
-  );
+  return isPointOnPet(clientX, clientY) || isPointOnBubble(clientX, clientY);
 }
 
 /** 通知主进程切换鼠标穿透（只在状态真的变化时发送，减少 IPC 频率） */
@@ -1581,6 +1711,10 @@ async function init() {
   // 3) 初始状态：穿透开启（主进程已经设好了，这里只同步本地状态）
   setIgnoreMouse(true);
 
+  // 3.5) 恢复上次的「放大」状态。必须排在测量之前：
+  //      先应用尺寸，再量，第一次打开才不会先按默认大小摆一次再跳。
+  applyBubbleExpanded(readBubbleExpanded(), { persist: false });
+
   // 4) 预先测量气泡尺寸，这样第一次打开时位置就是准的、不会跳
   measureBubble();
 
@@ -1600,8 +1734,18 @@ async function init() {
   refreshKeyStatus();
 
   // 7.5) Phase 3.12：把上次的记忆和好感度读回来（重启后接着聊）
+  // Phase 3.32/3.33：情绪、上次互动时间、情节记忆、画像也一起恢复。
+  // 情绪读的是「上次结算时的值」，currentMood() 会按半衰期衰减到现在，
+  // 所以关机一夜之后她会自己回到基线，而不是带着昨天的火气起床。
   state.history = readHistory();
   state.favor = readFavor();
+  const storedMood = readMoodRaw();
+  state.mood = { v: storedMood.v, a: storedMood.a };
+  state.moodAt = storedMood.at || Date.now();
+  state.episodes = readEpisodes();
+  state.profile = readProfile();
+  state.lastSeenAt = readLastSeen();
+  renderMemoryList();
   updateMemoryStatus();
 
   // 7.6) Phase 3.16：好感度读回来才知道该长什么样（启动时的 applyDepth
@@ -1624,6 +1768,12 @@ async function init() {
   // 7.9) Phase 3.24：恢复待办 + 绑定面板事件。
   //      面板保持收起；数据从 localStorage 读回来即可（重启不丢）。
   initTodo();
+
+  // 7.10) Phase 3.32：后台预拉一次天气，给情境块用。
+  //       失败/没网都静默：天气只是让「此刻」更具体，不是聊天的前置条件。
+  if (api && typeof api.getWeatherAndDate === 'function') {
+    loadWeather(false);
+  }
 
   // 8) 把运行环境自检报给主进程，终端里能看到 localStorage 到底能不能用。
   //    只报布尔值，不报 key 本身（日志里绝不出现密钥）。
@@ -1661,6 +1811,54 @@ function placeAtBottomRight() {
 // 气泡：测量 / 定位 / 开关
 // -----------------------------------------------------------------------------
 
+function readBubbleExpanded() {
+  try {
+    return localStorage.getItem(BUBBLE_EXPANDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 应用「默认 / 放大」两种尺寸。
+ * 只有 #bubble-expand 的点击处理会用它 —— 没有别的调用点，
+ * 所以气泡不会因为内容变多而自己长大。
+ */
+function applyBubbleExpanded(expanded, options) {
+  if (!bubble) return;
+  const on = Boolean(expanded);
+
+  bubble.dataset.expanded = on ? 'true' : 'false';
+  if (on) {
+    bubble.style.setProperty('--bubble-w', BUBBLE_EXPANDED_W);
+    bubble.style.setProperty('--bubble-h', BUBBLE_EXPANDED_H);
+    bubble.style.setProperty('--bubble-max-h', BUBBLE_EXPANDED_H);
+  } else {
+    // 删掉内联变量 = 退回 CSS 里的默认宽度和 --bubble-max-h
+    bubble.style.removeProperty('--bubble-w');
+    bubble.style.removeProperty('--bubble-h');
+    bubble.style.removeProperty('--bubble-max-h');
+  }
+
+  if (bubbleExpand) {
+    bubbleExpand.setAttribute('aria-pressed', on ? 'true' : 'false');
+    bubbleExpand.title = on ? '恢复默认大小' : '放大对话框';
+    bubbleExpand.setAttribute('aria-label', on ? '恢复默认大小' : '放大对话框');
+  }
+
+  if (!options || options.persist !== false) {
+    try {
+      localStorage.setItem(BUBBLE_EXPANDED_KEY, on ? '1' : '0');
+    } catch {
+      /* localStorage 不可用时只是不记忆，本次仍然生效 */
+    }
+  }
+
+  // 宽高都变了，必须重新量、重新摆，否则命中区域和画面会错位
+  measureBubble();
+  if (state.bubbleOpen) reflowBubble();
+}
+
 /**
  * 实测气泡尺寸。
  * 因为 CSS 用的是 visibility:hidden 而不是 display:none，
@@ -1678,37 +1876,106 @@ function measureBubble() {
  * 计算气泡位置：默认摆在球的**左上方**，上方放不下就翻到下方，
  * 最后再钳制进屏幕内，保证任何情况下都不会被边缘裁掉。
  */
-function positionBubble() {
-  if (!bubble) return;
+/** 两个矩形是否相交（pad 用来留一点视觉缝隙） */
+function rectsTouch(ax, ay, aw, ah, bx, by, bw, bh, pad) {
+  const p = pad || 0;
+  return (
+    ax < bx + bw + p && ax + aw > bx - p && ay < by + bh + p && ay + ah > by - p
+  );
+}
 
-  const { w, h } = state.bubbleSize;
+function rectOverlapArea(ax, ay, aw, ah, bx, by, bw, bh) {
+  const w = Math.min(ax + aw, bx + bw) - Math.max(ax, bx);
+  const h = Math.min(ay + ah, by + bh) - Math.max(ay, by);
+  return w > 0 && h > 0 ? w * h : 0;
+}
 
-  const box = state.box; // Phase 3.5：立绘画框（可能是 210x315 的竖框）
+/**
+ * 气泡的四个候选落点。每个候选都贴着角色的某一条边：
+ *   above  角色上方（尾巴朝下）
+ *   below  角色下方（尾巴朝上）
+ *   left   角色左侧（不画尾巴）
+ *   right  角色右侧（不画尾巴）
+ * ok 表示这一侧在屏幕内放得下完整气泡。
+ */
+function bubbleCandidates(w, h) {
+  const box = state.box;
+  const aboveY = state.pos.y - h - BUBBLE_GAP;
+  const belowY = state.pos.y + box.h + BUBBLE_GAP;
+  const asideY = state.pos.y + (box.h - h) / 2;
+  const leftX = state.pos.x - w - BUBBLE_GAP;
+  const rightX = state.pos.x + box.w + BUBBLE_GAP;
+
+  return [
+    { side: 'above', arrow: 'down', x: state.pos.x + box.w - w, y: aboveY, ok: aboveY >= 0 },
+    {
+      side: 'below',
+      arrow: 'up',
+      x: state.pos.x + box.w - w,
+      y: belowY,
+      ok: belowY + h <= state.bounds.height,
+    },
+    { side: 'left', arrow: 'down', x: leftX, y: asideY, ok: leftX >= 0 },
+    {
+      side: 'right',
+      arrow: 'up',
+      x: rightX,
+      y: asideY,
+      ok: rightX + w <= state.bounds.width,
+    },
+  ];
+}
+
+/**
+ * 选第一个「完整可见 + 不碰角色」的候选。
+ * 顺序就是优先级：上方 > 下方 > 左侧 > 右侧。
+ */
+function chooseBubblePlacement(w, h) {
+  const box = state.box;
   const maxX = Math.max(0, state.bounds.width - w);
   const maxY = Math.max(0, state.bounds.height - h);
 
-  // 默认：右上角与球右上角对齐，整体位于球的上方
-  let x = state.pos.x + box.w - w;
-  let y = state.pos.y - h - BUBBLE_GAP;
-  let arrow = 'down'; // 箭头朝下 = 气泡在球上方
-
-  // 上方空间不够就翻到球下方
-  if (y < 0) {
-    y = state.pos.y + box.h + BUBBLE_GAP;
-    arrow = 'up';
+  for (const c of bubbleCandidates(w, h)) {
+    if (!c.ok) continue;
+    const x = clamp(c.x, 0, maxX);
+    const y = clamp(c.y, 0, maxY);
+    if (rectsTouch(x, y, w, h, state.pos.x, state.pos.y, box.w, box.h, BUBBLE_GAP)) continue;
+    return { side: c.side, arrow: c.arrow, x, y };
   }
+  return null;
+}
 
-  // 钳制，保证完整可见
-  x = clamp(x, 0, maxX);
-  y = clamp(y, 0, maxY);
+/** 所有候选都放不下时，退而求其次：选和角色重叠面积最小的那个 */
+function chooseClosestPlacement(w, h) {
+  const box = state.box;
+  const maxX = Math.max(0, state.bounds.width - w);
+  const maxY = Math.max(0, state.bounds.height - h);
 
-  // Phase 3.24：待办面板固定在右上角，气泡默认也往右上角摆，两边会互相挡。
-  // 面板优先（用户正在里面打字），气泡按这个顺序让位：
-  //   ① 面板正下方、角色头顶上方（最自然，尾巴还能指向角色）；
-  //   ② 面板左侧（角色被拖到屏幕上方、下面塞不下时）；
-  //   ③ 实在没地方就贴屏幕底，至少别被面板盖住。
-  // 侧移后不再画小尾巴：尾巴原本指向角色，横着摆会指到空处。
-  let side = false;
+  let best = null;
+  for (const c of bubbleCandidates(w, h)) {
+    const x = clamp(c.x, 0, maxX);
+    const y = clamp(c.y, 0, maxY);
+    const area = rectOverlapArea(x, y, w, h, state.pos.x, state.pos.y, box.w, box.h);
+    if (!best || area < best.area) best = { side: c.side, arrow: c.arrow, x, y, area };
+  }
+  return best;
+}
+
+/**
+ * 把选好的落点写到 DOM 上（含待办面板让位）。
+ * 纯定位，不量尺寸 —— 拖拽 / 甩飞时每帧都会调用，必须够轻。
+ */
+function applyBubblePlacement(place, w, h) {
+  let x = place.x;
+  let y = place.y;
+  let arrow = place.arrow;
+  let side = place.side === 'left' || place.side === 'right';
+
+  const maxX = Math.max(0, state.bounds.width - w);
+  const maxY = Math.max(0, state.bounds.height - h);
+
+  // 待办面板优先（用户正在里面打字），气泡按这个顺序让位：
+  //   ① 面板正下方、角色头顶上方；② 面板左侧；③ 贴屏幕底。
   const panel = state.todoRect;
   if (state.todoOpen && panel.w > 0) {
     const hitsPanel =
@@ -1721,12 +1988,13 @@ function positionBubble() {
       const belowY = panel.y + panel.h + gap;
       const leftX = panel.x - w - gap * 2;
       if (belowY + h <= state.pos.y + 4) {
-        // 面板下方还有一条缝：右对齐角色，尾巴朝下指回去
         y = belowY;
         x = clamp(x, 0, maxX);
         arrow = 'down';
+        side = false;
       } else if (leftX >= 0) {
         x = leftX;
+        y = clamp(y, 0, maxY);
         side = true;
       } else {
         y = Math.min(maxY, belowY);
@@ -1734,15 +2002,61 @@ function positionBubble() {
       }
     }
   }
-  if (bubble.classList) bubble.classList.toggle('bubble--side', side);
 
   state.bubblePos.x = x;
   state.bubblePos.y = y;
   bubble.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   bubble.dataset.arrow = arrow;
+  bubble.classList.toggle('bubble--side', side);
+  state.bubbleSide = place.side;
 
-  // 气泡在上方时，倒计时胶囊要让到角色脚下（见 positionPomoChip）
   positionPomoChip();
+}
+
+/**
+ * 快速定位：不改尺寸、不重新测量。
+ * 拖拽 / 甩飞动画每帧都走这里；空间不够时先退到「重叠最少」的位置，
+ * 等松手或内容变化时再由 reflowBubble() 正式压缩。
+ */
+function positionBubble() {
+  if (!bubble) return;
+  const { w, h } = state.bubbleSize;
+  const place = chooseBubblePlacement(w, h) || chooseClosestPlacement(w, h);
+  if (place) applyBubblePlacement(place, w, h);
+}
+
+/**
+ * 完整重排：重新量 → 选边 → 必要时压缩高度 → 落位。
+ * 只有在「内容变化 / 展开收起 / 打开气泡 / 窗口变化」时才调用。
+ */
+function reflowBubble() {
+  if (!bubble) return;
+
+  // 先撤掉上一次的压缩，量到内容真正想要的高度
+  bubble.style.removeProperty('--bubble-fit-h');
+  measureBubble();
+
+  const w = state.bubbleSize.w;
+  let h = state.bubbleSize.h;
+  let place = chooseBubblePlacement(w, h);
+
+  if (!place) {
+    // 上下左右都放不下完整气泡：压到空间更大的那一侧，内部滚动
+    const box = state.box;
+    const top = Math.max(0, state.pos.y - BUBBLE_GAP);
+    const bottom = Math.max(0, state.bounds.height - (state.pos.y + box.h) - BUBBLE_GAP);
+    const avail = Math.max(top, bottom);
+
+    if (avail >= 80) {
+      bubble.style.setProperty('--bubble-fit-h', Math.floor(avail) + 'px');
+      measureBubble();
+      h = state.bubbleSize.h;
+      place = chooseBubblePlacement(w, h);
+    }
+    if (!place) place = chooseClosestPlacement(w, h);
+  }
+
+  if (place) applyBubblePlacement(place, w, h);
 }
 
 function openBubble() {
@@ -1755,8 +2069,7 @@ function openBubble() {
   // Phase 3.21：设置页要按「角色现在的位置」重新算可用高度，
   // 否则拖到屏幕下半部分再打开设置，气泡会翻到角色身上。
   fitSettingsHeight();
-  measureBubble();
-  positionBubble();
+  reflowBubble();
 
   // 让窗口拿到焦点：这样键盘输入能直接进输入框，
   // 同时「点桌面别处」会触发 blur，气泡就能自动收起。
@@ -1773,6 +2086,10 @@ function openBubble() {
 function closeBubble() {
   if (!state.bubbleOpen || !bubble) return;
   state.bubbleOpen = false;
+
+  // Phase 3.36：抽屉跟着气泡一起收，下次打开是干净的一行「其他」。
+  // 放在 bubbleOpen 置 false 之后，避免为即将隐藏的气泡白算一次重排。
+  setMoreOpen(false);
 
   document.body.classList.remove('bubble-open');
   bubble.setAttribute('aria-hidden', 'true');
@@ -1860,8 +2177,7 @@ function openBubblePassive() {
   document.body.classList.add('bubble-open');
   bubble.setAttribute('aria-hidden', 'false');
 
-  measureBubble();
-  positionBubble();
+  reflowBubble();
   positionPomoChip();
   refreshIgnore();
   return true;
@@ -2070,11 +2386,6 @@ function isPointOnTodo() {
   return false;
 }
 
-function setMenuTodoLabel() {
-  if (!petMenuTodo) return;
-  petMenuTodo.textContent = state.todoOpen ? '📝 收起待办事项' : '📝 呼出待办事项';
-}
-
 /** 打开待办页：和天气页同构，复用同一个 #bubble，不另开悬浮面板 */
 function openTodoPanel() {
   if (!viewTodo) return;
@@ -2136,8 +2447,9 @@ function toggleTodo(id) {
   wakeUp();
 
   if (!wasCompleted && todo.completed) {
-    state.favor = clampFavor(state.favor + TODO_FAVOR_PER_TASK);
-    writeFavor(state.favor);
+    nudgeFavor(TODO_FAVOR_PER_TASK);
+    // 她嘴上说「总算干完一件」，心里其实有点得意 —— 走情绪层
+    applyMoodEvent('task', { persist: true });
     updateBaseState();
 
     const allDone = state.todos.length > 0 && state.todos.every((entry) => entry.completed);
@@ -2319,7 +2631,6 @@ function initTodo() {
   state.todos = readTodos();
   bindTodoEvents();
   renderTodos();
-  setMenuTodoLabel();
 }
 
 // -----------------------------------------------------------------------------
@@ -2332,20 +2643,43 @@ function bindEvents() {
   // ② 在球上按下鼠标：进入「待定」状态
   pet.addEventListener('mousedown', onMouseDown);
 
-  // ②b 右键球体：打开菜单（Phase 3.18 起不再是「直接查余额」）
+  // ②b 右键球体：开关气泡（Phase 3.35 起菜单已并入对话框）
   pet.addEventListener('contextmenu', onPetContextMenu);
 
-  // ②c 菜单项点击：用事件委托，菜单项增删不用改这里
-  if (petMenu) {
-    petMenu.addEventListener('click', (event) => {
+  // ②c 快捷操作条：事件委托，按钮增删不用改这里。
+  //     Phase 3.36：「其他」按钮和抽屉里的项目共用 data-action，
+  //     所以这里按 data-action 匹配，不再按 .quick-action 类。
+  if (quickActions) {
+    quickActions.addEventListener('click', (event) => {
       const target = event.target && event.target.closest
-        ? event.target.closest('.pet-menu-item')
+        ? event.target.closest('[data-action]')
         : null;
       if (!target) return;
       event.preventDefault();
-      handlePetMenuAction(target.getAttribute('data-action'));
+      const action = target.getAttribute('data-action');
+      if (action === 'more') {
+        toggleMoreOpen();
+        return;
+      }
+      // 选了具体动作就把抽屉收回去：抽屉是「选中即走」的一次性容器
+      setMoreOpen(false);
+      runQuickAction(action);
     });
   }
+
+  // ②d Phase 3.36：点抽屉以外的任何地方都收起它。
+  //     用 capture 是防输入框之类的控件把 pointerdown 吞掉；
+  //     气泡外的点击本来也到不了这里（窗口不拦截），由 blur 兜底。
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (!state.moreOpen) return;
+      const target = event.target;
+      if (quickActions && target && quickActions.contains(target)) return;
+      setMoreOpen(false);
+    },
+    true
+  );
 
   // ③ 松手：决定这次到底是单击还是拖拽
   window.addEventListener('mouseup', onMouseUp);
@@ -2357,21 +2691,15 @@ function bindEvents() {
   });
 
   // ⑤ 窗口失焦（Cmd+Tab 切走、或用户点了桌面别处）：
-  //    取消进行中的拖拽，收起菜单和气泡 —— 这就是「点击外部关闭」。
+  //    取消进行中的拖拽并收起气泡 —— 这就是「点击外部关闭」。
   window.addEventListener('blur', () => {
     cancelInteraction();
-    closePetMenu();
     setImeFriendly(false);
     if (state.bubbleOpen) closeBubble();
   });
 
-  // ⑤b 点空白处关菜单（用 mousedown，见 onDocumentMouseDown 的说明）
-  window.addEventListener('mousedown', onDocumentMouseDown, true);
-  // 菜单是 fixed 定位，屏幕尺寸一变就得关掉重开（否则会停在错的位置）；
-  // 待办页也依赖视口尺寸，气泡开着就重新量、重新摆。
+  // 视口尺寸变了，气泡（含待办 / 天气页）要重新量、重新摆
   window.addEventListener('resize', () => {
-    closePetMenu();
-    // 视口尺寸变了，气泡（含待办 / 天气页）要重新量、重新摆
     if (state.bubbleOpen) relayoutBubble();
   });
 
@@ -2458,13 +2786,7 @@ function onMouseDown(event) {
   // 在气泡上按下：完全交给输入框 / 按钮自己处理，这里不插手
   if (state.bubbleOpen && isPointOnBubble(x, y)) return;
 
-  // 在右键菜单上按下：交给按钮，别把桌宠拖走
-  if (state.menuOpen && isPointOnMenu(x, y)) return;
-
   if (!isPointOnPet(x, y)) return; // 防止误触发
-
-  // 菜单开着却去按桌宠：先把菜单收掉，避免两个浮层同时存在
-  closePetMenu();
 
   // 指针位置平时由 mousemove 维护；但「直接按下去、中间没动过」的情况下
   // （触控板轻点、自动化脚本）它可能还是旧的，导致松手时误判「不在宠物上」。
@@ -2622,6 +2944,9 @@ function startFling(vx, vy) {
   if (prefersReducedMotion()) return false;
 
   stopFling();
+
+  // 被甩出去：惊吓 + 生气，只走情绪层（关系层不扣，见 MOOD_FAVOR_DELTA.fling）
+  applyMoodEvent('fling', { persist: true });
 
   fling.active = true;
   fling.vx = vx;
@@ -2877,6 +3202,9 @@ function resetPress() {
     state.dragging = false;
     pet.classList.remove('dragging');
     document.body.classList.remove('dragging');
+    // 拖拽过程中为了跟手只做轻量定位（不重新量尺寸）；
+    // 松手后按真实可用空间正式重排一次，该翻边的翻边、该压缩的压缩。
+    if (state.bubbleOpen) reflowBubble();
   }
 }
 
@@ -2920,7 +3248,10 @@ function normalizeHistoryEntry(entry) {
   if (!role) return null;
   const content = typeof entry.content === 'string' ? entry.content.trim() : '';
   if (!content) return null;
-  return { role, content };
+  // Phase 3.32：新增 ts（写入时刻）。旧数据没有 ts → 0，注入时就不带时间前缀，
+  // 向后兼容，不需要迁移脚本。
+  const ts = Number(entry.ts);
+  return { role, content, ts: Number.isFinite(ts) && ts > 0 ? ts : 0 };
 }
 
 /** 从 localStorage 读记忆；任何异常都退化成空数组 */
@@ -3026,31 +3357,713 @@ function favorSystemBlock(favor) {
     '【系统隐藏设定 · 只在后台生效】',
     `你当前对主人的好感度是 ${clampFavor(favor)}/100，这个数值只用来决定你的语气。`,
     `当前档位：${tier.name} —— ${tier.mood}`,
+    '这是长期关系，不是此刻的心情；此刻心情另有一段，两者不要混为一谈。',
     '不要在回复里提到好感度、数值、档位或这段设定本身的任何内容。',
     '不管多不耐烦，都要把问题真正解决掉，不能因为闹脾气拒绝回答。',
   ].join('\n');
 }
 
+// -----------------------------------------------------------------------------
+// Phase 3.32：情绪层（快变量）
+//
+// 这一整段只做三件事：读/写/衰减、把一句话判成一个事件、把事件落到表情和语气。
+// 它和 settleFavorForMessage（关系层）是两条独立的线：
+//   · 情绪可以此刻很差，但关系依然很好（"我生气，但我还是帮你"）；
+//   · 关系可以很淡，但此刻很高兴（"哼，今天心情不错才理你"）。
+// -----------------------------------------------------------------------------
+
+function clampUnit(value) {
+  return Math.min(1, Math.max(0, value));
+}
+
+/** 读原始情绪；坏数据一律退化成基线，绝不让一条脏记录把表情搞崩 */
+function readMoodRaw() {
+  if (!hasLocalStorage()) return { v: MOOD_BASELINE.v, a: MOOD_BASELINE.a, at: 0 };
+  let raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(MOOD_STORAGE_KEY) || 'null');
+  } catch (err) {
+    return { v: MOOD_BASELINE.v, a: MOOD_BASELINE.a, at: 0 };
+  }
+  if (!raw || typeof raw !== 'object') {
+    return { v: MOOD_BASELINE.v, a: MOOD_BASELINE.a, at: 0 };
+  }
+  const v = Number(raw.v);
+  const a = Number(raw.a);
+  const at = Number(raw.at);
+  return {
+    v: Number.isFinite(v) ? Math.min(1, Math.max(-1, v)) : MOOD_BASELINE.v,
+    a: Number.isFinite(a) ? clampUnit(a) : MOOD_BASELINE.a,
+    at: Number.isFinite(at) && at > 0 ? at : 0,
+  };
+}
+
+function readLastSeen() {
+  if (!hasLocalStorage()) return 0;
+  try {
+    const n = Number(localStorage.getItem(LAST_SEEN_STORAGE_KEY));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch (err) {
+    return 0;
+  }
+}
+
+function writeLastSeen(ts) {
+  if (!hasLocalStorage()) return false;
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return false;
+  try {
+    localStorage.setItem(LAST_SEEN_STORAGE_KEY, String(n));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function writeMood(mood, at) {
+  if (!hasLocalStorage()) return false;
+  const m = mood && typeof mood === 'object' ? mood : MOOD_BASELINE;
+  const payload = {
+    v: Math.min(1, Math.max(-1, Number(m.v) || 0)),
+    a: clampUnit(Number(m.a) || 0),
+    at: Number(at) || Date.now(),
+  };
+  try {
+    localStorage.setItem(MOOD_STORAGE_KEY, JSON.stringify(payload));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
 /**
- * Phase 3.13 养成结算：**发送前**先算这一轮的变化。
- *   - 命中讨好词 → +10（命中多个也只加一次）
- *   - 没命中 → -1（日常闲聊会慢慢流失）
- * 结算后立刻夹到 0–100 并落盘；这次请求带的 system 用的就是结算后的值。
- * 即使请求后来失败了也不回滚：否则断网时可以先讨好再取消，来回刷数值。
+ * 把情绪从 fromAt 衰减到 toAt。
+ * 用半衰期而不是线性：真实情绪是「刚发生时最强烈，然后越来越淡」，
+ * 线性衰减会让「5 分钟前被夸」和「2 小时前被夸」显得一样。
+ */
+function decayMood(mood, fromAt, toAt) {
+  const src = mood && typeof mood === 'object' ? mood : MOOD_BASELINE;
+  const v0 = Number.isFinite(Number(src.v)) ? Number(src.v) : MOOD_BASELINE.v;
+  const a0 = Number.isFinite(Number(src.a)) ? clampUnit(Number(src.a)) : MOOD_BASELINE.a;
+  const t0 = Number(fromAt);
+  const t1 = Number(toAt);
+  const dt = Math.max(0, (Number.isFinite(t1) ? t1 : Date.now()) - (Number.isFinite(t0) ? t0 : 0));
+  if (!dt) return { v: v0, a: a0 };
+
+  const factor = Math.pow(0.5, dt / MOOD_HALF_LIFE_MS);
+  let v = MOOD_BASELINE.v + (v0 - MOOD_BASELINE.v) * factor;
+  let a = MOOD_BASELINE.a + (a0 - MOOD_BASELINE.a) * factor;
+  if (Math.abs(v - MOOD_BASELINE.v) < MOOD_DECAY_FLOOR) v = MOOD_BASELINE.v;
+  if (Math.abs(a - MOOD_BASELINE.a) < MOOD_DECAY_FLOOR) a = MOOD_BASELINE.a;
+  return { v, a };
+}
+
+/** **唯一**读取当前情绪的入口：先衰减到此刻，再返回 */
+function currentMood() {
+  return decayMood(state.mood, state.moodAt, Date.now());
+}
+
+/**
+ * 情绪 → 可读标签。
+ * 标签只用于内部（CSS / 场景块 / 排查），不需要也不允许说给用户听。
+ */
+function moodLabel(mood) {
+  const m = mood && typeof mood === 'object' ? mood : currentMood();
+  const v = Number(m.v) || 0;
+  const a = Number(m.a) || 0;
+  if (v <= -0.42 && a >= 0.55) return 'angry';
+  if (v <= -0.18) return 'annoyed';
+  if (v >= 0.55 && a >= 0.55) return 'excited';
+  if (v >= 0.32) return 'happy';
+  return 'calm';
+}
+
+/** 情绪 → 一句给模型看的「现在什么心情」（不是数值，避免模型复述数字） */
+function moodSystemLine(mood) {
+  const label = moodLabel(mood);
+  const table = {
+    angry: '你现在还在气头上，语气比平时冲，句子更短；但不会真的拒绝帮忙。',
+    annoyed: '你有点不耐烦，回话敷衍，能少说一句就少说一句。',
+    excited: '你心情意外地好，尾巴都快翘起来了，但嘴上仍然不肯承认。',
+    happy: '你今天心情不错，嫌弃里带着明显的松动，偶尔会多关心一句。',
+    calm: '你维持平时的半睁死鱼眼，嫌弃但正常干活。',
+  };
+  return table[label] || table.calm;
+}
+
+/**
+ * 情绪注入块。
+ * 刻意只说"什么心情"，不说数值 —— 上一版把 0–100 的分数直接写进 prompt，
+ * 模型偶尔会在回复里复述数字，而且它会把"关系"和"此刻"混成一个概念。
+ */
+function moodSystemBlock(mood) {
+  return [
+    '【系统隐藏设定 · 只在后台生效】',
+    `你此刻的心情：${moodSystemLine(mood)}`,
+    '心情和好感是两件事：心情会随时间自己变淡，好感是长期关系。不要把两者混为一谈。',
+    '不要用"我现在心情如何"这类元描述，只用语气、句长和动作体现。',
+  ].join('\n');
+}
+
+/**
+ * 一句话 → 事件。规则兜底，不做语义理解：
+ * 先看组合词（"大肥鱼真棒"是夸不是骂），再看冒犯/投喂/夸奖/敷衍。
+ * 以后想接模型分类，只要让上层把结果传进来，这里不用改。
+ */
+function detectUserEvent(text) {
+  const content = String(text == null ? '' : text).trim();
+  if (!content) return 'neutral';
+  const words = MOOD_EVENT_WORDS;
+
+  if (words.insultFirst.some((word) => content.includes(word))) return 'praise';
+  if (words.insult.some((word) => content.includes(word))) return 'insult';
+  if (words.feed.some((word) => content.includes(word))) return 'feed';
+  if (words.praise.some((word) => content.includes(word))) return 'praise';
+
+  // 敷衍只在「整句就是一个语气词」时判定，否则"嗯，这个 bug 我觉得是……"会被误伤
+  const bare = content.replace(/[\s，。！？、,.!?~～…]+/g, '');
+  if (bare.length <= 3 && words.neglect.some((word) => bare === word || bare.startsWith(word))) {
+    return 'neglect';
+  }
+  return 'neutral';
+}
+
+/** 关系层加减：统一走这里，别在各处直接改 state.favor */
+function nudgeFavor(delta) {
+  const amount = Number(delta) || 0;
+  if (!amount) return clampFavor(state.favor);
+  const next = clampFavor(clampFavor(state.favor) + amount);
+  state.favor = next;
+  writeFavor(next);
+  return next;
+}
+
+/**
+ * 把情绪写到 DOM。
+ * 只挂 dataset，不新建 DOM，也不改立绘 —— 没有「生气」差分图，
+ * 硬换图只会变成「又哭了」，所以视觉交给 CSS 的光晕（见 style.css 的 mood-halo）。
+ */
+function applyMoodVisual(mood) {
+  if (typeof document === 'undefined' || !document.body || !document.body.dataset) return;
+  document.body.dataset.mood = moodLabel(mood);
+}
+
+/**
+ * 事件落地：情绪 + 关系 + 表情 + 落盘。
+ * 返回结算后的情绪，方便调用方（场景块 / 调试）直接使用。
+ */
+function applyMoodEvent(eventKey, options) {
+  const opts = options || {};
+  const key = MOOD_EVENTS[eventKey] ? eventKey : 'neutral';
+  const delta = MOOD_EVENTS[key] || { v: 0, a: 0 };
+  const at = Number(opts.at) || Date.now();
+  const beforeMood = decayMood(state.mood, state.moodAt, at);
+
+  const next = {
+    v: Math.min(1, Math.max(-1, beforeMood.v + (delta.v || 0))),
+    a: clampUnit(beforeMood.a + (delta.a || 0)),
+  };
+
+  state.mood = next;
+  state.moodAt = at;
+  state.lastEventLabel = key;
+  if (opts.persist !== false) writeMood(next, at);
+  applyMoodVisual(next);
+  // 「刚进入炸毛」和「一直在生气」在视觉上要能区分：
+  // 前者由 CSS 的 mood-halo 脉冲承担，后者靠 dataset 常驻，不需要额外动画。
+
+  if (key !== 'neutral' && state.lastActiveAt > 0) {
+    // 情绪事件本身就是互动：不刷新的话，吵完架 60 秒她就睡着了
+    markActive();
+  }
+  return next;
+}
+
+/** 用户消息的轻量统计：只用来判断「他今天话很少」，不参与任何数值 */
+function updateUserStats(text) {
+  const bare = String(text == null ? '' : text).replace(/\s+/g, '');
+  const stats = state.userStats;
+  stats.total += 1;
+  if (bare.length <= 2) stats.shortStreak += 1;
+  else if (bare.length >= 6) stats.shortStreak = 0;
+}
+
+/**
+ * Phase 3.13 养成结算（Phase 3.32 起接情绪层）：
+ *   ① 先把这句话判成一个事件；
+ *   ② 关系层按事件加减 favor（冒犯 -6 / 投喂和夸奖 +10 / 敷衍 -3 / 日常 -1）；
+ *   ③ 情绪层按 MOOD_EVENTS 加减，并立刻衰减到此刻后落盘。
+ * 结算发生在**发送前**；即使请求后来失败也不回滚，否则可以反复"先讨好再取消"刷数值。
  */
 function settleFavorForMessage(text) {
   const content = String(text == null ? '' : text);
-  const hit = FAVOR_BOOST_WORDS.find((word) => content.includes(word)) || null;
-  const delta = hit ? FAVOR_BOOST_DELTA : FAVOR_DAILY_DELTA;
+  const event = detectUserEvent(content);
+  const favorDelta = Object.prototype.hasOwnProperty.call(MOOD_FAVOR_DELTA, event)
+    ? MOOD_FAVOR_DELTA[event]
+    : FAVOR_DAILY_DELTA;
+
   const before = clampFavor(state.favor);
-  const next = clampFavor(before + delta);
-  state.favor = next;
-  writeFavor(next);
+  const next = nudgeFavor(favorDelta);
+
+  updateUserStats(content);
+  const mood = applyMoodEvent(event, { persist: true });
+
   updateMemoryStatus();
   // Phase 3.16：好感度就是表情的输入，改完立刻重算，
   // 不要等到下一轮对话结束才换脸（那时用户早看到「该哭却没哭」了）。
   if (next !== before) updateBaseState();
-  return { before, delta, next, hit };
+  return { before, delta: favorDelta, next, event, mood, hit: event === 'praise' || event === 'feed' };
+}
+
+// -----------------------------------------------------------------------------
+// Phase 3.32：「此刻」与「过去」—— 给 system 加两层可感知的上下文
+// -----------------------------------------------------------------------------
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function weekdayCN(date) {
+  return ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][date.getDay()];
+}
+
+/** 时段词：模型靠它判断"现在该不该劝人睡觉" */
+function periodName(hour) {
+  if (hour < 5) return '凌晨';
+  if (hour < 9) return '清晨';
+  if (hour < 12) return '上午';
+  if (hour < 14) return '中午';
+  if (hour < 18) return '下午';
+  if (hour < 23) return '晚上';
+  return '深夜';
+}
+
+/**
+ * 相对时间标签（给历史消息用）。
+ * 目的不是精确，而是让模型知道"这是三天前的事"——
+ * 没有这层，10 条历史看起来全像刚刚发生，她就会反复追问已经解决的事。
+ */
+function relativeTimeLabel(ts) {
+  const then = Number(ts);
+  if (!Number.isFinite(then) || then <= 0) return '';
+  const now = new Date();
+  const date = new Date(then);
+  const diff = Math.max(0, now.getTime() - then);
+  const minute = 60 * 1000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+
+  if (diff < 2 * minute) return '刚才';
+  if (diff < hour) return `${Math.round(diff / minute)} 分钟前`;
+  if (diff < 6 * hour) return `${Math.round(diff / hour)} 小时前`;
+
+  const sameDay =
+    now.getFullYear() === date.getFullYear() &&
+    now.getMonth() === date.getMonth() &&
+    now.getDate() === date.getDate();
+  const clock = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  if (sameDay) return `今天 ${clock}`;
+
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (
+    yesterday.getFullYear() === date.getFullYear() &&
+    yesterday.getMonth() === date.getMonth() &&
+    yesterday.getDate() === date.getDate()
+  ) {
+    return `昨天 ${clock}`;
+  }
+
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日 ${clock}`;
+}
+
+/**
+ * 历史消息 → 请求体。
+ * 只给 user 消息加时间前缀：assistant 加前缀会污染她的说话方式，
+ * 模型很可能学会在回复开头也写"（昨天 23:40）"。
+ */
+function historyToMessages(list) {
+  return (Array.isArray(list) ? list : []).map((entry) => {
+    if (!entry || entry.role !== 'user' || !entry.ts) {
+      return { role: entry.role, content: entry.content };
+    }
+    const label = relativeTimeLabel(entry.ts);
+    return {
+      role: 'user',
+      content: label ? `（${label}）${entry.content}` : entry.content,
+    };
+  });
+}
+
+/**
+ * 情境块：她"活在此刻"的唯一来源。
+ * 数据全部来自本地已有状态（时间 / 天气 / 番茄钟 / 上次互动 / 敷衍连击），
+ * 不额外请求、不读用户隐私，也不需要模型额外的工具。
+ */
+function sceneSystemBlock() {
+  const now = new Date();
+  const hour = now.getHours();
+  const lines = [];
+
+  lines.push(
+    `【此刻】现在是${periodName(hour)} ${pad2(hour)}:${pad2(now.getMinutes())}，${weekdayCN(now)}。`
+  );
+
+  const weather =
+    state.weatherData && state.weatherData.ok === true ? state.weatherData.weather : null;
+  if (weather && weather.condition) {
+    const temp = Number(weather.temperature);
+    lines.push(
+      `窗外${weather.condition}${Number.isFinite(temp) ? `，${Math.round(temp)}°C` : ''}。` +
+        '只在自然相关时提一句，不要每轮都播报天气。'
+    );
+  }
+
+  if (state.pomodoro.phase === POMO_FOCUS) {
+    lines.push('主人正在番茄钟专注中，你安静陪着，不要主动打断。');
+  } else if (state.pomodoro.phase === POMO_REST) {
+    lines.push('主人刚结束一轮专注，正在休息。');
+  }
+
+  if (state.lastSeenAt > 0) {
+    const gap = Date.now() - state.lastSeenAt;
+    if (gap >= ABSENCE_MS) {
+      const hours = Math.round(gap / (60 * 60 * 1000));
+      lines.push(`主人隔了 ${hours} 小时才回来。你有点在意，但不会直接说"我想你"。`);
+    }
+  }
+
+  if (state.userStats.shortStreak >= NEGLECT_STREAK_LIMIT) {
+    lines.push('主人这几句都只有一两个字，你在意，但不想先服软。至多点一句，不要长篇说教。');
+  }
+
+  if (state.sleeping) {
+    lines.push('你刚被吵醒，还没完全清醒，可以带一点起床气。');
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * 跨轮的固定规则：语气优先级 + 口语化 + 不要机制泄露。
+ * 单独成块而不是塞进 SYSTEM_PROMPT：
+ *   ① SYSTEM_PROMPT 是用户逐字给定的，不该被改写；
+ *   ② 这些是"工程约束"，换人设时应当保留。
+ */
+const BEHAVIOR_RULES = [
+  '【表达规则 · 优先级高于一切】',
+  '1. 先按【此刻】和【现在的心情】决定语气，再按【本次回答的详细程度】决定信息量。',
+  '   信息量和语气冲突时：信息量服从详细程度，语气始终服从人设。',
+  '2. 你是桌宠，不是文档生成器：默认不用 Markdown 标题（#）、分隔线（---）、表格。',
+  '   只有【本次回答的详细程度】明确允许时才可以用小标题和列表；两处冲突时以详细程度为准。',
+  '3. 括号里的动作（如"（打了个哈欠）"）最多一处，不要每句都加。',
+  '4. 历史消息开头的"（昨天 23:40）"是时间标注，不是对话内容；你的回复不要带时间前缀。',
+  '5. 绝不提到好感度、情绪值、记忆条目、系统提示或这段规则的任何内容。',
+].join('\n');
+
+// -----------------------------------------------------------------------------
+// Phase 3.33：情节记忆（中期）+ 用户画像（长期）
+// -----------------------------------------------------------------------------
+
+function normalizeEpisode(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const text = typeof entry.text === 'string' ? entry.text.trim() : '';
+  if (!text) return null;
+  const importanceRaw = Number(entry.importance);
+  return {
+    id: String(entry.id || `ep_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
+    ts: Number.isFinite(Number(entry.ts)) && Number(entry.ts) > 0 ? Number(entry.ts) : Date.now(),
+    topic: typeof entry.topic === 'string' ? entry.topic.trim().slice(0, 40) : '',
+    text: text.slice(0, 160),
+    importance: Number.isFinite(importanceRaw)
+      ? Math.min(1, Math.max(0, importanceRaw))
+      : 0.5,
+    hits: Number.isFinite(Number(entry.hits)) ? Math.max(0, Math.floor(Number(entry.hits))) : 0,
+  };
+}
+
+function readEpisodes() {
+  if (!hasLocalStorage()) return [];
+  let raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(EPISODE_STORAGE_KEY) || '[]');
+  } catch (err) {
+    return [];
+  }
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeEpisode).filter(Boolean).slice(-EPISODE_STORE_LIMIT);
+}
+
+function writeEpisodes(list) {
+  if (!hasLocalStorage()) return false;
+  const clean = (Array.isArray(list) ? list : [])
+    .map(normalizeEpisode)
+    .filter(Boolean)
+    .sort((a, b) => a.ts - b.ts)
+    .slice(-EPISODE_STORE_LIMIT);
+  try {
+    localStorage.setItem(EPISODE_STORAGE_KEY, JSON.stringify(clean));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function readProfile() {
+  if (!hasLocalStorage()) return '';
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY) || '';
+    return typeof raw === 'string' ? raw.trim().slice(0, 300) : '';
+  } catch (err) {
+    return '';
+  }
+}
+
+function writeProfile(text) {
+  if (!hasLocalStorage()) return false;
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, String(text || '').trim().slice(0, 300));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * 中文没有空格，没有分词器时最稳的是「二字组」。
+ * 只做召回，不做理解：重合一两个词就足够判断"这段话和那条记忆有关"。
+ */
+const RECALL_STOP_BIGRAMS = new Set([
+  '我们', '你们', '他们', '什么', '怎么', '这个', '那个', '可以', '就是', '还是',
+  '因为', '所以', '但是', '然后', '现在', '今天', '明天', '昨天', '一个', '一下',
+  '没有', '不是', '知道', '觉得', '时候', '问题', '事情', '东西', '帮我', '给我',
+  '自己', '这样', '那样', '如果', '还有', '已经', '真的', '可能', '需要',
+]);
+
+function bigramSet(text) {
+  const s = String(text == null ? '' : text)
+    .replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '')
+    .toLowerCase();
+  const out = new Set();
+  for (let i = 0; i < s.length - 1; i += 1) {
+    const gram = s.slice(i, i + 2);
+    if (!RECALL_STOP_BIGRAMS.has(gram)) out.add(gram);
+  }
+  if (s.length === 1) out.add(s);
+  return out;
+}
+
+/**
+ * 召回：相似度 0.62 + 重要性 0.28 + 新鲜度 0.1。
+ * 故意让相似度占大头 —— 宁可想起"无关但相关"的事，也不要每轮把同一批记忆硬塞进去。
+ */
+function recallEpisodes(query, limit) {
+  const q = bigramSet(query);
+  if (!q.size || !state.episodes.length) return [];
+
+  const now = Date.now();
+  const scored = [];
+  for (const episode of state.episodes) {
+    const target = bigramSet(`${episode.text} ${episode.topic}`);
+    let overlap = 0;
+    for (const gram of q) {
+      if (target.has(gram)) overlap += 1;
+    }
+    if (!overlap) continue;
+
+    const sim = overlap / Math.max(1, Math.min(q.size, 8));
+    const importance = clamp(Number(episode.importance) || 0.5, 0, 1);
+    const ageDays = Math.max(0, (now - (Number(episode.ts) || now)) / 86400000);
+    const recency = 1 / (1 + ageDays / 14);
+    const score = sim * 0.62 + importance * 0.28 + recency * 0.1;
+    if (score >= EPISODE_RECALL_MIN_SCORE) scored.push({ episode, score });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored.slice(0, Math.max(1, Number(limit) || EPISODE_RECALL_LIMIT));
+
+  // 被想起过的记忆更牢：只加计数，不改分数（分数每轮重算，才不会越滚越偏）
+  if (top.length) {
+    for (const item of top) item.episode.hits = (Number(item.episode.hits) || 0) + 1;
+    writeEpisodes(state.episodes);
+  }
+  return top.map((item) => item.episode);
+}
+
+/**
+ * 记忆注入块。和情境块分工：
+ *   · 情境块 = 此刻发生了什么；
+ *   · 记忆块 = 你们之间发生过什么（以及她对他的稳定认识）。
+ */
+function memorySystemBlock(query) {
+  const parts = [];
+  if (state.profile) {
+    parts.push(`【你记得的他】${state.profile}`);
+  }
+
+  const hits = recallEpisodes(query, EPISODE_RECALL_LIMIT);
+  if (hits.length) {
+    parts.push('【你记得的事】（只是背景，不要生硬背诵）');
+    for (const episode of hits) {
+      const when = relativeTimeLabel(episode.ts);
+      parts.push(`- ${when ? `${when}：` : ''}${episode.text}`);
+    }
+    parts.push('如果记忆和当前对话冲突，一律以当前对话为准；不确定就说不记得。');
+  }
+
+  return parts.join('\n');
+}
+
+/** 从模型输出里抠出 JSON：容忍 ```json 围栏、前后寒暄、末尾多余标点 */
+function parseDistillJson(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return null;
+
+  let body = text;
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence && fence[1]) body = fence[1];
+
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+
+  try {
+    const parsed = JSON.parse(body.slice(start, end + 1));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** 合并新条目：同主题 + 开头高度相似视为同一件事，保留信息量更大的那条 */
+function mergeEpisodes(list) {
+  if (!Array.isArray(list) || !list.length) return 0;
+  let added = 0;
+
+  for (const raw of list) {
+    const episode = normalizeEpisode(raw);
+    if (!episode) continue;
+
+    const duplicate = state.episodes.find((old) => {
+      if (!old) return false;
+      if (old.topic && episode.topic && old.topic === episode.topic) {
+        return old.text.slice(0, 12) === episode.text.slice(0, 12);
+      }
+      return old.text === episode.text;
+    });
+
+    if (duplicate) {
+      // 同一件事被重新想起来：更新重要性，把时间标到最近一次
+      duplicate.importance = Math.max(duplicate.importance, episode.importance);
+      duplicate.ts = Math.max(duplicate.ts, episode.ts);
+      continue;
+    }
+
+    state.episodes.push(episode);
+    added += 1;
+  }
+
+  if (added) {
+    state.episodes.sort((a, b) => a.ts - b.ts);
+    if (state.episodes.length > EPISODE_STORE_LIMIT) {
+      state.episodes = state.episodes.slice(-EPISODE_STORE_LIMIT);
+    }
+    writeEpisodes(state.episodes);
+  }
+  return added;
+}
+
+/**
+ * 后台把最近几轮压成情节记忆。
+ *
+ * 三条硬约束：
+ *   ① 不 await、不挡 UI：用户在等回复，记忆整理慢一点没关系；
+ *   ② 任何失败都静默：没 key、断网、模型返回垃圾，都不该让聊天报错；
+ *   ③ 只读 state.history，不写 chat_history —— 压缩失败不会让对话记录变少。
+ */
+async function distillMemory() {
+  if (state.distilling) return false;
+  if (typeof fetch !== 'function') return false;
+
+  const key = readKey();
+  if (!key) return false;
+
+  const recent = state.history.slice(-MEMORY_DISTILL_EVERY * 2);
+  if (recent.length < 4) return false;
+
+  state.distilling = true;
+  try {
+    const transcript = recent
+      .map((entry) => `${entry.role === 'user' ? '主人' : '你'}：${entry.content}`)
+      .join('\n');
+
+    const system = [
+      '你是桌宠的记忆整理器。把下面这段对话压成最多 3 条「她视角」的记忆。',
+      '只输出一个 JSON 对象，不要解释、不要 Markdown：',
+      '{"episodes":[{"topic":"不超过8字","text":"她视角的一句话事实","importance":0.0-1.0}],"profile":"关于主人的稳定画像，最多60字，没有新信息就留空"}',
+      '规则：',
+      '1. text 用她的口吻和判断写，例如「主人第三次问我同一个 bug，笨蛋」，不要摘抄原话；',
+      '2. 只记具体发生过的事、持续的项目、明确的偏好或雷点；',
+      '3. 寒暄、一次性的情绪、没有信息量的对话不要记；',
+      '4. profile 是长期稳定的认识，不要写这一段里的临时情绪。',
+    ].join('\n');
+
+    const payload = {
+      model: CHAT_MODEL,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: transcript },
+      ],
+      stream: false,
+      max_tokens: MEMORY_DISTILL_MAX_TOKENS,
+      temperature: 0.3,
+    };
+
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+        // 打一个可识别的任务标记：排查网络面板、隔离测试请求都用得上，
+        // 也能避免把「记忆整理」误当成一次真实对话。
+        'X-Pet-Task': 'memory-distill',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res || res.ok !== true) return false;
+
+    const data = await res.json();
+    const message =
+      data && data.choices && data.choices[0] ? data.choices[0].message : null;
+    const content = message && typeof message.content === 'string' ? message.content : '';
+    const parsed = parseDistillJson(content);
+    if (!parsed) return false;
+
+    const episodes = Array.isArray(parsed.episodes)
+      ? parsed.episodes.slice(0, EPISODE_PER_DISTILL)
+      : [];
+    mergeEpisodes(episodes);
+
+    const profile = typeof parsed.profile === 'string' ? parsed.profile.trim() : '';
+    if (profile) {
+      state.profile = profile.slice(0, 300);
+      writeProfile(state.profile);
+    }
+
+    state.episodePending = 0;
+    return true;
+  } catch (err) {
+    return false;
+  } finally {
+    state.distilling = false;
+  }
+}
+
+/** 成功聊完一轮后调用：只累计，到阈值才真的发压缩请求（不阻塞调用方） */
+function noteMemoryProgress() {
+  state.episodePending += 1;
+  if (state.episodePending < MEMORY_DISTILL_EVERY) return;
+  // 不 await：它的返回值对聊天没有意义，失败也已经内部吞掉
+  distillMemory();
 }
 
 function readKey() {
@@ -3421,9 +4434,20 @@ function showDepthStatus(text, kind) {
   }
 }
 
-/** 让下拉框和状态行跟上 state.depth（启动、换档、兜底恢复都要调） */
+/**
+ * 让三个档位按钮 / 状态行跟上 state.depth（启动、换档、兜底恢复都要调）。
+ * Phase 3.31：控件从 <input type="range"> 换成三个 role="radio" 的按钮后，
+ * 不再有 value 可写，选中态统一落在 aria-checked 上，
+ * 并把 tabindex 收成「只有当前项可 Tab 进入」——这是 radiogroup 的标准行为。
+ */
 function syncDepthControls() {
-  if (depthSelect) depthSelect.value = state.depth;
+  for (const opt of depthOpts) {
+    if (!opt.el) continue;
+    const active = opt.key === state.depth;
+    opt.el.setAttribute('aria-checked', active ? 'true' : 'false');
+    opt.el.setAttribute('tabindex', active ? '0' : '-1');
+  }
+
   showDepthStatus(defaultDepthText());
 }
 
@@ -3623,6 +4647,11 @@ function applyFace(face, options) {
 function updateBaseState(options) {
   const opts = options || {};
 
+  // ⓪ 先把情绪写到 DOM 的 dataset（CSS 光晕用）。
+  //    放在最前面：后面每个分支都可能提前 return，
+  //    若只在「心情分支」里写，专注/牌局/睡眠时 dataset 会停在上一次的情绪。
+  applyMoodVisual(currentMood());
+
   // ① 被甩在空中：极致档换成「铁盆被扣在头上」的慌张差分，落地后再算。
   //    标准 / 轻量档没有 panic 这张图，applyFace() 内部查表回落到 pot，
   //    所以这里可以无条件传 panic，不用每档写分支。
@@ -3677,17 +4706,22 @@ function updateBaseState(options) {
   }
 
   // ⑥ 睡眠优先级高于心情：困了就是困了，不因为好感高而强撑
+  //    关系（favor）决定基础表情，需求里的三条分界一律不动；
+  //    情绪只在极端值上「提前一格」——好感 60 但刚被骂到 -0.62 也会真的难过，
+  //    这样表现才像人，而不是一个只会看分数的仪表盘。
+  const mood = currentMood();
   let next;
   if (state.sleeping) {
     next = FACE_SLEEP;
   } else {
     const favor = clampFavor(state.favor);
-    if (favor < FAVOR_SAD_BELOW) next = FACE_SAD;
-    else if (favor < FAVOR_IDLE_BELOW) next = FACE_IDLE;
+    if (favor < FAVOR_SAD_BELOW || mood.v <= -0.62) next = FACE_SAD;
+    else if (favor < FAVOR_IDLE_BELOW || mood.v <= -0.28) next = FACE_IDLE;
     else next = FACE_POT;
   }
 
   applyFace(next, opts);
+  applyMoodVisual(mood);
   return state.face;
 }
 
@@ -3740,6 +4774,8 @@ function wakeUp() {
   markActive(); // 醒来的这一刻重新计时，否则巡检下一秒又把她哄睡
   if (!state.sleeping) return false;
   state.sleeping = false;
+  // 起床气：被戳醒不是「开心被吵」，但也只是轻微不爽，不该扣关系
+  applyMoodEvent('wake', { persist: true });
   updateBaseState();
   return true;
 }
@@ -3898,6 +4934,42 @@ function positionPomoChip() {
 }
 
 /**
+ * Phase 3.34：番茄钟文案出口。
+ * Phase 3.36：抽屉收起后，剩余时间不能再只挂在按钮上 ——
+ * 「其他」按钮右侧加一枚小徽标，不展开也能看到还在计时。
+ */
+function syncQuickActions() {
+  const { phase, remainingMs } = state.pomodoro;
+  const idle = phase === POMO_IDLE;
+
+  let mmss = '';
+  if (!idle) {
+    const totalSeconds = Math.max(0, Math.round(Number(remainingMs) / 1000) || 0);
+    const mm = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+    const ss = String(totalSeconds % 60).padStart(2, '0');
+    mmss = `${mm}:${ss}`;
+  }
+
+  if (quickPomo) {
+    if (idle) quickPomo.textContent = '🍅 专注 25 分';
+    else {
+      quickPomo.textContent =
+        phase === POMO_FOCUS ? `🛑 停止 ${mmss}` : `🛑 休息 ${mmss}`;
+    }
+  }
+
+  if (quickMoreBadge) {
+    if (idle) {
+      quickMoreBadge.hidden = true;
+      quickMoreBadge.textContent = '';
+    } else {
+      quickMoreBadge.hidden = false;
+      quickMoreBadge.textContent = phase === POMO_FOCUS ? `🍅 ${mmss}` : `☕ ${mmss}`;
+    }
+  }
+}
+
+/**
  * 应用一份主进程快照。
  *
  * 只有 **phase 变化** 才重算表情：
@@ -3909,6 +4981,7 @@ function applyPomodoroSnapshot(raw) {
   state.pomodoro = normalizeSnapshot(raw);
 
   renderPomoChip();
+  syncQuickActions();
 
   if (state.pomodoro.phase === prevPhase) return;
 
@@ -4039,134 +5112,84 @@ function bindPomodoroEvents() {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Phase 3.18：右键菜单
-//
-// 以前右键 = 直接查余额。现在一个右键要承载「专注 / 休息 / 停止 / 余额 / 设置」，
-// 必须升级成菜单。实现要点：
-//   ① 必须算进「可交互区域」，否则鼠标穿透会让按钮点不动（见 isPointInteractive）；
-//   ② 打开时把焦点给第一项，键盘能直接上下选（桌宠是常驻窗口，键盘可达性很要紧）；
-//   ③ 任何一次「点别处 / ESC / 失焦 / 拖拽」都要关掉，否则菜单会飘在桌面上。
-// -----------------------------------------------------------------------------
+/**
+ * Phase 3.36：「其他」抽屉的开合。
+ *
+ * 它不进 state.panel：待办 / 天气那种是「整页视图」，切走要复位一堆东西；
+ * 抽屉只是聊天视图内部的一个 display 开关，收起不会丢任何状态。
+ *
+ * 展开时气泡会变高，所以必须重排 —— 否则尾巴还钉在旧高度上。
+ */
+function setMoreOpen(open, { focusFirst = false } = {}) {
+  const next = Boolean(open);
+  const changed = next !== state.moreOpen;
+  state.moreOpen = next;
 
-function openPetMenu(x, y) {
-  if (!petMenu) return;
+  if (quickMorePanel) quickMorePanel.hidden = !next;
+  if (quickMore) quickMore.setAttribute('aria-expanded', next ? 'true' : 'false');
 
-  state.menuOpen = true;
-  if (petMenu.classList) petMenu.classList.add('is-open');
-  petMenu.setAttribute('aria-hidden', 'false');
+  if (changed && state.bubbleOpen) relayoutBubble();
 
-  // Phase 3.22：先按下锁定态，再量尺寸 —— 顶部那行提示会改变菜单高度，
-  // 顺序反了就会出现「菜单比命中框高一截，最后一项点不动」。
-  lockMenuForGame();
-
-  const w = petMenu.offsetWidth || 148;
-  const h = petMenu.offsetHeight || 180;
-  state.menuSize = { w, h };
-
-  // 默认出现在鼠标右下方；右侧 / 底边放不下就翻到另一侧，保证整块菜单可见
-  let mx = x + 2;
-  let my = y + 2;
-  if (mx + w > state.bounds.width) mx = Math.max(0, x - w - 2);
-  if (my + h > state.bounds.height) my = Math.max(0, y - h - 2);
-
-  state.menuPos = { x: mx, y: my };
-  petMenu.style.transform = `translate3d(${Math.round(mx)}px, ${Math.round(my)}px, 0)`;
-
-  // 菜单可交互：立刻关掉穿透，否则鼠标移上去是「点桌面」
-  setIgnoreMouse(false);
-
-  // 键盘可达性：把焦点给第一项，Tab / 方向键就能直接选（单测的 mock 元素没有
-  // querySelector，所以先做能力检测，不能想当然）
-  const first =
-    typeof petMenu.querySelector === 'function'
-      ? petMenu.querySelector('.pet-menu-item:not(:disabled)') ||
-        petMenu.querySelector('.pet-menu-item')
-      : null;
-  if (first && typeof first.focus === 'function') first.focus({ preventScroll: true });
+  if (next && focusFirst && quickPomo && typeof quickPomo.focus === 'function') {
+    quickPomo.focus();
+  }
 }
 
-function closePetMenu() {
-  if (!state.menuOpen || !petMenu) return;
-  state.menuOpen = false;
-  if (petMenu.classList) petMenu.classList.remove('is-open');
-  petMenu.setAttribute('aria-hidden', 'true');
-
-  const active = document.activeElement;
-  if (
-    active &&
-    typeof petMenu.contains === 'function' &&
-    petMenu.contains(active) &&
-    typeof active.blur === 'function'
-  ) {
-    active.blur();
-  }
-
-  // 关掉之后指针可能已经不在球上，重新判定穿透
-  refreshIgnore();
+/** 点「其他」按钮：展开 / 收起。展开时把焦点交给第一项，键盘用户少 Tab 一次。 */
+function toggleMoreOpen() {
+  const next = !state.moreOpen;
+  setMoreOpen(next, { focusFirst: next });
 }
 
-/** 菜单项动作。每个动作都以「先关菜单」开头 —— 否则菜单会盖在结果上 */
-function handlePetMenuAction(action) {
-  closePetMenu();
+/**
+ * 快捷操作条的动作出口（Phase 3.35：原来叫 handlePetMenuAction）。
+ * 抽屉里的三个动作共用一套动作名，事件委托只负责把 data-action 传进来。
+ * 「其他」按钮本身不在这里处理（它是开合开关，不是动作）。
+ */
+function runQuickAction(action) {
+  // Phase 3.22/3.34：牌局进行中只放行番茄钟那一项 ——
+  // 计时可能还在跑，得留一条能停下来的路。
+  // 按钮已经点不到了（聊天视图被牌桌盖住），这里是第二道闸。
+  // 工作台也放行：它不碰牌局状态，而且用户可能就是想换个地方待着。
+  if (state.game && state.game.active && action !== 'pomodoro-toggle' && action !== 'hall') return;
 
-  // Phase 3.22：牌局进行中只放行「停止计时」。
-  // 菜单项已经置灰了，这里是第二道闸 —— 键盘触发 / 程序触发都绕不过去。
-  if (state.game && state.game.active && action !== 'pomodoro-stop') return;
-
-  if (action === 'pomodoro-focus') {
-    startPomodoro(POMO_FOCUS);
+  if (action === 'hall') {
+    openHall();
     return;
   }
-  if (action === 'pomodoro-rest') {
-    startPomodoro(POMO_REST);
-    return;
-  }
-  if (action === 'pomodoro-stop') {
-    stopPomodoro();
+
+  if (action === 'pomodoro-toggle') {
+    // 一个按钮两种语义：空闲时是「开始」，计时中是「停止」。
+    // 专注结束会由主进程自动接 5 分钟休息、休息结束自动回空闲
+    // （main.js 的 pomoFinish），所以不需要单独的「开启休息」入口。
+    if (state.pomodoro.phase === POMO_IDLE) startPomodoro(POMO_FOCUS);
+    else stopPomodoro();
     return;
   }
   if (action === 'game') {
     enterGame();
     return;
   }
-  // Phase 3.25：待办是 #bubble 的第五个视图，不再另开悬浮面板
-  if (action === 'todo') {
-    toggleTodoPanel();
-    return;
-  }
-  // Phase 3.27：天气页（同一个菜单项负责显示 / 隐藏）
-  if (action === 'weather') {
-    toggleWeatherPanel();
-    return;
-  }
   if (action === 'wallet') {
     refreshBalance();
     return;
   }
-  if (action === 'settings') {
-    if (!state.bubbleOpen) openBubble();
-    setPanel('settings');
-    relayoutBubble();
-  }
 }
 
 /**
- * 点空白处 / 键盘 Tab 出去 / 失焦都要收起菜单。
- * ⚠️ 用 mousedown 而不是 click：click 在 mouseup 之后，
- *    那时菜单项已经被「关菜单」逻辑藏起来了，点击永远落空。
- *    菜单内部的 mousedown 直接放行（交给按钮自己的 click）。
+ * 进入工作台大厅。
+ *
+ * 桌宠窗口会被主进程隐藏（hall.open 里 pet.hide()），关掉大厅后自动回来，
+ * 所以这里不需要自己隐藏窗口 —— 只负责收起气泡，免得回来时还挂着一个
+ * 半透明的对话框飘在桌面上。
  */
-function onDocumentMouseDown(event) {
-  if (!state.menuOpen) return;
-  if (
-    petMenu &&
-    typeof petMenu.contains === 'function' &&
-    petMenu.contains(event && event.target)
-  ) {
+function openHall() {
+  if (!api || typeof api.openHall !== 'function') {
+    appendMessage('assistant', '这一版还没接上工作台入口。', { plain: true, copy: false });
     return;
   }
-  closePetMenu();
+  if (state.bubbleOpen) closeBubble();
+  api.openHall();
 }
 
 /**
@@ -4339,10 +5362,7 @@ function applyDepth(depth, options) {
     );
     applyTransform();
 
-    if (state.bubbleOpen) {
-      measureBubble();
-      positionBubble();
-    }
+    if (state.bubbleOpen) reflowBubble();
     refreshIgnore();
   };
 
@@ -4563,7 +5583,7 @@ function renderMarkdown(source) {
 /** 消息变化后重新量尺寸 + 重新摆位置（不这么做，长出来的部分会点不动） */
 function relayoutBubble() {
   measureBubble();
-  if (state.bubbleOpen) positionBubble();
+  if (state.bubbleOpen) reflowBubble();
   // 气泡高度变了会重新翻边（上/下），胶囊跟着换边
   positionPomoChip();
 }
@@ -4812,6 +5832,8 @@ function setPanel(name) {
   // 齿轮只属于聊天页 / 设置页：牌桌有 [X]，待办 / 天气页有页签和 [X]；
   // 再并排一个齿轮会让人以为它也能「关掉」当前页。
   if (bubbleGear) bubbleGear.hidden = state.panel === 'game' || isTodo || isWeather;
+  // 放大按钮在所有非牌局页面都保留：待办 / 天气 / 设置同样可能需要更大空间
+  if (bubbleExpand) bubbleExpand.hidden = state.panel === 'game';
 
   if (bubbleTitle) {
     bubbleTitle.textContent =
@@ -4826,13 +5848,11 @@ function setPanel(name) {
               : '吃白饭的大肥鱼';
   }
 
-  // 待办 / 天气的开合 = 气泡开着且当前页就是它；右键菜单文案跟着走。
+  // 待办 / 天气的开合 = 气泡开着且当前页就是它。
   state.todoOpen = Boolean(state.bubbleOpen && isTodo);
   state.weatherOpen = Boolean(state.bubbleOpen && isWeather);
   // 切走天气页就顺手把地区浮层收掉，免得下次进来它还开着
   if (!isWeather) closeWeatherLocPanel();
-  setMenuTodoLabel();
-  setMenuWeatherLabel();
   if (!isTodo) clearTodoSay();
 
   if (state.panel === 'settings') {
@@ -4903,7 +5923,75 @@ function resetWalletView() {
  */
 function updateMemoryStatus() {
   if (!memoryStatus) return;
-  memoryStatus.textContent = `记忆 ${state.history.length} 条`;
+  const episodes = Array.isArray(state.episodes) ? state.episodes.length : 0;
+  memoryStatus.textContent = `记忆 ${state.history.length} 条 · 她记得 ${episodes} 件事`;
+}
+
+/**
+ * 渲染「她记得的事」。
+ * 只读 + 单条删除：用户有知情权和纠正权（隐私要求），
+ * 也让记忆可校准 —— 记错了比记少了更出戏。
+ */
+function renderMemoryList() {
+  if (typeof document === 'undefined') return;
+
+  if (memoryList) {
+    memoryList.textContent = '';
+    const items = (Array.isArray(state.episodes) ? state.episodes : [])
+      .slice()
+      .sort((a, b) => b.ts - a.ts);
+
+    if (!items.length) {
+      const empty = document.createElement('li');
+      empty.className = 'memory-empty';
+      empty.textContent = '她还没记住什么。多聊几次就会有了。';
+      memoryList.appendChild(empty);
+    } else {
+      for (const episode of items) {
+        const li = document.createElement('li');
+        li.className = 'memory-item';
+
+        const text = document.createElement('span');
+        text.className = 'memory-item-text';
+        text.textContent = episode.text;
+
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'memory-item-del';
+        del.textContent = '忘掉';
+        del.title = '让她忘掉这件事';
+        del.addEventListener('click', () => removeEpisode(episode.id));
+
+        li.appendChild(text);
+        li.appendChild(del);
+        memoryList.appendChild(li);
+      }
+    }
+  }
+
+  if (memoryProfile) {
+    memoryProfile.textContent = state.profile || '';
+    memoryProfile.hidden = !state.profile;
+  }
+
+  if (memoryToggle) {
+    memoryToggle.setAttribute('aria-expanded', state.memoryOpen ? 'true' : 'false');
+    memoryToggle.textContent = state.memoryOpen ? '收起她记得的事' : '看看她记得什么';
+  }
+  if (memoryPanel) memoryPanel.hidden = !state.memoryOpen;
+}
+
+/** 单条遗忘：只删这一条，不动好感、不动其它记忆 */
+function removeEpisode(id) {
+  const key = String(id || '');
+  if (!key) return false;
+  const before = state.episodes.length;
+  state.episodes = state.episodes.filter((episode) => episode && episode.id !== key);
+  if (state.episodes.length === before) return false;
+  writeEpisodes(state.episodes);
+  renderMemoryList();
+  updateMemoryStatus();
+  return true;
 }
 
 /**
@@ -4914,15 +6002,26 @@ function updateMemoryStatus() {
 function onClearMemory() {
   state.history = [];
   writeHistory([]);
+  // Phase 3.33：情节记忆和画像也属于「记忆」，一起清。
+  // 但留一句关系摘要，避免出现「她莫名对你好，却完全不记得为什么」的割裂。
+  state.episodes = [];
+  writeEpisodes([]);
+  state.profile = '你们认识有一阵子了。具体的事她记不清，只记得关系还在。';
+  writeProfile(state.profile);
+  state.lastSeenAt = 0;
+  state.episodePending = 0;
+
   if (hasLocalStorage()) {
     try {
       localStorage.removeItem(HISTORY_STORAGE_KEY);
+      localStorage.removeItem(LAST_SEEN_STORAGE_KEY);
     } catch (err) {
       /* 清不掉就算了，内存里已经空了 */
     }
   }
 
   if (bubbleLog) bubbleLog.textContent = '';
+  renderMemoryList();
   updateMemoryStatus();
   appendMessage('notice', '记忆清空了，重新认识一下？');
   relayoutBubble();
@@ -4969,17 +6068,18 @@ function onClearKey() {
 function handleEscape(event) {
   if (!event || event.key !== 'Escape') return;
 
-  // 菜单优先：ESC 先收菜单，再管地区面板 / 待办，最后管气泡
-  if (state.menuOpen) {
-    event.preventDefault();
-    closePetMenu();
-    return;
-  }
-
   // Phase 3.28：地区选择浮层比天气页更靠上一层，ESC 先收它。
   if (state.weatherLocOpen) {
     event.preventDefault();
     closeWeatherLocPanel();
+    return;
+  }
+
+  // Phase 3.36：「其他」抽屉是很轻的一层，先收它，再轮到待办等整页视图。
+  if (state.moreOpen) {
+    event.preventDefault();
+    setMoreOpen(false);
+    if (quickMore && typeof quickMore.focus === 'function') quickMore.focus();
     return;
   }
 
@@ -5050,11 +6150,13 @@ function renderGameScore() {
   }
 }
 
-/** 手牌区 / 结果按钮二选一。两者高度一致（CSS 钉了 min-height），切换时面板不抽动 */
+/**
+ * Phase 3.34：手牌区常驻，窗口里只有「出拳」这一个动作。
+ * 之前这里要在手牌区 / 结果按钮之间二选一，现在结果只是文字，
+ * 再点一张手牌就是下一局 —— 少一次点击，也少一块会过期的命中框。
+ */
 function renderGameState() {
-  const over = Boolean(state.game.over);
-  if (gameHands) gameHands.hidden = over;
-  if (gameActions) gameActions.hidden = !over;
+  if (gameHands) gameHands.hidden = false;
 }
 
 /**
@@ -5065,9 +6167,8 @@ function renderGameState() {
 function bumpGameFavor(delta) {
   const amount = Number(delta) || 0;
   if (!amount) return state.favor;
-  state.favor = clampFavor(clampFavor(state.favor) + amount);
-  writeFavor(state.favor);
-  return state.favor;
+  // 统一走 nudgeFavor：数值夹取、落盘只有一处实现
+  return nudgeFavor(amount);
 }
 
 /**
@@ -5076,8 +6177,12 @@ function bumpGameFavor(delta) {
  */
 function playRound(playerHand) {
   const g = state.game;
-  if (!g.active || g.over) return null;
+  if (!g.active) return null;
   if (!GAME_HAND_LABEL[playerHand]) return null;
+
+  // Phase 3.34：上一局的结果还摊在屏幕上 → 这一拳就是「再来一局」。
+  // 先把手势收回去、清掉台词，再正常判定；比分继续累计。
+  if (g.over) nextGameRound();
 
   const fishHand = randomGameHand();
   const verdict = judgeGame(playerHand, fishHand);
@@ -5092,6 +6197,10 @@ function playRound(playerHand) {
   g.face = GAME_FACE[verdict] || FACE_POT;
 
   bumpGameFavor(GAME_FAVOR[verdict]);
+  // 注意命名方向：verdict 是「玩家」的结果。
+  // 玩家赢 = 她输（不服气）；玩家输 = 她赢（得意）。
+  if (verdict === 'win') applyMoodEvent('lose', { persist: true });
+  else if (verdict === 'lose') applyMoodEvent('win', { persist: true });
 
   const line = GAME_LINES[verdict] || '';
   if (gameMoves) {
@@ -5179,7 +6288,6 @@ function endGame(showChat) {
   if (gameMoves) gameMoves.textContent = '';
   if (gameLine) gameLine.textContent = '';
   if (gameHands) gameHands.hidden = false;
-  if (gameActions) gameActions.hidden = true;
 
   if (wasPlaying) updateBaseState();
 
@@ -5202,28 +6310,8 @@ function resetGameView() {
   if (viewGame) viewGame.hidden = true;
   if (bubbleTitle) bubbleTitle.textContent = '吃白饭的大肥鱼';
   if (bubbleGear) bubbleGear.hidden = false;
+  if (bubbleExpand) bubbleExpand.hidden = false;
   return true;
-}
-
-/**
- * 牌局进行中把菜单里「会打断牌局」的项置灰。
- * 只留「停止计时」：它是安全阀 —— 番茄钟是别人的时间，不该被牌局困住。
- * ⚠️ 单测的 mock 元素没有 querySelectorAll，所以先做能力检测。
- */
-function lockMenuForGame() {
-  if (!petMenu) return;
-  const locked = Boolean(state.game && state.game.active);
-
-  if (petMenuNote) petMenuNote.hidden = !locked;
-  if (typeof petMenu.querySelectorAll !== 'function') return;
-
-  const items = petMenu.querySelectorAll('.pet-menu-item');
-  for (let i = 0; i < items.length; i += 1) {
-    const item = items[i];
-    if (!item) continue;
-    const action = typeof item.getAttribute === 'function' ? item.getAttribute('data-action') : '';
-    item.disabled = locked && action !== 'pomodoro-stop';
-  }
 }
 
 /** 从点击目标往上找「那是一张手牌吗」。不用 closest：mock 元素不一定有 */
@@ -5255,19 +6343,6 @@ function bindGameEvents() {
     });
   }
 
-  if (gameAgain && typeof gameAgain.addEventListener === 'function') {
-    gameAgain.addEventListener('click', (event) => {
-      if (event && typeof event.preventDefault === 'function') event.preventDefault();
-      nextGameRound();
-    });
-  }
-
-  if (gameQuit && typeof gameQuit.addEventListener === 'function') {
-    gameQuit.addEventListener('click', (event) => {
-      if (event && typeof event.preventDefault === 'function') event.preventDefault();
-      endGame(true);
-    });
-  }
 }
 
 // -----------------------------------------------------------------------------
@@ -5326,14 +6401,27 @@ function buildPayload(text, depthKey) {
   // 只带最近 5 轮（10 条）：更早的内容会被截断，避免请求体越长越贵、越慢。
   // state.history 里存的都是「已经成功聊过」的轮次，当前这句在最后单独追加。
   const recent = state.history.slice(-HISTORY_INJECT_LIMIT);
+
+  // Phase 3.32/3.33：system 从「一段人设」扩成「人设 + 此刻 + 关系 + 心情 + 记忆」。
+  // 顺序有意为之：越往后越具体、越容易被模型遵守；
+  // 详细程度放最后，因为它是本次请求的硬约束，必须压过前面的气质描述。
+  const system = [
+    SYSTEM_PROMPT,
+    BEHAVIOR_RULES,
+    favorSystemBlock(state.favor),
+    moodSystemBlock(currentMood()),
+    memorySystemBlock(text),
+    sceneSystemBlock(),
+    `【本次回答的详细程度】${cfg.style}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
   const payload = {
     model: cfg.model,
     messages: [
-      {
-        role: 'system',
-        content: `${SYSTEM_PROMPT}\n\n${favorSystemBlock(state.favor)}\n\n【本次回答的详细程度】${cfg.style}`,
-      },
-      ...recent,
+      { role: 'system', content: system },
+      ...historyToMessages(recent),
       { role: 'user', content: text },
     ],
     stream: false,
@@ -5502,23 +6590,22 @@ function showWalletMessage(text) {
 }
 
 /**
- * 右键桌宠：打开菜单（Phase 3.18）。
- * 「查余额」变成了菜单里的一项，逻辑抽到 refreshBalance()。
+ * 右键桌宠（Phase 3.35）：直接开关对话框。
+ * 原来的右键菜单已经并入气泡，右键不再需要浮层定位 / 穿透计算，
+ * 语义变成「叫出聊天」——和左键单击保持一致，只是不触发拖拽。
  *
  * ⚠️ 必须 preventDefault：Electron 在 macOS 上会弹系统右键菜单，盖在桌宠上很出戏。
- * ⚠️ 只拦右键：左键的拖拽 / 点击开关气泡逻辑在 onMouseDown 里，button!==0 时直接返回。
+ * ⚠️ 只拦右键：左键的拖拽 / 点击逻辑在 onMouseDown 里，button!==0 时直接返回。
  */
 function onPetContextMenu(event) {
   event.preventDefault();
   event.stopPropagation();
 
-  if (state.menuOpen) {
-    closePetMenu();
+  if (state.bubbleOpen) {
+    closeBubble();
     return;
   }
-
-  // 右键时如果气泡开着，先记下指针位置：菜单定位用事件坐标，不用 state.pointer
-  openPetMenu(event.clientX, event.clientY);
+  openBubble();
 }
 
 /**
@@ -5543,6 +6630,1164 @@ async function refreshBalance() {
   showWalletMessage(result.reason === 'no-key' ? BALANCE_NO_KEY_TEXT : BALANCE_ERROR_TEXT);
 }
 
+// =============================================================================
+// Phase 4：本地系统指令（不经过 AI）
+// [AI-GEN]
+//
+// 为什么要在 onSend 里「优先拦截」：
+//   「打开计算器」这种话没必要花 token，也不该因为没填 API key 就用不了。
+//   本地指令命中后直接 return，既不调 requestDeepSeek，也不往 state.history
+//   里写任何东西 —— 聊天记忆只记录真正的 AI 对话，不被系统操作污染。
+//
+// 安全边界不在这里：这里只负责「听懂」和「二次确认」。
+// 真正的红线校验在主进程 sysAssertWritablePath，绕过 UI 也删不掉 /System。
+// =============================================================================
+
+/** 时间类：几点 / 现在时间 / 今天几号 */
+/**
+ * [AI-GEN] AI 兜底解析（只填槽位，不执行）。
+ * 本地正则没覆盖到的长尾表达（多层路径、指代、复杂语序）交给模型，
+ * 模型只输出「用户想干什么」的结构化参数，路径仍然由
+ * normalizeLocalTarget + 主进程 sys-* 解析，AI 永远不碰文件系统。
+ */
+const INTENT_SYSTEM_PROMPT = `你是桌宠的文件指令解析器。只输出一个 JSON 对象，不要解释、不要 Markdown。
+字段：
+- action: "trash" | "move" | "create" | "find" | "none"
+- source: 用户原话里表示「源文件/源文件夹」的片段，必须原样摘抄，不要改写成路径、不要补全绝对路径
+- dest: 用户原话里表示「目标位置」的片段，原样摘抄
+- name: 新建时的名字片段，原样摘抄（含扩展名）
+- kind: "file" 或 "dir"（仅 create 用）
+- keyword: 查找时的关键词（仅 find 用）
+- confidence: 0 到 1 的数字，拿不准就调低
+
+判定规则：
+- 删除 / 删掉 / 扔进回收箱 / 移到废纸篓 → trash
+- 移动 / 移到 / 转移到 / 放进 / 放到 / 改名 / 重命名 / 恢复 → move
+- 新建 / 创建 / 建一个 → create
+- 查找 / 找一下 / 搜索 → find
+- 不是文件操作（闲聊、写代码、问问题）→ action 填 none
+- 绝对不要输出绝对路径，绝对不要自己猜目录
+
+示例输入：把桌面上的“seminar”中的“测试”移动到桌面上
+示例输出：{"action":"move","source":"桌面上的“seminar”中的“测试”","dest":"桌面上","confidence":0.95}`;
+
+/** 请求槽位解析的超时：解析只是「加速器」，超时就直接回退正常聊天 */
+const INTENT_TIMEOUT_MS = 12000;
+/** 低于这个置信度就当没听懂，回退聊天让模型自己追问 */
+const INTENT_MIN_CONFIDENCE = 0.55;
+
+/** 疑似文件指令的动词 / 名词线索：只用来决定「值不值得多花一次请求」 */
+const LOCAL_FILE_VERB_RE =
+  /(?:删除|删掉|删了|删|移除|扔掉|扔进|清理|新建|创建|建立|建个|建一个|移动|移到|转移到|转移|挪到|挪动|搬到|搬移|放到|放进|放入|改名|重命名|恢复|还原|查一下|查找|搜索|找到|找一下|找找)/;
+const LOCAL_FILE_NOUN_RE =
+  /(?:文件|文件夹|目录|桌面|下载|文稿|文档|图片|照片|音乐|影片|电影|回收箱|回收站|废纸篓|垃圾桶|路径|引用|附件|\.(?:txt|md|markdown|jpg|jpeg|png|gif|pdf|docx?|xlsx?|pptx?|zip|rar|json|ya?ml|js|ts|tsx|jsx|py|html|css|sh|log)\b|[~\/])/;
+/** 删除类动词本身就足够可疑：用户说「把它删了」也该让 AI 看一下 */
+const LOCAL_FILE_DELETE_RE = /(?:删除|删掉|删了|移除|扔掉|扔进|清理)/;
+
+const LOCAL_TIME_RE =
+  /(几点|现在时间|当前时间|什么时间|今天几号|今天星期几|今天周几|现在什么时候)/;
+
+/** 打开类：打开 xxx */
+const LOCAL_OPEN_RE = /^(?:打开|启动|开一下|开下)\s*(.+)$/;
+
+/**
+ * 常见「打开」目标。keys 用小写匹配，命中即可（不要求整句等于）。
+ * type: 'url' → sys-open-url；'app' → sys-open-app
+ */
+const LOCAL_OPEN_TARGETS = [
+  { keys: ['b站', 'bilibili', '哔哩哔哩'], type: 'url', target: 'https://www.bilibili.com', label: 'B站' },
+  { keys: ['github', 'git hub'], type: 'url', target: 'https://github.com', label: 'GitHub' },
+  { keys: ['计算器', 'calculator'], type: 'app', target: 'Calculator', label: '计算器' },
+  {
+    keys: ['vscode', 'vs code', 'visual studio code', '代码编辑器'],
+    type: 'app',
+    target: 'Visual Studio Code',
+    label: 'VSCode',
+  },
+  { keys: ['谷歌浏览器', 'chrome'], type: 'app', target: 'Google Chrome', label: 'Chrome' },
+  { keys: ['浏览器', 'safari'], type: 'app', target: 'Safari', label: 'Safari' },
+  { keys: ['终端', 'terminal'], type: 'app', target: 'Terminal', label: '终端' },
+  { keys: ['访达', 'finder'], type: 'app', target: 'Finder', label: '访达' },
+  { keys: ['微信'], type: 'app', target: 'WeChat', label: '微信' },
+  { keys: ['网易云音乐'], type: 'app', target: 'NetEaseMusic', label: '网易云音乐' },
+  { keys: ['备忘录', 'notes'], type: 'app', target: 'Notes', label: '备忘录' },
+];
+
+/** 删除动词：长的排前面，避免「删掉」被「删」先咬一口 */
+const LOCAL_DELETE_VERB =
+  '(?:删掉|删除|删了|扔进回收站|丢进回收站|移到回收站|移至回收站|放进回收站|扔到回收站)';
+
+/** 移动 / 重命名动词 */
+const LOCAL_MOVE_VERB =
+  '(?:重命名为|重命名成|重命名|改名为|改名成|改成|转存到|转移到|转移至|恢复为|恢复到|还原为|还原到|移动到|移入|移到|挪动到|挪到|搬到|搬移|放到|放入|移动)';
+
+/**
+ * 这些词是「抽象对象」，不是文件。命中就交回 AI，不要抢着弹确认框。
+ * 例如「删除聊天记录」「把这个 bug 改成红色」。
+ */
+const LOCAL_NON_FILE_WORDS =
+  /^(?:这个|那个|它|他|她|这|那|这些|那些|所有|全部|一切|东西|文件|文件夹|目录|路径|bug|代码|记录|消息|对话|聊天|历史|记忆|缓存|为什么|怎么)/i;
+
+/** 「我的聊天记录」这类是抽象对象，不是文件；但不能因此把「我的文件」也误杀 */
+const LOCAL_NON_FILE_POSSESSIVE =
+  /^(?:我的|你的|他的|她的)(?:聊天|记录|消息|历史|记忆|对话|代码|数据|东西|隐私)/;
+
+/**
+ * 搜索关键词里这些是「聊天对象」不是文件名。
+ * 没有这层过滤，「找工作」会被当成搜索文件。
+ */
+const LOCAL_FIND_NON_TARGET =
+  /^(?:工作|对象|女朋友|男朋友|理由|借口|感觉|乐子|麻烦|事情|答案|方法|人|东西|bug|代码|聊天|记忆|文件|文件夹|目录)$/i;
+
+/** 「打开思路 / 打开话匣子」不是打开应用 */
+const LOCAL_OPEN_NON_TARGET = /^(?:思路|话题|话匣子|局面|心扉|方式|可能|天窗|局面)/;
+
+/** 中文口语里的目录前缀：桌面 / 桌面上 / 下载里 / 回收箱中的 …… */
+const LOCAL_DIR_PREFIX_RE =
+  /^(回收箱|回收站|废纸篓|垃圾桶|桌面|下载文件夹|下载|文稿|文档|图片|照片|音乐|影片|电影)\s*(?:下面|上|里|中|下)?\s*(?:的\s*)?/;
+
+/** 去掉「请 / 帮我 / 麻烦 / 你能不能」这类客套前缀和句末标点 */
+function stripLocalPoliteness(text) {
+  let s = String(text == null ? '' : text).trim();
+  s = s.replace(/[。！!？?，,~～\s]+$/g, '').trim();
+
+  for (let i = 0; i < 3; i += 1) {
+    const next = s.replace(
+      /^(?:请|麻烦|帮我|帮忙|给我|你|能不能|可以帮我|可以|帮我看看)\s*/,
+      ''
+    );
+    if (next === s) break;
+    s = next.trim();
+  }
+  return s.trim();
+}
+
+/** 从「打开 xxx」的 xxx 里找已知目标 */
+function matchLocalOpenTarget(raw) {
+  const s = String(raw == null ? '' : raw)
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/^(?:一下|下)+/, '');
+
+  for (const item of LOCAL_OPEN_TARGETS) {
+    for (const key of item.keys) {
+      const k = key.replace(/\s+/g, '');
+      if (s === k || s.includes(k)) return item;
+    }
+  }
+  return null;
+}
+
+/** 看起来像不像一个路径 / 文件名（用于决定要不要抢 AI 的活） */
+function looksLikeFilePath(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return false;
+  if (/^[~\/]/.test(s)) return true;
+  if (s.includes('/')) return true;
+  return /\.[a-z0-9]{1,8}$/i.test(s);
+}
+
+/**
+ * 文件类指令的「像文件吗」判断。
+ * 有扩展名 / 带路径 / 以 ~ 开头 / 带中文目录别名 / 单个不含空格的词 → 当文件。
+ * 抽象代词（这个 bug、聊天记录……）→ false，交回 AI。
+ */
+function localLooksLikeFile(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return false;
+  if (LOCAL_NON_FILE_POSSESSIVE.test(s)) return false;
+  if (LOCAL_NON_FILE_WORDS.test(s)) return false;
+  if (/^[~\/]/.test(s)) return true;
+  if (s.includes('/')) return true;
+  if (/\.[a-z0-9]{1,8}$/i.test(s)) return true;
+  if (/^(?:桌面|下载|文稿|文档|图片|照片|音乐|影片|电影|家目录|主目录)/.test(s)) return true;
+
+  // 「名为 测试 的文件夹」「“我的 报告”」这种带口语标记的，即使中间有空格也算目标
+  if (/^[「『"'“”‘’].*[」』"'“”‘’]$/s.test(s)) return true;
+  if (/(?:名为|名字叫|名字是|名字为|叫做|叫作|称作)/.test(s)) return true;
+
+  if (/^[^\s]{1,80}$/.test(s)) return true;
+  return false;
+}
+
+/**
+ * 归一化「名字」部分：去掉口语里的类型词、中缀和引号。
+ *
+ *   名为“测试”的文件夹 → 测试
+ *   “测试”文件夹       → 测试
+ *   测试的文件夹        → 测试
+ *   我的文件            → 我的文件（不能把「我的」当成名字）
+ */
+/**
+ * 取第一对引号里的内容。
+ * 规则：只要用户写了引号，就以引号里的文字为准 —— 这是最不容易猜错的名字来源。
+ */
+function extractQuotedName(raw) {
+  const s = String(raw == null ? '' : raw);
+  // 引号后面紧跟 .txt 这类后缀时一起带上：删除“测试”.txt → 测试.txt
+  const m = s.match(/[「『“"‘']([^」』”"’']{1,200})[」』”"’'](\.[A-Za-z0-9]{1,8})?/);
+  if (!m) return '';
+  return (m[1] + (m[2] || '')).trim();
+}
+
+function normalizeLocalName(input) {
+  let s = String(input == null ? '' : input).trim();
+  if (!s) return s;
+
+  // 引号优先级最高：用户特意框出来的就是名字
+  const quoted = extractQuotedName(s);
+  if (quoted) return quoted;
+
+  const before = s;
+
+  // 去掉结尾的「（的）文件夹 / 目录 / 文件」
+  s = s.replace(/\s*(?:这个|那个)?\s*(?:的\s*)?(?:文件夹|目录|文件)\s*$/, '').trim();
+  if (!s || /^(?:我|你|他|她|它)(?:的)?$/.test(s)) s = before;
+
+  // 去掉「名为 / 名字叫 / 叫做 / 叫」
+  s = s.replace(/^(?:一个|个)?\s*(?:名字?叫|名字是|名字为|名为|叫做|叫作|称作|叫)\s*/, '').trim();
+
+  // 去掉包裹的引号
+  s = s.replace(/^[「『"'“”‘’]+/, '').replace(/[」』"'“”‘’]+$/, '').trim();
+
+  // 「“测试”的」这种残留
+  s = s.replace(/的$/, '').trim();
+
+  return s || before;
+}
+
+/**
+ * 把「桌面上名为“测试”的文件夹」这类口语目标，归一化成「桌面/测试」。
+ *
+ * 用户明确写出的绝对路径（/... 或 ~/...）原样返回 —— 那是他自己指定的，
+ * 不应该被我们的口语规则改写。
+ */
+/**
+ * 多段引号 = 层级路径：
+ *   「“seminar”中的“测试”」        → seminar/测试
+ *   「“项目”里的“素材”下的“图.png”」→ 项目/素材/图.png
+ * 只有相邻引号之间是「中的 / 里的 / 的 / /」这类连接词才拼，
+ * 所以「“甲”和“乙”」不会被误当成路径。
+ */
+function extractQuotedPath(input) {
+  const s = String(input == null ? '' : input);
+  const re = /[「『“"‘']([^」』”"’']{1,200})[」』”"’']/g;
+  const parts = [];
+  const gaps = [];
+  let last = 0;
+  let m;
+  while ((m = re.exec(s))) {
+    parts.push(m[1].trim());
+    gaps.push(s.slice(last, m.index));
+    last = re.lastIndex;
+  }
+  if (parts.length < 2) return '';
+  for (let i = 1; i < parts.length; i += 1) {
+    if (!/^[\s]*(?:\/|中|里|内|下)?\s*(?:的)?\s*$/.test(gaps[i])) return '';
+  }
+  return parts.filter(Boolean).join('/');
+}
+
+function normalizeLocalTarget(raw) {
+  let s = String(raw == null ? '' : raw).trim();
+  if (!s) return s;
+
+  // 真·路径：/Users/... 或 ~/Desktop/...，默认原样不动；
+  // 但如果最后一段用引号框了名字，就把引号里的内容替换进去。
+  if (/^[~\/]/.test(s)) {
+    const idx = s.lastIndexOf('/');
+    if (idx > 0) {
+      const quoted = extractQuotedName(s.slice(idx + 1));
+      if (quoted) return s.slice(0, idx + 1) + quoted;
+    }
+    return s;
+  }
+
+  // 相对路径：只归一化最后一段名字，保留用户写的目录部分
+  if (s.includes('/')) {
+    const idx = s.lastIndexOf('/');
+    const dir = s.slice(0, idx);
+    const name = normalizeLocalName(s.slice(idx + 1));
+    return dir ? dir + '/' + name : name;
+  }
+
+  // 口语目录前缀：桌面 / 桌面上 / 桌面里的
+  let dirPrefix = '';
+  const dm = s.match(LOCAL_DIR_PREFIX_RE);
+  if (dm) {
+    dirPrefix = dm[1];
+    s = s.slice(dm[0].length).trim();
+  }
+  if (!s) return raw;
+
+  // 先看是不是「A 中的 B」这种多层写法：多个引号 = 多级目录
+  const quotedPath = extractQuotedPath(s);
+  if (quotedPath) return dirPrefix ? dirPrefix + '/' + quotedPath : quotedPath;
+
+  const name = normalizeLocalName(s);
+  return dirPrefix ? dirPrefix + '/' + name : name;
+}
+
+/** 解析「删掉 / 删除 / 扔进回收站 xxx」 */
+function parseLocalDelete(sentence) {
+  let m = sentence.match(
+    new RegExp('^(?:把\\s*)?(.+?)\\s*' + LOCAL_DELETE_VERB + '$')
+  );
+  if (!m) {
+    m = sentence.match(new RegExp('^' + LOCAL_DELETE_VERB + '\\s*(.+)$'));
+  }
+  if (!m) return null;
+
+  const raw = m[1].trim();
+  if (!localLooksLikeFile(raw)) return null;
+  return {
+    action: 'trash',
+    raw: normalizeLocalTarget(raw),
+    quoted: extractQuotedPath(raw) || extractQuotedName(raw),
+  };
+}
+
+/**
+ * 解析「把 A 移动/重命名/改成 B」，也支持动词前置的「重命名 A 为 B」。
+ * 两种语序都常见，别只认一种。
+ */
+function parseLocalMove(sentence) {
+  // 语序一：把 A 改成 B / A 移动到 B
+  let m = sentence.match(
+    new RegExp('^(?:把\\s*)?(.+?)\\s*' + LOCAL_MOVE_VERB + '\\s*(?:为|成|到)?\\s*(.+)$')
+  );
+
+  // 语序二：重命名 A 为 B / 移动 A 到 B（动词在句首）
+  if (!m) {
+    m = sentence.match(
+      new RegExp('^' + LOCAL_MOVE_VERB + '\\s*(.+?)\\s*(?:为|成|到)\\s*(.+)$')
+    );
+  }
+  if (!m) return null;
+
+  const oldRaw = m[1].trim();
+  const newRaw = m[2].trim();
+  if (!oldRaw || !newRaw) return null;
+  if (!localLooksLikeFile(oldRaw)) return null;
+  // 目标可以是纯名字（重命名），但必须像个名字，不能是半句话
+  if (!/^[^、。！？!?]{1,120}$/.test(newRaw)) return null;
+
+  return {
+    action: 'move',
+    oldRaw: normalizeLocalTarget(oldRaw),
+    newRaw: normalizeLocalTarget(newRaw),
+    quoted:
+      extractQuotedPath(oldRaw) || extractQuotedName(oldRaw) || extractQuotedName(newRaw),
+    // 「放进 seminar 文件夹中」这种说法明确把目标当容器；
+    // 如果这个文件夹根本不存在，宁可报错也不要悄悄改成重命名。
+    targetIsDirPhrase: /(?:文件夹|目录)/.test(newRaw),
+  };
+}
+
+/**
+ * 解析「新建 / 创建 xxx」以及「在桌面新建 xxx」。
+ * 新建文件夹不是 sys-create-file 的职责，单独返回 unsupported，让气泡说清楚。
+ */
+function parseLocalCreate(sentence) {
+  // 先拆出「在桌面 / 在下载里」这种位置前缀，剩下的交给动词规则
+  let dirRaw = '';
+  let rest = sentence;
+  const loc = sentence.match(/^在\s*(.+?)\s*(?:下面|上|里|中|下)?\s*(新建|创建|建)(.*)$/);
+  if (loc) {
+    dirRaw = loc[1].trim();
+    rest = loc[2] + loc[3];
+  }
+
+  const build = (nameRaw, kind) => {
+    // 和删除/移动共用同一套口语归一化：
+    //   「名为 测试 的文件夹」→ 测试；「“素材”」→ 素材
+    const name = normalizeLocalName(nameRaw);
+    if (!name) return null;
+    if (LOCAL_NON_FILE_WORDS.test(name) && !looksLikeFilePath(name)) return null;
+
+    return {
+      action: 'create',
+      kind, // 'file' | 'dir'
+      raw: dirRaw ? dirRaw + '/' + name : name,
+      quoted: extractQuotedPath(nameRaw) || extractQuotedName(nameRaw),
+    };
+  };
+
+  // 「新建文件夹 / 新建一个文件夹」但没给名字。
+  // 必须放在下面所有规则之前：否则 ② 会把「一个」当成文件夹名。
+  if (/^(?:新建|创建|建)\s*(?:一个|个)?\s*(?:文件夹|目录)\s*$/.test(rest)) {
+    return null;
+  }
+
+  // ① 文件夹·类型在前：新建文件夹 项目 / 新建一个文件夹叫 项目
+  //    这里只认「文件夹/目录 + 名字」，名字前面允许一个「叫」
+  let m = rest.match(
+    /^(?:新建|创建|建)\s*(?:一个|个)?\s*(?:文件夹|目录)\s*(?:叫\s*|名为\s*)?(.+)$/
+  );
+  if (m) return build(m[1], 'dir');
+
+  // ② 文件夹·名字在中间：新建一个 项目 的文件夹 / 创建 项目 文件夹
+  m = rest.match(
+    /^(?:新建|创建|建)\s*(?:一个|个)?\s*(?:叫\s*)?(.+?)\s*(?:的)?\s*(?:文件夹|目录)$/
+  );
+  if (m) return build(m[1], 'dir');
+
+  // ③ 文件：新建 notes.md / 在桌面新建 a.txt
+  m = rest.match(
+    /^(?:新建|创建|建)\s*(?:一个|个)?\s*(?:文件|文本文件)?\s*(.+)$/
+  );
+  if (!m) return null;
+
+  const nameRaw = m[1].trim();
+  if (!nameRaw) return null;
+  // 「帮我建一个项目 / 写个网站」是创作请求，不是新建空文件
+  if (
+    !looksLikeFilePath(nameRaw) &&
+    /^(?:项目|工程|网站|应用|函数|组件|页面|脚本|程序|游戏)$/.test(nameRaw)
+  ) {
+    return null;
+  }
+
+  return build(nameRaw, 'file');
+}
+
+/** 搜索关键词是不是「真的在找文件」 */
+function localFindKeywordOk(keyword) {
+  const k = String(keyword == null ? '' : keyword).trim();
+  if (!k) return false;
+  if (LOCAL_FIND_NON_TARGET.test(k)) return false;
+  // 带空格的多半是「搜一下 Python 教程」这类问题，交回 AI
+  if (/\s/.test(k) && !looksLikeFilePath(k)) return false;
+
+  // 「找文件 a.txt」：把「文件」这个量词剥掉
+  return true;
+}
+
+/** 解析「找 / 搜 / 在桌面找 xxx」 */
+function parseLocalFind(sentence) {
+  let m = sentence.match(
+    /^(?:在|去)\s*(.+?)\s*(?:下面|里|中|下)?\s*(?:搜索|查找|找|搜)(?:一下|一搜)?\s*(.+)$/
+  );
+  if (m) {
+    const dirRaw = m[1].trim();
+    const keyword = m[2]
+      .trim()
+      .replace(/^(?:一个|个)?(?:文件|文件夹|目录)\s*/, '')
+      .trim();
+    if (dirRaw && keyword && localFindKeywordOk(keyword)) {
+      return { action: 'find', dirRaw, keyword };
+    }
+  }
+
+  m = sentence.match(/^(?:搜索|查找|找|搜)(?:一下|一搜)?\s*(.+)$/);
+  if (m) {
+    const keyword = m[1]
+      .trim()
+      // 「找文件 a.txt」/「找桌面上的 a.txt」：把量词和目录前缀剥掉
+      .replace(/^(?:一个|个)?(?:文件|文件夹|目录)\s*/, '')
+      .replace(
+        /^(?:桌面|下载|文稿|文档|图片|照片|音乐|影片|电影)(?:上|里|中|下面)?的?\s*/,
+        ''
+      )
+      .trim();
+    if (keyword && localFindKeywordOk(keyword)) {
+      return { action: 'find', dirRaw: '', keyword };
+    }
+  }
+
+  return null;
+}
+
+/** 本地能力是否可用（preload 没加载 / 旧版本时给出人话） */
+function ensureLocalApi() {
+  if (api && typeof api.resolvePath === 'function' && typeof api.trashFile === 'function') {
+    return true;
+  }
+  localSay('（挠头） 我碰不到系统文件，可能是 preload 没加载成功。');
+  return false;
+}
+
+/** 以「她的口吻」追加一条纯文本消息（不解析 Markdown，路径里的符号才不会变形） */
+function localSay(text, extraClass) {
+  const el = appendMessage('assistant', text, { plain: true, copy: false });
+  if (el && extraClass) el.classList.add(extraClass);
+  return el;
+}
+
+/** 出错统一文案（用户点名的那句），具体原因放在第二行方便排查 */
+function localWarn(text, detail) {
+  const reason = detail ? String(detail).trim() : '';
+  localSay(reason ? text + '\n（原因：' + reason + '）' : text, 'msg--local');
+}
+
+/**
+ * 用户用引号框了名字时，在确认气泡里明确说明识别规则。
+ * 要求：这条提示必须出现在「执行之前」，所以放在确认卡片正文里，而不是结果里。
+ */
+function localQuotedHint(quoted) {
+  const name = String(quoted == null ? '' : quoted).trim();
+  if (!name) return '';
+  return `\n（名字我按引号里的「${name}」取，不对就点取消。）`;
+}
+
+/**
+ * 高危写操作的「确认卡片」：确认 / 取消两个按钮直接挂在气泡里。
+ * @param {string} question 确认文案
+ * @param {() => Promise<{ok: boolean, text?: string, error?: string}>} onConfirm
+ */
+function appendLocalConfirm(question, onConfirm) {
+  const el = appendMessage('assistant', question, { plain: true, copy: false });
+  if (!el) return;
+
+  el.classList.add('msg--local');
+
+  const row = document.createElement('div');
+  row.className = 'msg-actions';
+
+  const okBtn = document.createElement('button');
+  okBtn.type = 'button';
+  okBtn.className = 'msg-action msg-action--ok';
+  okBtn.textContent = '✅ 确认执行';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'msg-action msg-action--cancel';
+  cancelBtn.textContent = '❌ 取消';
+
+  row.appendChild(okBtn);
+  row.appendChild(cancelBtn);
+  el.appendChild(row);
+  relayoutBubble();
+
+  let settled = false;
+
+  const finish = (payload) => {
+    if (settled) return;
+    settled = true;
+    okBtn.disabled = true;
+    cancelBtn.disabled = true;
+    row.remove();
+
+    if (payload && payload.ok) {
+      localSay(payload.text);
+    } else {
+      localWarn(
+        '（皱眉） 出错了，是不是你路径写错了？',
+        payload && payload.error
+      );
+    }
+  };
+
+  okBtn.addEventListener('click', async () => {
+    if (settled) return;
+    okBtn.disabled = true;
+    cancelBtn.disabled = true;
+    okBtn.textContent = '⏳ 正在执行…';
+
+    let payload;
+    try {
+      payload = await onConfirm();
+    } catch (err) {
+      payload = { ok: false, error: (err && err.message) || '未知错误' };
+    }
+    finish(payload);
+  });
+
+  cancelBtn.addEventListener('click', () => {
+    if (settled) return;
+    settled = true;
+    okBtn.disabled = true;
+    cancelBtn.disabled = true;
+    row.remove();
+    localSay('（耸肩） 算你识相。');
+    relayoutBubble();
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 单个指令的执行器
+// -----------------------------------------------------------------------------
+
+/**
+ * 值不值得让 AI 解析？
+ * 普通闲聊（「你好」「讲个笑话」）不触发，避免每条消息都多一次请求。
+ */
+function looksLikeFileCommand(input) {
+  const s = String(input == null ? '' : input).trim();
+  if (!s) return false;
+
+  if (LOCAL_FILE_DELETE_RE.test(s)) return true;
+
+  const hasVerb = LOCAL_FILE_VERB_RE.test(s);
+  const hasNoun = LOCAL_FILE_NOUN_RE.test(s);
+  if (hasVerb && (hasNoun || /[“”「」『』]/.test(s))) return true;
+  if (/^[~\/]/.test(s)) return true;
+  return false;
+}
+
+/** 从模型回复里抠出第一个 JSON 对象（容忍 ```json 包裹和前后废话） */
+function extractJsonObject(input) {
+  const s = String(input == null ? '' : input);
+  if (!s.trim()) return null;
+  const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = (fenced ? fenced[1] : s).trim();
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const data = JSON.parse(body.slice(start, end + 1));
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 槽位 → 现有 intent 结构。
+ * 关键：模型给的原文片段仍然走 normalizeLocalTarget，
+ * 所以「引号优先 / 多层路径 / 目录别名」这些规则全部继续生效。
+ */
+function intentFromSlots(slots) {
+  if (!slots || typeof slots !== 'object') return null;
+
+  const action = String(slots.action == null ? '' : slots.action).toLowerCase().trim();
+  if (!action || action === 'none') return null;
+
+  const confidence = Number(slots.confidence);
+  if (Number.isFinite(confidence) && confidence < INTENT_MIN_CONFIDENCE) return null;
+
+  const source = String(slots.source == null ? '' : slots.source).trim();
+  const dest = String(slots.dest == null ? '' : slots.dest).trim();
+  const name = String(slots.name == null ? '' : slots.name).trim();
+
+  // 和本地解析共用同一套「抽象对象不是文件」过滤：
+  // 「删除我的聊天记录」不能因为模型说是 trash 就真的去动文件。
+  const sourceIsFile = () => {
+    if (!source) return false;
+    if (LOCAL_NON_FILE_POSSESSIVE.test(source)) return false;
+    if (LOCAL_NON_FILE_WORDS.test(source)) return false;
+    return true;
+  };
+
+  if (action === 'trash') {
+    if (!sourceIsFile()) return null;
+    return {
+      kind: 'trash',
+      raw: normalizeLocalTarget(source),
+      quoted: extractQuotedPath(source) || extractQuotedName(source),
+    };
+  }
+
+  if (action === 'move') {
+    if (!sourceIsFile() || !dest) return null;
+    return {
+      kind: 'move',
+      oldRaw: normalizeLocalTarget(source),
+      newRaw: normalizeLocalTarget(dest),
+      quoted:
+        extractQuotedPath(source) || extractQuotedName(source) || extractQuotedName(dest),
+      targetIsDirPhrase: /(?:文件夹|目录)/.test(dest),
+    };
+  }
+
+  if (action === 'create') {
+    const rawName = name || source;
+    if (!rawName) return null;
+    if (LOCAL_NON_FILE_WORDS.test(rawName) && !looksLikeFilePath(rawName)) return null;
+    const normalized = normalizeLocalTarget(rawName);
+    if (!normalized) return null;
+    const isDir =
+      String(slots.kind == null ? '' : slots.kind).toLowerCase() === 'dir' ||
+      /(?:文件夹|目录)/.test(rawName);
+    return {
+      kind: 'create',
+      create: {
+        action: 'create',
+        kind: isDir ? 'dir' : 'file',
+        raw: normalized,
+        quoted: extractQuotedPath(rawName) || extractQuotedName(rawName),
+      },
+    };
+  }
+
+  if (action === 'find') {
+    const keyword = String(slots.keyword == null ? '' : slots.keyword).trim();
+    if (!keyword) return null;
+    const where = dest || source;
+    return {
+      kind: 'find',
+      dirRaw: where ? normalizeLocalTarget(where) : '',
+      keyword,
+    };
+  }
+
+  return null;
+}
+
+async function runLocalTime() {
+  if (!api || typeof api.getTime !== 'function') {
+    localSay('（挠头） 我连表都看不了，preload 可能没加载。');
+    return;
+  }
+  const t = await api.getTime();
+  if (!t || !t.ok) {
+    localWarn('（皱眉） 时间没拿到。', t && t.error);
+    return;
+  }
+  localSay(`（瞟了一眼菜单栏） ${t.date} ${t.clock}。自己不会看吗？`);
+}
+
+async function runLocalOpen(target) {
+  if (!api) return;
+
+  const label = target.label || target.target;
+  let r;
+  if (target.type === 'url') {
+    if (typeof api.openUrl !== 'function') {
+      localSay('（挠头） 我打不开网页，preload 可能没加载。');
+      return;
+    }
+    r = await api.openUrl(target.target);
+  } else {
+    if (typeof api.openApp !== 'function') {
+      localSay('（挠头） 我打不开应用，preload 可能没加载。');
+      return;
+    }
+    r = await api.openApp(target.target);
+  }
+
+  if (!r || !r.ok) {
+    localWarn(`（摊手） 打不开「${label}」。`, r && r.error);
+    return;
+  }
+
+  if (target.type === 'url') {
+    localSay(`（半睁死鱼眼） 开了 ${label}。别把摸鱼说成查资料。`);
+  } else {
+    localSay(`（懒洋洋地按了一下） ${label} 开了，自己看着办。`);
+  }
+}
+
+async function runLocalTrash(rawPath, quoted) {
+  if (!ensureLocalApi()) return;
+
+  const resolved = await api.resolvePath(rawPath);
+  if (!resolved || !resolved.ok) {
+    localWarn('（皱眉） 出错了，是不是你路径写错了？', resolved && resolved.error);
+    return;
+  }
+
+  // 找不到就别让用户点确认，先找同名，再让 AI 重理解一次
+  if (resolved.exists === false) {
+    if (aiRetryBusy) return;
+    const name = localBaseName(rawPath);
+    setTag('正在找同名的文件…', 'busy');
+    const hits = await findSameNameEverywhere(name);
+    if (hits.length) {
+      setTag(TAG_HINT);
+      localWarn(describeFoundHits(name, hits));
+      return;
+    }
+    const retried = await retryIntentWithAi({ kind: 'trash', raw: rawPath });
+    if (retried) return;
+    setTag(TAG_HINT);
+    localWarn(`（皱眉） 找不到 ${resolved.path}，名字或位置对吗？`);
+    return;
+  }
+
+  appendLocalConfirm(
+    `（半睁死鱼眼） 你想把 ${resolved.path} 移至回收箱对吧？点下面按钮确认。${localQuotedHint(quoted)}`,
+    async () => {
+      const r = await api.trashFile(rawPath);
+      if (!r || !r.ok) return { ok: false, error: r && r.error };
+      return {
+        ok: true,
+        text: '（拍拍手） 搞定，已经扔进回收站了，要是后悔了自己去捞。',
+      };
+    }
+  );
+}
+
+async function runLocalCreate(rawPath, kind, quoted) {
+  if (!ensureLocalApi()) return;
+
+  const isDir = kind === 'dir';
+  if (isDir && typeof api.createDir !== 'function') {
+    localSay('（挠头） 我建不了文件夹，preload 可能是旧版本。');
+    return;
+  }
+  if (!isDir && typeof api.createFile !== 'function') {
+    localSay('（挠头） 我建不了文件，preload 可能是旧版本。');
+    return;
+  }
+
+  const resolved = await api.resolvePath(rawPath);
+  if (!resolved || !resolved.ok) {
+    localWarn('（皱眉） 出错了，是不是你路径写错了？', resolved && resolved.error);
+    return;
+  }
+
+  const question =
+    (isDir
+      ? `（半睁死鱼眼） 你想新建文件夹 ${resolved.path} 对吧？点下面按钮确认。`
+      : `（半睁死鱼眼） 你想新建 ${resolved.path} 对吧？点下面按钮确认。`) +
+    localQuotedHint(quoted);
+
+  appendLocalConfirm(question, async () => {
+    const r = isDir ? await api.createDir(rawPath) : await api.createFile(rawPath);
+    if (!r || !r.ok) return { ok: false, error: r && r.error };
+
+    return {
+      ok: true,
+      text: isDir
+        ? `（拍拍手） 文件夹建好了：${r.path}。里面空的，自己往里塞。`
+        : `（拍拍手） 建好了：${r.path}。空文件，自己往里写东西。`,
+    };
+  });
+}
+
+/**
+ * 让模型把一句话填成槽位。
+ * 任何异常（断网、超时、返回不是 JSON、限流）都返回 null，
+ * 调用方静默回退到正常聊天，绝不因为兜底失败而打断用户。
+ */
+async function requestIntentSlots(key, text) {
+  if (!key || typeof fetch !== 'function') return null;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId = controller
+    ? setTimeout(() => {
+        try {
+          controller.abort();
+        } catch (err) {
+          /* 已经结束了，忽略 */
+        }
+      }, INTENT_TIMEOUT_MS)
+    : null;
+
+  try {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify({
+        model: CHAT_MODEL,
+        messages: [
+          { role: 'system', content: INTENT_SYSTEM_PROMPT },
+          { role: 'user', content: String(text == null ? '' : text) },
+        ],
+        stream: false,
+        temperature: 0,
+        max_tokens: 220,
+      }),
+      signal: controller ? controller.signal : undefined,
+    });
+
+    if (!res || res.ok !== true) return null;
+
+    const data = await res.json().catch(() => null);
+    const message =
+      data && data.choices && data.choices[0] ? data.choices[0].message : null;
+    const content = message && typeof message.content === 'string' ? message.content : '';
+    return extractJsonObject(content);
+  } catch (err) {
+    return null;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+// [AI-GEN] 本地规则执行失败时，让 AI 再理解一次。
+//   ① 同一句话只重试一次：模型若给出同样的意图就没必要再执行一遍；
+//   ② 没有 key 或模型理解和刚才一致 → 不执行，交回调用方给原本的提示；
+//   ③ 重试过程中再次走到失败分支时保持静默（aiRetryBusy），最终只提示一次。
+let aiRetryBusy = false;
+let aiRetryDoneFor = '';
+let localIntentText = '';
+
+function sameIntentShape(a, b) {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'move') return a.oldRaw === b.oldRaw && a.newRaw === b.newRaw;
+  if (a.kind === 'trash') return a.raw === b.raw;
+  return true;
+}
+
+async function retryIntentWithAi(failedIntent) {
+  const text = localIntentText;
+  if (!text || aiRetryBusy || aiRetryDoneFor === text) return false;
+  const key = readKey();
+  if (!key) return false;
+
+  aiRetryDoneFor = text;
+  aiRetryBusy = true;
+  setTag('正在重新理解你的指令…', 'busy');
+  setThinking(true);
+  try {
+    const slots = await requestIntentSlots(key, text);
+    const intent = intentFromSlots(slots);
+    if (!intent || sameIntentShape(intent, failedIntent)) return false;
+    await runLocalIntent(intent);
+    setTag(TAG_HINT);
+    return true;
+  } catch (err) {
+    console.warn('[PromptPet] AI 重解析失败：', err);
+    return false;
+  } finally {
+    aiRetryBusy = false;
+    setThinking(false);
+  }
+}
+
+// [AI-GEN] 源找不到时，去最可能的几个地方找同名，别让用户自己猜位置
+const LOCAL_SEARCH_ROOTS = [
+  { dir: '~/.Trash', label: '回收箱' },
+  { dir: '~/Desktop', label: '桌面' },
+  { dir: '~/Downloads', label: '下载' },
+  { dir: '~/Documents', label: '文稿' },
+];
+
+function localBaseName(raw) {
+  const s = String(raw == null ? '' : raw).trim().replace(/[\\/]+$/, '');
+  const parts = s.split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
+
+async function findSameNameEverywhere(name) {
+  if (!name || !api || typeof api.findFile !== 'function') return [];
+  const settled = await Promise.all(
+    LOCAL_SEARCH_ROOTS.map(async (root) => {
+      try {
+        const r = await api.findFile(root.dir, name);
+        if (!r || !r.ok || !Array.isArray(r.results)) return [];
+        return r.results.map((item) => ({ ...item, rootLabel: root.label }));
+      } catch (err) {
+        return [];
+      }
+    })
+  );
+  const seen = new Set();
+  const out = [];
+  for (const item of settled.flat()) {
+    const key = String(item.path || '').toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+function describeFoundHits(name, hits) {
+  const lines = hits.map((h) => `· ${h.path}`);
+  return (
+    `（歪头） 没找到「${name}」。\n` +
+    `不过这几个地方有同名的：\n${lines.join('\n')}\n` +
+    '要用哪个，把完整路径告诉我；也可以直接说「把回收箱里的 X 移到桌面」。'
+  );
+}
+
+async function runLocalMove(oldRaw, newRaw, quoted, targetIsDirPhrase) {
+  if (!ensureLocalApi()) return;
+
+  const from = await api.resolvePath(oldRaw);
+  if (!from || !from.ok) {
+    localWarn('（皱眉） 出错了，是不是你路径写错了？', from && from.error);
+    return;
+  }
+
+  // 源路径在盘上不存在：别弹确认卡片，先找同名，再让 AI 重理解一次
+  if (from.exists === false) {
+    if (aiRetryBusy) return;
+    const name = localBaseName(oldRaw);
+    setTag('正在找同名的文件…', 'busy');
+    const hits = await findSameNameEverywhere(name);
+    if (hits.length) {
+      setTag(TAG_HINT);
+      localWarn(describeFoundHits(name, hits));
+      return;
+    }
+    const retried = await retryIntentWithAi({ kind: 'move', oldRaw, newRaw });
+    if (retried) return;
+    setTag(TAG_HINT);
+    localWarn(`（皱眉） 找不到 ${from.path}，名字或位置对吗？`);
+    return;
+  }
+
+  // 目标是纯文件名时，相对源文件所在目录 —— 和主进程的执行规则保持一致。
+  // 把源路径一起传过去：目标若是已存在的文件夹，这里就会显示「移入后」的真实路径。
+  const to = await api.resolvePath(newRaw, from.dir, from.path);
+  if (!to || !to.ok) {
+    localWarn('（皱眉） 出错了，是不是你路径写错了？', to && to.error);
+    return;
+  }
+
+  // 用户说的是「放进某个文件夹」，但那个文件夹不存在：
+  // 这时老老实实报错，不能把目标当成新名字去重命名。
+  if (targetIsDirPhrase && !to.intoDir) {
+    if (aiRetryBusy) return;
+    const retried = await retryIntentWithAi({ kind: 'move', oldRaw, newRaw });
+    if (retried) return;
+    localWarn(`（皱眉） 找不到「${newRaw}」这个文件夹，名字对吗？`);
+    return;
+  }
+
+  // 源和目标解析成同一个路径 = 它本来就在那儿。
+  // 典型：「把桌面上的“测试”移动到桌面上」—— 目标目录就是源所在目录，
+  // 拼完 mv 语义后两边完全一样，没必要弹卡片再让用户点一次必然失败的确认。
+  if (to.path.toLowerCase() === from.path.toLowerCase()) {
+    const dirName = from.dir.split('/').filter(Boolean).pop() || from.dir;
+    localWarn(`（耸肩） 它本来就在「${dirName}」里，不用移。`);
+    return;
+  }
+
+  appendLocalConfirm(
+    `（半睁死鱼眼） 你想把 ${from.path} 移动到 ${to.path} 对吧？点下面按钮确认。${localQuotedHint(quoted)}`,
+    async () => {
+      const r = await api.moveFile(oldRaw, newRaw);
+      if (!r || !r.ok) return { ok: false, error: r && r.error };
+      return { ok: true, text: `（拍拍手） 搞定，现在在 ${r.to}。` };
+    }
+  );
+}
+
+async function runLocalFind(dirRaw, keyword) {
+  if (!api || typeof api.findFile !== 'function') {
+    localSay('（挠头） 我搜不了文件，preload 可能没加载。');
+    return;
+  }
+
+  const r = await api.findFile(dirRaw || undefined, keyword);
+  if (!r || !r.ok) {
+    localWarn('（皱眉） 出错了，是不是你路径写错了？', r && r.error);
+    return;
+  }
+
+  if (!r.results || !r.results.length) {
+    localSay(
+      `（翻了个白眼） 在 ${r.start} 翻了 ${r.scanned} 个名字，没找到「${r.keyword}」。`,
+      'msg--local'
+    );
+    return;
+  }
+
+  const lines = r.results
+    .slice(0, 10)
+    .map((item) => '· ' + item.path + (item.isDir ? '/' : ''));
+  const more =
+    r.results.length > 10 ? `\n……还有 ${r.results.length - 10} 个，先说这么多。` : '';
+  const cut = r.truncated ? '\n（地方太大，我只翻了一部分）' : '';
+
+  localSay(
+    `（懒洋洋地翻出 ${r.results.length} 个）\n${lines.join('\n')}${more}${cut}`,
+    'msg--local'
+  );
+}
+
+/**
+ * 发送前的本地意图拦截。
+ * @returns {Promise<boolean>} true = 已处理（不要再去请求 AI）
+ */
+/**
+ * Phase 4 修正：把「匹配」和「执行」拆成两段。
+ *
+ * 为什么必须拆：
+ *   resolveLocalIntent() 之前是包在 async 里的，哪怕整句话跟本地指令毫无关系，
+ *   调用方也要 await 一次，从而让出微任务。结果是 onSend() 返回后
+ *   state.sending / thinking 类 / 尾行提示都要晚一拍才生效 —— 用户看到的是
+ *   按钮还亮着、动画还没起，自动化测试同步断言也会读到旧值。
+ *
+ *   现在匹配是纯同步的：普通聊天在这里立刻拿到 null，完全不让出执行栈。
+ */
+function resolveLocalIntent(text) {
+  if (!api) return null;
+
+  const sentence = stripLocalPoliteness(text);
+  if (!sentence) return null;
+
+  // 1) 时间：直接执行
+  if (LOCAL_TIME_RE.test(sentence)) return { kind: 'time' };
+
+  // 2) 打开：应用 / 网页
+  const openMatch = sentence.match(LOCAL_OPEN_RE);
+  if (openMatch) {
+    const rawTarget = openMatch[1].trim();
+    if (!rawTarget) return null;
+
+    // 「打开文件夹」「打开这个项目」「打开思路」不是应用名，交回 AI
+    if (/^(?:文件夹|文件|目录|路径|这个项目|那个项目)/.test(rawTarget)) return null;
+    if (LOCAL_OPEN_NON_TARGET.test(rawTarget)) return null;
+
+    const known = matchLocalOpenTarget(rawTarget);
+    if (known) return { kind: 'open', target: known };
+
+    // 没在映射表里、又不像路径 → 当成应用名让 macOS 自己找
+    if (!looksLikeFilePath(rawTarget) && rawTarget.length <= 30) {
+      return { kind: 'open', target: { type: 'app', target: rawTarget, label: rawTarget } };
+    }
+    return null;
+  }
+
+  // 3) 文件类：删除 > 移动 > 新建 > 查找
+  const del = parseLocalDelete(sentence);
+  if (del) return { kind: 'trash', raw: del.raw, quoted: del.quoted };
+
+  const mv = parseLocalMove(sentence);
+  if (mv) {
+    return {
+      kind: 'move',
+      oldRaw: mv.oldRaw,
+      newRaw: mv.newRaw,
+      quoted: mv.quoted,
+      targetIsDirPhrase: mv.targetIsDirPhrase,
+    };
+  }
+
+  const create = parseLocalCreate(sentence);
+  if (create) return { kind: 'create', create };
+
+  const find = parseLocalFind(sentence);
+  if (find) return { kind: 'find', dirRaw: find.dirRaw, keyword: find.keyword };
+
+  return null;
+}
+
+/** 执行一条已经匹配到的本地指令。异常交给调用方兜底。 */
+async function runLocalIntent(intent) {
+  switch (intent.kind) {
+    case 'time':
+      await runLocalTime();
+      return;
+    case 'open':
+      await runLocalOpen(intent.target);
+      return;
+    case 'trash':
+      await runLocalTrash(intent.raw, intent.quoted);
+      return;
+    case 'move':
+      await runLocalMove(intent.oldRaw, intent.newRaw, intent.quoted, intent.targetIsDirPhrase);
+      return;
+    case 'create':
+      await runLocalCreate(intent.create.raw, intent.create.kind, intent.create.quoted);
+      return;
+    case 'find':
+      await runLocalFind(intent.dirRaw, intent.keyword);
+      return;
+    default:
+      return;
+  }
+}
+
+/** 保留原入口：外部若仍按「匹配 + 执行」一体调用，语义不变 */
+async function handleLocalIntent(text) {
+  const intent = resolveLocalIntent(text);
+  localIntentText = String(text == null ? '' : text).trim();
+  if (!intent) return false;
+  await runLocalIntent(intent);
+  return true;
+}
+
 // -----------------------------------------------------------------------------
 // 发送流程
 // -----------------------------------------------------------------------------
@@ -5564,12 +7809,82 @@ async function onSend() {
   bubbleInput.value = '';
   autoGrowInput();
 
+  // [AI-GEN] Phase 4 修正：把「发送中」的锁提到 await 之前。
+  //   原因：下面 await handleLocalIntent() 会让出一次微任务。如果等它返回
+  //   再设 state.sending，同一个事件循环里连点两次都能穿过 `if (state.sending)`
+  //   的拦截，UI 也会有半拍延迟（按钮还亮着、尾行还停在旧文案）。
+  //   先立锁、命中本地指令或没 key 时再回滚，语义不变、观感更跟手。
+  state.sending = true;
+  updateSendState();
+
+  /** 本地指令 / 无 key 的提前返回路径共用：解除锁并刷新按钮 */
+  const releaseSendLock = () => {
+    state.sending = false;
+    updateSendState();
+  };
+
+  // [AI-GEN] Phase 4：本地系统指令优先拦截。
+  //   ① 必须在「有没有 API key」之前 —— 打开计算器不该先要饭卡；
+  //   ② 命中后直接 return：不发请求、不写 state.history，聊天记忆不会被污染；
+  //   ③ 匹配用同步的 resolveLocalIntent：普通聊天根本不让出微任务，
+  //      sending / thinking 才能和「按下去」同一个执行栈里生效。
+  const localIntent = resolveLocalIntent(text);
+  if (localIntent) {
+    localIntentText = text;
+    try {
+      await runLocalIntent(localIntent);
+      releaseSendLock();
+      setTag(TAG_HINT);
+    } catch (err) {
+      releaseSendLock();
+      console.warn('[PromptPet] 本地指令执行失败：', err);
+      localWarn('（皱眉） 出错了，是不是你路径写错了？', err && err.message);
+      setTag(TAG_HINT);
+    }
+    return;
+  }
+
   // 没配 key：给出指定的提示，并且留在聊天页（否则提示会被设置页挡住看不见）
   if (!key) {
+    releaseSendLock();
     appendMessage('notice', NO_KEY_MESSAGE);
     setTag('点右上角齿轮填 API key', 'error');
     updateSendState();
     return;
+  }
+
+  // [AI-GEN] AI 兜底解析：本地正则没覆盖的长尾表达（多层路径、指代、复杂语序）。
+  //   ① 只处理「疑似文件指令」，普通闲聊不会多花一次请求；
+  //   ② 模型只输出槽位，路径仍然走 normalizeLocalTarget + 主进程 sys-* 校验；
+  //   ③ 解析失败 / 置信度低 / action=none → 静默回退正常聊天。
+  if (looksLikeFileCommand(text)) {
+    setTag('正在理解你的指令…', 'busy');
+    setThinking(true);
+
+    let aiIntent = null;
+    try {
+      const slots = await requestIntentSlots(key, text);
+      aiIntent = intentFromSlots(slots);
+    } catch (err) {
+      aiIntent = null;
+    }
+
+    if (aiIntent) {
+      try {
+        await runLocalIntent(aiIntent);
+        setTag(TAG_HINT);
+      } catch (err) {
+        console.warn('[PromptPet] AI 兜底指令执行失败：', err);
+        localWarn('（皱眉） 出错了，是不是你路径写错了？', err && err.message);
+        setTag(TAG_HINT);
+      } finally {
+        setThinking(false);
+        releaseSendLock();
+      }
+      return;
+    }
+
+    setThinking(false);
   }
 
   // Phase 3.13：先结算这一轮的好感度（讨好词 +10 / 日常 -1），再拼请求
@@ -5578,9 +7893,6 @@ async function onSend() {
   // 本次发送用的档位（中途换档不影响这一条请求）
   const sendingDepth = state.depth;
   const sendingCfg = DEPTHS[normalizeDepth(sendingDepth)] || DEPTHS[DEFAULT_DEPTH];
-
-  state.sending = true;
-  updateSendState();
   // 极致档真的会推理，等待更久 —— 提示要说实话，别让人以为卡死了
   setTag(
     sendingCfg.showReasoning ? '正在深度推理…（极致档会多想一会儿）' : '正在思考…',
@@ -5619,12 +7931,18 @@ async function onSend() {
     markActive();
     updateBaseState();
     // 记进历史，让下一轮能接上下文（本地最多留 20 轮，注入时只取最近 5 轮）
-    state.history.push({ role: 'user', content: text });
-    state.history.push({ role: 'assistant', content: result.text });
+    // Phase 3.32：带上 ts，注入时才能渲染「昨天 23:40」这种相对时间
+    const nowTs = Date.now();
+    state.history.push({ role: 'user', content: text, ts: nowTs });
+    state.history.push({ role: 'assistant', content: result.text, ts: nowTs });
     if (state.history.length > HISTORY_STORE_LIMIT) {
       state.history.splice(0, state.history.length - HISTORY_STORE_LIMIT);
     }
     writeHistory(state.history); // 关掉程序再打开，记忆还在
+    state.lastSeenAt = nowTs;
+    writeLastSeen(nowTs);
+    // Phase 3.33：攒够几轮才在后台压一次情节记忆（不阻塞本轮回复）
+    noteMemoryProgress();
     updateMemoryStatus();
 
     setTag(TAG_HINT);
@@ -5722,6 +8040,16 @@ function bindPhase3Events() {
     });
   }
 
+  // 放大对话框：这是唯一会改写气泡尺寸的入口。
+  // 默认大小由 CSS 的 --bubble-max-h 卡死，内容再多也只内部滚动。
+  if (bubbleExpand) {
+    bubbleExpand.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      applyBubbleExpanded(bubble.dataset.expanded !== 'true');
+    });
+  }
+
   // 标题栏的「聊天 / 待办」页签：同一个气泡内切换，不关窗、不重开。
   if (bubbleTabChat) {
     bubbleTabChat.addEventListener('click', (event) => {
@@ -5763,13 +8091,50 @@ function bindPhase3Events() {
     memoryClear.addEventListener('click', () => onClearMemory());
   }
 
-  // 思考深度：change 即生效 + 即写入 localStorage。
-  // 为什么不等「保存」按钮：下拉框是即时预览型控件，选完看不到变化会以为坏了；
+  // Phase 3.33：「看看她记得什么」折叠区。
+  // 展开会改变设置页高度，必须重新量一次，否则底部按钮会落在命中框外。
+  if (memoryToggle) {
+    memoryToggle.addEventListener('click', () => {
+      state.memoryOpen = !state.memoryOpen;
+      renderMemoryList();
+      measureBubble();
+      relayoutBubble();
+    });
+  }
+
+  // 思考深度：点一下即生效 + 即写入 localStorage。
+  // 为什么不等「保存」按钮：档位是即时预览型控件，选完看不到变化会以为坏了；
   // 而「选了但忘了点保存」就成了更难解释的 bug（下次启动又变回去）。
   // key 的保存按钮保持原样，只负责密钥。
-  if (depthSelect) {
-    depthSelect.addEventListener('change', () => {
-      applyDepth(depthSelect.value, { persist: true });
+  for (const opt of depthOpts) {
+    if (!opt.el) continue;
+
+    opt.el.addEventListener('click', () => {
+      // 点当前项不做任何事：applyDepth 会重跑整段换图动画，白闪一下很脏
+      if (state.depth === opt.key) return;
+      applyDepth(opt.key, { persist: true });
+    });
+
+    // radiogroup 的方向键语义：左右（或上下）在档位之间移动，
+    // 不做的话键盘用户只能反复 Tab + 空格，体验和原生 radio 差一截。
+    opt.el.addEventListener('keydown', (event) => {
+      const step =
+        event.key === 'ArrowRight' || event.key === 'ArrowDown'
+          ? 1
+          : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+            ? -1
+            : 0;
+      if (!step) return;
+
+      event.preventDefault();
+      const index = DEPTH_ORDER.indexOf(state.depth);
+      const nextIndex = Math.min(DEPTH_ORDER.length - 1, Math.max(0, index + step));
+      const nextKey = DEPTH_ORDER[nextIndex];
+      if (!nextKey || nextKey === state.depth) return;
+
+      applyDepth(nextKey, { persist: true });
+      const nextOpt = depthOpts.find((item) => item.key === nextKey);
+      if (nextOpt && nextOpt.el && nextOpt.el.focus) nextOpt.el.focus();
     });
   }
 

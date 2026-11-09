@@ -1,0 +1,147 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('hallAPI', {
+  /** 把显示器屏幕区域的矩形告诉主进程，用来放置 WebContentsView */
+  setDshBounds(rect) {
+    ipcRenderer.send('hall:set-dsh-bounds', rect);
+  },
+
+  getConfig() {
+    return ipcRenderer.invoke('hall:get-config');
+  },
+
+  setDshUrl(url) {
+    return ipcRenderer.invoke('hall:set-dsh-url', String(url || ''));
+  },
+
+  /** 检查是否已有可用的 DeepSeek 凭证 */
+  getOnboarding() {
+    return ipcRenderer.invoke('hall:get-onboarding');
+  },
+
+  /** 把用户自己的 API Key 写进 DSH 凭证，并重启自建服务 */
+  saveApiKey(key) {
+    return ipcRenderer.invoke('hall:save-api-key', String(key || ''));
+  },
+
+  /** 走 DeepSeek 账号授权（会打开系统浏览器），完成后自动写入凭证 */
+  startLogin() {
+    return ipcRenderer.invoke('hall:start-login');
+  },
+
+  cancelLogin() {
+    return ipcRenderer.invoke('hall:cancel-login');
+  },
+
+  /** 账号已登录时，删除不再使用的 API Key */
+  removeApiKey() {
+    return ipcRenderer.invoke('hall:remove-api-key');
+  },
+
+  onLoginStatus(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:login-status', fn);
+    return () => ipcRenderer.removeListener('hall:login-status', fn);
+  },
+
+  // ---- 人格系统 ----
+
+  /** 读取当前工作区的人格状态（开关、位置、行号） */
+  personaStatus() {
+    return ipcRenderer.invoke('hall:persona-status');
+  },
+
+  /** 应用人格：level = off | tone | full，scope = team | private */
+  personaApply(payload) {
+    return ipcRenderer.invoke('hall:persona-apply', payload || {});
+  },
+
+  /** 关闭人格并移除托管块 */
+  personaDisable() {
+    return ipcRenderer.invoke('hall:persona-disable');
+  },
+
+  /** DSH 里已注册的工作区，以及每个目录的人格状态 */
+  workspaces() {
+    return ipcRenderer.invoke('hall:workspaces');
+  },
+
+  /** 把人格切到某个已有工作区 */
+  useWorkspace(target) {
+    return ipcRenderer.invoke('hall:use-workspace', { path: String(target || '') });
+  },
+
+  /** 选择人格所在的工作区目录 */
+  chooseWorkspace() {
+    return ipcRenderer.invoke('hall:choose-workspace');
+  },
+
+  // ---- 记忆 ----
+
+  memoryStatus() {
+    return ipcRenderer.invoke('hall:memory-status');
+  },
+
+  memorySet(enabled) {
+    return ipcRenderer.invoke('hall:memory-set', { enabled: Boolean(enabled) });
+  },
+
+  memorySync() {
+    return ipcRenderer.invoke('hall:memory-sync');
+  },
+
+  // ---- 人格包 ----
+
+  exportPack() {
+    return ipcRenderer.invoke('hall:pack-export');
+  },
+
+  pickPack() {
+    return ipcRenderer.invoke('hall:pack-pick');
+  },
+
+  applyPack(payload) {
+    return ipcRenderer.invoke('hall:pack-apply', payload || {});
+  },
+
+  /** 取人格迁移使用说明的 HTML（由大厅弹窗渲染） */
+  guide() {
+    return ipcRenderer.invoke('hall:guide');
+  },
+
+  /** 是否由桌宠自动启动 `dsh web` */
+  setAutoStart(enabled) {
+    return ipcRenderer.invoke('hall:set-auto-start', Boolean(enabled));
+  },
+
+  reconnect() {
+    return ipcRenderer.invoke('hall:reconnect');
+  },
+
+  getState() {
+    return ipcRenderer.invoke('hall:get-state');
+  },
+
+  close() {
+    ipcRenderer.send('hall:close');
+  },
+
+  /** 打开设置面板时临时隐藏 DSH 视图，避免原生层盖住面板 */
+  setDshVisible(visible) {
+    ipcRenderer.send('hall:set-dsh-visible', Boolean(visible));
+  },
+
+  onState(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:state', fn);
+    return () => ipcRenderer.removeListener('hall:state', fn);
+  },
+
+  onDshStatus(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:dsh-status', fn);
+    return () => ipcRenderer.removeListener('hall:dsh-status', fn);
+  },
+});

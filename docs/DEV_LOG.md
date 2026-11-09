@@ -1446,3 +1446,50 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 ### 下一步
 - 人工验收重点：3 秒窗口够不够看清、专注结束到睡姿的切换会不会显得「刚伸完懒腰就睡」。
 - 想把欢呼扩展到「讨好 +10」「连胜」只需再调 `showCheer()`，界面不动。
+
+## Phase 3.32 / 3.33 · 情绪分层 + 三层记忆（2026-11-05）
+
+### 完成事项
+- [AI-GEN] **情绪层**（`renderer.js`）：新增 `MOOD_STORAGE_KEY`、`MOOD_EVENTS`、
+  `MOOD_HALF_LIFE_MS = 20min`、`decayMood()` / `currentMood()` / `moodLabel()` /
+  `applyMoodEvent()`。情绪存 `{ v, a, at }`，读取时先衰减到此刻。
+- [AI-GEN] **关系 / 情绪拆分**：`favor` 只做长期关系；`settleFavorForMessage()` 改成
+  「先判事件，再分别落关系层和情绪层」；新增 `MOOD_FAVOR_DELTA`（冒犯 -6、敷衍 -3、
+  投喂/夸奖 +10）。`nudgeFavor()` 成为关系层唯一的加减入口。
+- [AI-GEN] **事件判定**：`detectUserEvent()` 规则兜底 —— 先判「大肥鱼真棒」这类组合，
+  再判冒犯 / 投喂 / 夸奖 / 敷衍；敷衍只在整句 ≤3 字时成立，避免误伤正常长句。
+- [AI-GEN] **情境块**：`sceneSystemBlock()` 注入时间、时段、天气、番茄钟状态、
+  上次互动间隔（≥8 小时）、连续敷衍（≥3 条）、刚被吵醒。
+- [AI-GEN] **表达规则**：`BEHAVIOR_RULES` 明确「语气服从人设、信息量服从详细程度」，
+  并禁止用 Markdown 标题跟用户说话；历史消息只给 user 加 `（昨天 23:40）` 前缀。
+- [AI-GEN] **三层记忆**：`pet_episodes`（情节，最多 40 条）+ `pet_profile`（画像）。
+  `distillMemory()` 每 6 轮后台压缩一次，`recallEpisodes()` 用中文二字组 +
+  重要性 + 新鲜度召回 top-4；请求带 `X-Pet-Task: memory-distill` 便于排查/隔离。
+- [AI-GEN] **记忆 UI**：设置页新增「看看她记得什么」折叠区，可展开查看画像与情节，
+  每条支持单条「忘掉」。
+- [AI-GEN] **清空语义**：清空聊天与情节记忆，但保留一句关系摘要，避免「莫名对你好」。
+- [AI-GEN] **视觉**：`body[data-mood]` 驱动 `.pet-core::before` 光晕（生气暖红 / 开心慢呼吸），
+  只改 `background` / `opacity` / `animation`，不碰 `transform` / `filter`。
+
+### 遇到的问题
+| 问题 | 状态 |
+| --- | --- |
+| 一维 favor 同时承担「关系」和「此刻心情」，一次 +10 就变脸、三天不理没反应 | ✅ 拆成 favor + mood，mood 带 20 分钟半衰期 |
+| 关键词 `includes('辛苦了')` 会把「你辛苦了但还是个废物」判成夸奖 | ⚠️ 规则兜底仍可能误判；已在 `detectUserEvent` 里先处理组合词，后续可接模型分类 |
+| 后台蒸馏请求混进测试的 `fetchCalls`，`lastBody()` 拿到整理器 prompt | ✅ 请求加 `X-Pet-Task: memory-distill`，测试按 header 过滤 |
+| 测试 mock 的 `style` 只有 `{}`，走到 `applyBubbleExpanded(false)` 的 `removeProperty` 就崩 | ✅ 给 mock 补 `setProperty / removeProperty / getPropertyValue`（测试基建，非产品代码） |
+| 情绪光晕若改 `transform` 会和呼吸 / 挤压 / thinking 抢同名属性 | ✅ 只动 `.pet-core::before` 的 `background / opacity / animation` |
+| 蒸馏每 6 轮一次，测试里会多出网络请求 | ✅ 设计即如此；`setTimeout` 不阻塞，失败静默，测试已隔离 |
+
+### 测试
+- 渲染进程单测：**696 通过 / 0 失败**（更新 4 处「记忆 N 条」文案、1 处时间前缀、
+  1 处 `lastBody` 过滤蒸馏请求、2 处 mock style）。
+- 新增冒烟 `node .deepworks/tmp/smoke.js`：事件判定 / 半衰期 / 情绪标签 / 相对时间 /
+  历史前缀 / 二字组召回 / 蒸馏 JSON 容错 / `buildPayload` 七段装配 / 冒犯事件落情绪，全部通过。
+- 未执行真机 e2e（需要 GUI）：建议人工验证「叫大肥鱼 → 炸毛 + 红晕 + 好感下降」
+  与「关掉重开 → 情绪已衰减回基线」。
+
+### 下一步（需要手动调整的部分）
+- 记忆压缩阈值（`MEMORY_DISTILL_EVERY = 6`）和召回条数（`EPISODE_RECALL_LIMIT = 4`）
+  需要按真实聊天密度调；调之前先看设置页里记住的事是否「太碎」或「太稀」。
+- 事件词表（`MOOD_EVENT_WORDS`）是人工维护的，误判时直接加/删词，不必改逻辑。

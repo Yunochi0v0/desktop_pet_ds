@@ -38,9 +38,62 @@ const {
   nativeImage,
   globalShortcut,
   powerSaveBlocker,
+  shell, // [AI-GEN] Phase 4：系统回收箱 / 打开网页
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os'); // [AI-GEN] Phase 4：家目录
+const { spawn } = require('node:child_process'); // [AI-GEN] Phase 4：打开 Mac 应用
+// [HALL] 工作台大厅：独立窗口 + DSH WebContentsView + 状态机。
+//        放在独立模块里，避免把 1800 行的桌宠主进程继续撑大。
+const hall = require('./hall/main');
+
+// -----------------------------------------------------------------------------
+// 打包相关：应用名与 PATH
+// -----------------------------------------------------------------------------
+
+// userData 目录 = Application Support + app.getName()，默认取 package.json 的
+// productName（Prompt Pet）；打包后则改为读 Info.plist 的 CFBundleName。
+// 两者目前同名，但一旦以后改产品名，用户数据就会「凭空消失」。
+// 这里显式固定，保证 npm start 和 .app 永远指向同一个目录。
+// （Finder 里显示的名字由 Info.plist 的 CFBundleDisplayName 决定，不受影响）
+app.setName('Prompt Pet');
+
+// 从 Finder / 启动台双击启动时，进程拿到的 PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，
+// Homebrew、npm 全局安装的 dsh 全都找不到，工作台会报「没找到 dsh 命令」。
+// 启动阶段把常见安装目录补进 PATH；终端启动时这些目录本来就在，行为不变。
+const EXTRA_BIN_DIRS = [
+  '/opt/homebrew/bin',
+  '/opt/homebrew/sbin',
+  '/usr/local/bin',
+  '/usr/local/sbin',
+  path.join(os.homedir(), '.local', 'bin'),
+  path.join(os.homedir(), '.npm-global', 'bin'),
+  path.join(os.homedir(), '.volta', 'bin'),
+  path.join(os.homedir(), 'bin'),
+];
+
+// nvm / fnm 的 node 版本目录是动态的，逐个补进去（dsh 常装在某个 node 版本下）
+try {
+  const nvmRoot = path.join(os.homedir(), '.nvm', 'versions', 'node');
+  for (const v of fs.readdirSync(nvmRoot)) {
+    EXTRA_BIN_DIRS.push(path.join(nvmRoot, v, 'bin'));
+  }
+} catch {}
+try {
+  const fnmRoot = path.join(os.homedir(), '.fnm', 'node-versions');
+  for (const v of fs.readdirSync(fnmRoot)) {
+    EXTRA_BIN_DIRS.push(path.join(fnmRoot, v, 'installation', 'bin'));
+  }
+} catch {}
+
+{
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of EXTRA_BIN_DIRS) {
+    if (!dirs.includes(dir) && fs.existsSync(dir)) dirs.push(dir);
+  }
+  process.env.PATH = dirs.join(path.delimiter);
+}
 
 // 桌宠球体直径。必须与 src/style.css 里的 --pet-size 保持一致。
 const PET_SIZE = 192;
@@ -373,6 +426,642 @@ async function searchLocations(query) {
   }
 }
 
+// =============================================================================
+// Phase 4：系统级助理（文件 / 应用 / 网页）
+// [AI-GEN]
+//
+// 设计原则（别为了「像 Siri」把底线拆了）：
+//   ① 所有能力都住在主进程，渲染进程只拿得到 preload 白名单里的 7 个方法；
+//   ② 删除 = shell.trashItem（进系统回收箱），全项目没有一处 fs.unlink；
+//   ③ 写操作先解析真实路径（realpath），再做「白名单式」红线校验，
+//      符号链接指向 /System 也照样拦得住；
+//   ④ 渲染进程的确认气泡只是「交互层」，真正的拦截在这里 ——
+//      就算有人绕过 UI 直接 invoke，也过不了 sysAssertWritablePath。
+//
+// 红线（对写操作统一生效：新建 / 移动 / 移入回收箱）：
+//   · 磁盘根目录 /
+//   · /System /Library /usr /bin /sbin /etc /private /var /cores /dev
+//   · /Volumes 本身
+//   · 用户根目录的上一级（/Users）及其祖先
+//   · 家目录 ~ 本身
+//   · ~/Desktop ~/Documents ~/Downloads ~/Pictures ~/Music ~/Movies 等关键目录「本身」
+//     （目录里的文件可以操作，但整个目录不许端走）
+//   · ~/Library ~/.ssh ~/.config ~/.Trash 整棵树（应用数据 / 密钥 / 回收站本体）
+// =============================================================================
+
+// [MANUAL] 下面几组清单是「按你的机器 / 使用习惯维护」的红线配置。
+//          要放开某个目录，改这里，不要去改 sysAssertWritablePath 的判断逻辑 ——
+//          逻辑只有一套，清单可以增删，这样以后升级不会把安全判断改漏。
+const SYS_HOME = os.homedir();
+const SYS_USER_ROOT = path.dirname(SYS_HOME);
+const SYS_MAX_PATH_LEN = 4096;
+
+/** 系统目录：整棵树都禁止写 */
+const SYS_WRITE_BLOCKED_ROOTS = [
+  '/System',
+  '/Library',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/etc',
+  '/private',
+  '/var',
+  '/cores',
+  '/dev',
+];
+
+/** 关键目录「本身」禁止写（里面的文件仍然可以正常操作） */
+const SYS_WRITE_BLOCKED_SELF = [
+  '/Volumes',
+  path.join(SYS_HOME, 'Desktop'),
+  path.join(SYS_HOME, 'Documents'),
+  path.join(SYS_HOME, 'Downloads'),
+  path.join(SYS_HOME, 'Pictures'),
+  path.join(SYS_HOME, 'Music'),
+  path.join(SYS_HOME, 'Movies'),
+  path.join(SYS_HOME, 'Public'),
+  path.join(SYS_HOME, 'Applications'),
+];
+
+/** 家目录里「整棵树」都不许碰：应用数据、密钥、回收站本体 */
+const SYS_WRITE_BLOCKED_HOME_TREES = [
+  path.join(SYS_HOME, 'Library'),
+  path.join(SYS_HOME, '.ssh'),
+  path.join(SYS_HOME, '.config'),
+  path.join(SYS_HOME, '.Trash'),
+];
+
+// [MANUAL] 中文目录别名 → 家目录下的真实目录（想加「项目」之类的新叫法在这里加）
+const SYS_DIR_ALIAS = {
+  回收箱: '.Trash',
+  回收站: '.Trash',
+  废纸篓: '.Trash',
+  垃圾桶: '.Trash',
+  下载文件夹: 'Downloads',
+  桌面: 'Desktop',
+  下载: 'Downloads',
+  文稿: 'Documents',
+  文档: 'Documents',
+  图片: 'Pictures',
+  照片: 'Pictures',
+  音乐: 'Music',
+  影片: 'Movies',
+  电影: 'Movies',
+};
+
+/** macOS 的系统回收箱（用户级）。只允许「从里面往外移」，不允许往里写。 */
+const SYS_TRASH_DIR = path.join(SYS_HOME, '.Trash');
+
+// [MANUAL] 常用中文说法 → macOS 应用名（open -a 用）。
+//          新装了应用想用中文叫它，就往这里补一行。
+const SYS_APP_ALIASES = {
+  计算器: 'Calculator',
+  calculator: 'Calculator',
+  vscode: 'Visual Studio Code',
+  'vs code': 'Visual Studio Code',
+  'visual studio code': 'Visual Studio Code',
+  代码编辑器: 'Visual Studio Code',
+  浏览器: 'Safari',
+  safari: 'Safari',
+  chrome: 'Google Chrome',
+  'google chrome': 'Google Chrome',
+  谷歌浏览器: 'Google Chrome',
+  终端: 'Terminal',
+  terminal: 'Terminal',
+  访达: 'Finder',
+  finder: 'Finder',
+  微信: 'WeChat',
+  qq: 'QQ',
+  网易云音乐: 'NetEaseMusic',
+  备忘录: 'Notes',
+  notes: 'Notes',
+  日历: 'Calendar',
+  邮件: 'Mail',
+  音乐app: 'Music',
+  照片app: 'Photos',
+  系统设置: 'System Settings',
+  系统偏好设置: 'System Settings',
+  活动监视器: 'Activity Monitor',
+  预览: 'Preview',
+  文本编辑: 'TextEdit',
+};
+
+function sysIsSameCI(a, b) {
+  return String(a).toLowerCase() === String(b).toLowerCase();
+}
+
+/** child 是否等于 parent 或位于 parent 之下（大小写不敏感，适配 macOS 默认卷） */
+function sysIsInsideCI(child, parent) {
+  const c = String(child).toLowerCase();
+  const p = String(parent).toLowerCase();
+  if (c === p) return true;
+  const base = p.endsWith(path.sep) ? p : p + path.sep;
+  return c.startsWith(base);
+}
+
+/**
+ * 展开 ~ / 中文目录别名 / 相对路径。
+ * @param {string} raw 用户输入的一段路径
+ * @param {string} [baseDir] 相对路径的基准（默认桌面）
+ * @returns {string} 绝对路径（尚未 realpath）
+ */
+function sysResolveInput(raw, baseDir) {
+  let s = String(raw == null ? '' : raw).trim();
+  if (!s) throw new Error('路径是空的');
+  if (s.length > SYS_MAX_PATH_LEN) throw new Error('路径太长了');
+  if (s.indexOf('\0') !== -1) throw new Error('路径里含有非法字符');
+
+  // 去掉用户顺手打上的引号 / 书名号
+  s = s.replace(/^[「『"'“”‘’]+/, '').replace(/[」』"'“”‘’]+$/, '').trim();
+  if (!s) throw new Error('路径是空的');
+
+  // 「找一下文件 xxx.txt」这种前缀，统一剥掉
+  s = s.replace(/^(?:文件|文件夹|目录)\s*[:：]?\s*/, '');
+
+  // 中文目录别名：桌面 / 桌面上的 / 桌面里 / 桌面的 / 桌面/test.txt
+  // key 按长度降序，"下载文件夹" 不能被 "下载" 先吃掉。
+  const aliases = Object.keys(SYS_DIR_ALIAS).sort((a, b) => b.length - a.length);
+  for (const alias of aliases) {
+    const re = new RegExp(
+      '^' + alias + '\\s*(?:下面|上|里|中|下)?\\s*(?:的\\s*)?[\\/]?\\s*'
+    );
+    if (re.test(s)) {
+      const rest = s.replace(re, '');
+      return path.resolve(SYS_HOME, SYS_DIR_ALIAS[alias], rest);
+    }
+  }
+  if (s === '家目录' || s === '主目录' || s === '用户目录') return SYS_HOME;
+
+  // ~ 展开（只认 ~ 或 ~/ 开头，避免把 ~abc 当成用户目录）
+  s = s.replace(/^~(?=$|[\\/])/, SYS_HOME);
+
+  if (path.isAbsolute(s)) return path.resolve(s);
+  return path.resolve(baseDir || path.join(SYS_HOME, 'Desktop'), s);
+}
+
+/**
+ * 尽可能解析真实路径（跟随符号链接）。
+ * 目标不存在时，向上找到最近一个存在的祖先做 realpath，再拼回剩余部分 ——
+ * 这样「新建一个还不存在的文件」也能被正确校验父目录是不是在红线里。
+ */
+async function sysRealPath(absPath) {
+  let current = path.resolve(absPath);
+  const tail = [];
+
+  for (let i = 0; i < 64; i += 1) {
+    try {
+      const real = await fs.promises.realpath(current);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch (err) {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(absPath);
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+  return path.resolve(absPath);
+}
+
+/**
+ * 写操作红线。target 必须是已经 realpath 过的绝对路径。
+ * @param {string} target
+ * @param {string} action 用于错误文案，例如「移到回收箱」
+ */
+function sysAssertWritablePath(target, action, options) {
+  const p = String(target == null ? '' : target);
+  const label = action || '操作';
+  // 仅 sys-move-file 的「源路径」会打开这个开关：允许把文件从回收箱移出来（恢复）。
+  // 目标路径永远不会带它，所以「往回收箱里写」仍然被禁止。
+  const allowTrashSource = Boolean(options && options.allowTrashSource);
+
+  if (!p || p.indexOf('\0') !== -1) throw new Error('路径不合法');
+  if (!path.isAbsolute(p)) throw new Error('路径必须是绝对路径');
+  if (p.length > SYS_MAX_PATH_LEN) throw new Error('路径太长了');
+
+  if (p === path.parse(p).root) {
+    throw new Error('不能对磁盘根目录做' + label);
+  }
+
+  // ① 系统目录：整棵树禁止
+  for (const sysRoot of SYS_WRITE_BLOCKED_ROOTS) {
+    if (sysIsInsideCI(p, sysRoot)) {
+      throw new Error('「' + sysRoot + '」是系统保护目录，拒绝' + label);
+    }
+  }
+
+  // ② /Users 及其祖先（也就是「用户根目录的上一级」）
+  if (sysIsInsideCI(SYS_USER_ROOT, p)) {
+    throw new Error('不能操作用户根目录及其上级（' + SYS_USER_ROOT + '）');
+  }
+
+  // ③ 家目录本身
+  if (sysIsInsideCI(SYS_HOME, p)) {
+    throw new Error('不能操作整个用户目录（~）');
+  }
+
+  // ④ 家目录里的敏感树：~/Library、~/.ssh、~/.config、~/.Trash
+  for (const dir of SYS_WRITE_BLOCKED_HOME_TREES) {
+    if (sysIsInsideCI(p, dir)) {
+      if (allowTrashSource && sysIsSameCI(dir, SYS_TRASH_DIR)) continue;
+      throw new Error('「' + dir + '」是受保护的用户数据目录，拒绝' + label);
+    }
+  }
+
+  // ⑤ 关键目录本身（桌面、下载、文稿……）
+  for (const dir of SYS_WRITE_BLOCKED_SELF) {
+    if (sysIsSameCI(p, dir)) {
+      throw new Error('不能把整个「' + path.basename(dir) + '」目录' + label);
+    }
+  }
+}
+
+function sysFail(err) {
+  return { ok: false, error: (err && err.message) || '未知错误' };
+}
+
+// -----------------------------------------------------------------------------
+// 1. sys-find-file：在指定目录下按文件名搜索（只读，默认搜家目录）
+// -----------------------------------------------------------------------------
+async function sysFindFile(pathArg, keywordArg) {
+  const keyword = String(keywordArg == null ? '' : keywordArg).trim();
+  if (!keyword) throw new Error('要搜什么？告诉我文件名');
+  if (keyword.length > 120) throw new Error('关键词太长了');
+
+  const startAbs = pathArg ? sysResolveInput(pathArg) : SYS_HOME;
+  const start = await sysRealPath(startAbs);
+  const stat = await fs.promises.stat(start).catch(() => null);
+  if (!stat) throw new Error('这个路径不存在：' + start);
+  if (!stat.isDirectory()) throw new Error('这不是一个文件夹：' + start);
+
+  const MAX_RESULTS = 60;
+  const MAX_DEPTH = 7;
+  const MAX_MS = 6000;
+  const startedAt = Date.now();
+
+  const wantWildcard = /[*?]/.test(keyword);
+  let matcher = null;
+  if (wantWildcard) {
+    const escaped = keyword.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    matcher = new RegExp(
+      '^' + escaped.replace(/\*/g, '.*').replace(/\?/g, '.') + '$',
+      'i'
+    );
+  }
+  const plain = keyword.toLowerCase();
+
+  // 这些目录又大又没营养，默认不下钻（用户指定从它们开始时仍然能搜）
+  const SKIP_DIRS = new Set([
+    'node_modules',
+    '.git',
+    '.svn',
+    '.hg',
+    'Library',
+    '.Trash',
+    '.cache',
+    '.npm',
+    '.pnpm-store',
+    'Photos Library.photoslibrary',
+  ]);
+
+  const queue = [{ dir: start, depth: 0 }];
+  const results = [];
+  let scanned = 0;
+  let truncated = false;
+
+  while (queue.length) {
+    if (results.length >= MAX_RESULTS || Date.now() - startedAt > MAX_MS) {
+      truncated = true;
+      break;
+    }
+
+    const job = queue.shift();
+    let entries;
+    try {
+      entries = await fs.promises.readdir(job.dir, { withFileTypes: true });
+    } catch (err) {
+      continue; // 没权限的目录跳过，不打断整次搜索
+    }
+
+    for (const entry of entries) {
+      if (results.length >= MAX_RESULTS || Date.now() - startedAt > MAX_MS) {
+        truncated = true;
+        break;
+      }
+
+      const full = path.join(job.dir, entry.name);
+      scanned += 1;
+
+      const hit = matcher
+        ? matcher.test(entry.name)
+        : entry.name.toLowerCase().includes(plain);
+      if (hit) {
+        let size = null;
+        if (entry.isFile()) {
+          try {
+            size = (await fs.promises.stat(full)).size;
+          } catch (err) {
+            size = null;
+          }
+        }
+        results.push({
+          path: full,
+          name: entry.name,
+          isDir: entry.isDirectory(),
+          size,
+        });
+      }
+
+      if (
+        entry.isDirectory() &&
+        !entry.isSymbolicLink() &&
+        job.depth < MAX_DEPTH &&
+        !SKIP_DIRS.has(entry.name)
+      ) {
+        queue.push({ dir: full, depth: job.depth + 1 });
+      }
+    }
+  }
+
+  // 同名精确命中的排前面，其次路径短的（通常是更浅的那一层）
+  results.sort((a, b) => {
+    const aExact = a.name.toLowerCase() === plain ? 0 : 1;
+    const bExact = b.name.toLowerCase() === plain ? 0 : 1;
+    if (aExact !== bExact) return aExact - bExact;
+    return a.path.length - b.path.length;
+  });
+
+  return {
+    ok: true,
+    start,
+    keyword,
+    results,
+    truncated,
+    scanned,
+    ms: Date.now() - startedAt,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// 2. sys-create-file：新建空文件（不覆盖已有文件）
+// -----------------------------------------------------------------------------
+async function sysCreateFile(rawPath) {
+  const abs = sysResolveInput(rawPath);
+  let target = await sysRealPath(abs);
+  sysAssertWritablePath(target, '新建');
+
+  const exists = await fs.promises.lstat(target).catch(() => null);
+  if (exists) {
+    throw new Error('这个位置已经有同名文件了：' + target);
+  }
+
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+
+  // mkdir 之后再解析一次：父目录可能是刚被创建/替换的符号链接
+  target = await sysRealPath(abs);
+  sysAssertWritablePath(target, '新建');
+
+  // wx = 不存在才创建，绝不覆盖别人的文件
+  await fs.promises.writeFile(target, '', { flag: 'wx' });
+  return { ok: true, path: target };
+}
+
+// -----------------------------------------------------------------------------
+// 2b. sys-create-dir：新建文件夹（不覆盖已存在项）
+//     和 sys-create-file 共用同一套红线：~ 本身、桌面本身、/System 之类一律拒绝，
+//     但「在桌面下新建一个文件夹」是完全正常的操作。
+// -----------------------------------------------------------------------------
+async function sysCreateDir(rawPath) {
+  const abs = sysResolveInput(rawPath);
+  let target = await sysRealPath(abs);
+  sysAssertWritablePath(target, '新建文件夹');
+
+  const exists = await fs.promises.lstat(target).catch(() => null);
+  if (exists) {
+    throw new Error('这个位置已经有同名文件或文件夹了：' + target);
+  }
+
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+
+  // 父目录可能是刚建好的，重新 realpath 再校验一次，防止中途被换成符号链接
+  target = await sysRealPath(abs);
+  sysAssertWritablePath(target, '新建文件夹');
+
+  // 这里故意不带 recursive：
+  //   父级已经建好，只建最后一级；目标若凭空出现（并发），会 EEXIST 而不是被吞掉。
+  await fs.promises.mkdir(target);
+  return { ok: true, path: target, isDir: true };
+}
+
+// -----------------------------------------------------------------------------
+// 3. sys-move-file：移动 / 重命名
+//    跨磁盘（EXDEV）不做「复制 + 删除」的骚操作 —— 那等于物理删除源文件，
+//    和「绝不使用 fs.unlink」的红线冲突。直接报错，让用户自己决定。
+// -----------------------------------------------------------------------------
+async function sysMoveFile(rawOld, rawNew) {
+  const oldAbs = sysResolveInput(rawOld);
+  const oldPath = await sysRealPath(oldAbs);
+  // 源路径允许来自 ~/.Trash —— 这是「从回收箱恢复文件」的唯一入口
+  sysAssertWritablePath(oldPath, '移动', { allowTrashSource: true });
+
+  const oldStat = await fs.promises.lstat(oldPath).catch(() => null);
+  if (!oldStat) throw new Error('源文件不存在：' + oldPath);
+
+  // 目标是纯文件名（重命名）时，落在源文件所在目录；否则按路径解析
+  const newAbs = sysResolveInput(rawNew, path.dirname(oldPath));
+  let newPath = await sysRealPath(newAbs);
+
+  // 标准 mv 语义：目标已经存在且是文件夹 → 把这个东西「放进」该文件夹，
+  // 而不是把它改名成这个文件夹（改名会撞上同名目录，之前就是这么报错的）。
+  // 先判定再校验：「移入桌面」的最终落点是 ~/Desktop/<名字>，合法；
+  // 直接拿 ~/Desktop 去校验会被「不能操作整个桌面」拦下来。
+  const dirStat = await fs.promises.lstat(newPath).catch(() => null);
+  if (dirStat && dirStat.isDirectory() && !sysIsSameCI(oldPath, newPath)) {
+    newPath = path.join(newPath, path.basename(oldPath));
+  }
+  sysAssertWritablePath(newPath, '移动');
+
+  if (sysIsSameCI(oldPath, newPath)) {
+    throw new Error('新旧路径是同一个，没必要移');
+  }
+  if (oldStat.isDirectory() && sysIsInsideCI(newPath, oldPath)) {
+    throw new Error('不能把一个文件夹移动到它自己里面');
+  }
+
+  const targetExists = await fs.promises.lstat(newPath).catch(() => null);
+  if (targetExists) throw new Error('目标位置已经有同名文件了：' + newPath);
+
+  await fs.promises.mkdir(path.dirname(newPath), { recursive: true });
+
+  try {
+    await fs.promises.rename(oldPath, newPath);
+  } catch (err) {
+    if (err && err.code === 'EXDEV') {
+      throw new Error('跨磁盘移动暂不支持（不会为了移动而物理删除文件）');
+    }
+    throw err;
+  }
+
+  return { ok: true, from: oldPath, to: newPath };
+}
+
+// -----------------------------------------------------------------------------
+// 4. sys-trash-file：移入系统回收箱
+//    ⚠️ 核心安全操作：只用 shell.trashItem，绝不 fs.unlink / fs.rm。
+// -----------------------------------------------------------------------------
+async function sysTrashFile(rawPath) {
+  const abs = sysResolveInput(rawPath);
+  const target = await sysRealPath(abs);
+  sysAssertWritablePath(target, '移入回收箱');
+
+  const stat = await fs.promises.lstat(target).catch(() => null);
+  if (!stat) throw new Error('找不到这个文件：' + target);
+
+  await shell.trashItem(target);
+  return { ok: true, path: target };
+}
+
+// -----------------------------------------------------------------------------
+// 5. sys-open-app：打开 macOS 应用
+//    用 spawn('open', ['-a', name])，参数以数组传入，不拼 shell 字符串。
+// -----------------------------------------------------------------------------
+async function sysOpenApp(rawName) {
+  const raw = String(rawName == null ? '' : rawName).trim();
+  if (!raw) throw new Error('要打开哪个应用？');
+  if (raw.length > 80) throw new Error('应用名太长了');
+  if (/[\0\n\r]/.test(raw)) throw new Error('应用名不合法');
+  if (raw.startsWith('-')) throw new Error('应用名不合法');
+
+  const key = raw.toLowerCase();
+  const app = SYS_APP_ALIASES[key] || raw;
+
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn('open', ['-a', app], { stdio: 'ignore' });
+    } catch (err) {
+      reject(new Error('打不开「' + app + '」：' + err.message));
+      return;
+    }
+
+    child.on('error', (err) => {
+      reject(new Error('打不开「' + app + '」：' + err.message));
+    });
+
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve({ ok: true, app, name: raw });
+      } else {
+        reject(new Error('系统里没找到应用「' + app + '」，或者它拒绝启动'));
+      }
+    });
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 6. sys-open-url：打开网页（只放行 http / https）
+// -----------------------------------------------------------------------------
+async function sysOpenUrl(rawUrl) {
+  let input = String(rawUrl == null ? '' : rawUrl).trim();
+  if (!input) throw new Error('要打开哪个网址？');
+  if (input.length > 2048) throw new Error('网址太长了');
+  if (/[\0\n\r]/.test(input)) throw new Error('网址不合法');
+
+  // 用户只说「打开 github.com」时补上协议
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(input)) input = 'https://' + input;
+
+  let parsed;
+  try {
+    parsed = new URL(input);
+  } catch (err) {
+    throw new Error('这个网址看不懂：' + input);
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('只允许打开 http / https 网页');
+  }
+
+  await shell.openExternal(parsed.toString());
+  return { ok: true, url: parsed.toString() };
+}
+
+// -----------------------------------------------------------------------------
+// 7. sys-get-time：当前系统时间
+// -----------------------------------------------------------------------------
+function sysGetTime() {
+  const now = new Date();
+  const weekday = WEEKDAY_ZH[now.getDay()];
+  const pad = (n) => String(n).padStart(2, '0');
+  const dateISO = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+  const clock = pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+
+  return {
+    ok: true,
+    iso: now.toISOString(),
+    timestamp: now.getTime(),
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+    weekday,
+    hour: now.getHours(),
+    minute: now.getMinutes(),
+    second: now.getSeconds(),
+    date: dateISO + ' ' + weekday,
+    dateISO,
+    clock,
+  };
+}
+
+// -----------------------------------------------------------------------------
+// IPC ⑪（Phase 4）：系统助理白名单
+//   只接受主窗口发来的调用；任何异常都归一化成 { ok:false, error }，
+//   渲染进程不用去解析 Electron 那串 "Error invoking remote method"。
+// -----------------------------------------------------------------------------
+function sysHandle(channel, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!isTrustedSender(event)) {
+      return { ok: false, error: '无权访问' };
+    }
+    try {
+      return await handler(...args);
+    } catch (err) {
+      console.warn('[PromptPet] ' + channel + ' 失败：' + ((err && err.message) || err));
+      return sysFail(err);
+    }
+  });
+}
+
+sysHandle('sys-find-file', (dirPath, keyword) => sysFindFile(dirPath, keyword));
+sysHandle('sys-create-file', (fullPath) => sysCreateFile(fullPath));
+sysHandle('sys-create-dir', (fullPath) => sysCreateDir(fullPath));
+sysHandle('sys-move-file', (oldPath, newPath) => sysMoveFile(oldPath, newPath));
+sysHandle('sys-trash-file', (fullPath) => sysTrashFile(fullPath));
+sysHandle('sys-open-app', (appName) => sysOpenApp(appName));
+sysHandle('sys-open-url', (url) => sysOpenUrl(url));
+sysHandle('sys-get-time', () => sysGetTime());
+
+// 确认气泡要显示「绝对路径」，但渲染进程不知道家目录在哪。
+// 这条只做解析（不写盘），解析规则和真正执行时完全一致。
+sysHandle('sys-resolve-path', async (rawPath, baseDir, sourcePath) => {
+  const abs = sysResolveInput(rawPath, baseDir);
+  let real = await sysRealPath(abs);
+  let intoDir = false;
+  const targetStat = await fs.promises.stat(real).catch(() => null);
+  const exists = Boolean(targetStat);
+
+  // 和 sys-move-file 保持同一套「移入文件夹」规则：
+  // 目标存在且是目录 → 最终路径是 <目标>/<源文件名>。
+  // 只做只读 stat，不写盘，所以确认卡片可以先看到真实落点。
+  if (sourcePath && targetStat && targetStat.isDirectory()) {
+    const srcReal = await sysRealPath(sysResolveInput(sourcePath, baseDir));
+    if (!sysIsSameCI(real, srcReal)) {
+      real = path.join(real, path.basename(srcReal));
+      intoDir = true;
+    }
+  }
+
+  return { ok: true, path: real, dir: path.dirname(real), intoDir, exists };
+});
+
 // -----------------------------------------------------------------------------
 // 启动前自检：路径问题要立刻在终端说清楚，而不是留一个白屏让你猜
 // -----------------------------------------------------------------------------
@@ -437,8 +1126,12 @@ function createWindow() {
     webPreferences: {
       preload: PRELOAD_JS,
       contextIsolation: true, // 渲染进程与 preload 隔离
-      nodeIntegration: false, // 渲染进程禁止直接使用 Node
-      sandbox: true, // 开启沙箱
+      nodeIntegration: false, // 渲染进程仍然禁止直接使用 Node
+      // [AI-GEN] Phase 4：按需求关闭 Chromium 渲染沙箱。
+      //   注意这并不等于「把 Node 交给页面」：nodeIntegration 仍是 false，
+      //   页面只能看到 preload 白名单里的方法；文件系统能力全部住在主进程，
+      //   并且每次写操作都要过 sysAssertWritablePath 的红线。
+      sandbox: false,
       devTools: true,
     },
   });
@@ -565,6 +1258,7 @@ function createTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '显示/隐藏桌宠', click: () => togglePetWindow() },
+      { label: '打开工作台大厅', click: () => hall.open() },
       { type: 'separator' },
       {
         label: '退出程序',
@@ -598,6 +1292,7 @@ function registerGlobalShortcuts() {
 
   const bindings = [
     ['Control+Alt+P', '显示/隐藏桌宠', () => togglePetWindow()],
+    ['Control+Alt+H', '打开工作台大厅', () => hall.open()],
     [
       'Control+Alt+Q',
       '退出程序',
@@ -878,6 +1573,15 @@ ipcMain.on('pet:set-ignore-mouse-events', (event, ignore) => {
 });
 
 // -----------------------------------------------------------------------------
+// IPC ①b：从桌宠进入工作台大厅
+//   「工作台」按钮走的就是这一条；和 ⌃⌥H、托盘菜单最终都落到 hall.open()。
+// -----------------------------------------------------------------------------
+ipcMain.on('pet:open-hall', (event) => {
+  if (!isTrustedSender(event)) return;
+  hall.open();
+});
+
+// -----------------------------------------------------------------------------
 // IPC ②：渲染进程询问可用的活动区域（= 窗口尺寸），用于拖拽边界限制
 // -----------------------------------------------------------------------------
 ipcMain.handle('pet:get-bounds', (event) => {
@@ -1151,6 +1855,11 @@ if (!gotSingleInstanceLock) {
     }
 
     createWindow();
+    hall.init({ app, getPetWindow: () => mainWindow });
+    // 调试：PET_HALL_AUTO=1 启动后自动打开大厅，方便验证
+    if (process.env.PET_HALL_AUTO) {
+      setTimeout(() => hall.open(), 1200);
+    }
     createTray();
     registerGlobalShortcuts();
 
@@ -1162,6 +1871,8 @@ if (!gotSingleInstanceLock) {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  // [HALL] 清理大厅窗口与 DSH 视图，避免退出时留下子进程/幽灵窗口
+  hall.dispose();
   // 番茄钟：退出前务必释放休眠锁，否则系统会一直被拦着不睡
   pomoDispose();
   // 剪贴板轮询：停掉，别让定时器拖住退出流程

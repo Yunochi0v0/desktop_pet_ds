@@ -7,7 +7,9 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "dev": "PET_DEBUG=1 electron ."
+    "dev": "PET_DEBUG=1 electron .",
+    "pack": "electron-builder --mac dir",
+    "dist": "electron-builder --mac dmg zip --prepackaged \"dist/mac-arm64/Prompt Pet.app\""
   },
   "keywords": [
     "electron",
@@ -16,7 +18,47 @@
   ],
   "author": "katzegott",
   "license": "MIT",
+  "build": {
+    "appId": "com.katzegott.promptpet",
+    "productName": "Prompt Pet",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "asar": true,
+    "compression": "maximum",
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSHighResolutionCapable": true
+      }
+    },
+    "dmg": {
+      "title": "Prompt Pet ${version}",
+      "contents": [
+        {
+          "x": 140,
+          "y": 200
+        },
+        {
+          "x": 400,
+          "y": 200,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  },
   "devDependencies": {
-    "electron": "^45.0.0"
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0"
   }
 }

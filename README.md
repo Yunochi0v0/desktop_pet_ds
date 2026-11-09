@@ -31,6 +31,24 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 
 技术上是 Electron 全屏透明窗口 + 原生 HTML/CSS/JS，**没有任何构建步骤**——改完代码 `npm start` 就是最新版本。
 
+需要坐下来正经干活时，点桌宠快捷条右侧的 **工作台**：它会打开一个完整窗口，右边嵌着 DSH（DeepSeek 的编码工具）的对话，左边是状态和人格面板。
+
+**桌宠负责「随手问一句」，工作台负责「一直写下去」。**
+
+## 下载与安装
+
+从 [Releases](https://github.com/Yunochi0v0/prompt-pet/releases) 下载最新的 `Prompt Pet-0.1.0-arm64.dmg`（Apple Silicon），双击挂载，把 `Prompt Pet.app` 拖进 Applications。
+
+本版本**未做 Apple 公证**，首次打开会被 Gatekeeper 拦下：
+
+- macOS 14 及以前：右键点图标 →「打开」→ 弹窗里再点「打开」
+- macOS 15 起：双击被拦后，去「系统设置 → 隐私与安全性」，在页面底部点「仍要打开」
+- 或者直接在终端执行：`xattr -dr com.apple.quarantine "/Applications/Prompt Pet.app"`
+
+启动后 **Dock 里没有图标、也不会弹窗口**——桌宠直接出现在屏幕角落，菜单栏多一个托盘图标。这是刻意设计（`LSUIElement`），不是没启动。退出用托盘菜单或 `⌃⌥Q`。
+
+**工作台依赖本机已安装并登录过 `dsh`**；没装也能正常启动，只是工作台右侧为空。
+
 <!-- 截图：聊天 -->
 <div align="center">
   <img src="docs/images/chat.png" width="640" alt="气泡对话" />
@@ -55,9 +73,9 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 | 能力 | 说明 |
 | --- | --- |
 | 气泡聊天 | 点击弹出气泡，输入的问题直接发给 DeepSeek |
-| 三档思考深度 | 低 / 高 / 极致，对应三套不同立绘差分，切换时有变身动画 |
-| 本地记忆 | 对话摘要与好感度存在本地，不用每次从零开始 |
-| 余额查询 | 右键直接查 API 余额，不用去后台翻页面 |
+| 三档思考深度 | 轻量 / 标准 / 极致，对应三套不同立绘差分，切换时有变身动画 |
+| 三层记忆 | 短期对话 + 情节记忆 + 用户画像；设置页可查看、可单条遗忘 |
+| 余额查询 | 对话框「其他」里的「余额」，一点就查，不用去后台翻页面 |
 | 剪贴板吐槽 + 语音 | 检测到代码片段时的碎碎念，可开关语音播报 |
 
 ### 生产力工具
@@ -65,14 +83,27 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 | 能力 | 说明 |
 | --- | --- |
 | 待办清单 | 气泡第二页，本地持久化 |
-| 番茄钟 | 专注 / 休息计时，倒计时直接显示在头顶 |
+| 番茄钟 | 一个按钮开始 / 停止，专注结束自动接 5 分钟休息，倒计时显示在头顶 |
 | 今日天气 | 气泡第三页，六类天气各自配套背景动效（晴 / 云 / 雨 / 雪 / 雾 / 雷暴） |
 | 地区选择 | 8 个常用城市一键切换，也支持全球任意城市检索 |
+
+### 工作台
+
+| 能力 | 说明 |
+| --- | --- |
+| 一键进入 | 桌宠快捷条的「工作台」，或 `⌃⌥H`；右边是 DSH 对话，左边是状态与设置 |
+| 免配置启动 | 复用 `~/.dsh` 的登录态，自动拉起 `dsh web --no-open --port 0`，从输出里取带 token 的地址 |
+| 人格注入 | 写进当前工作区的 `AGENTS.md`（或 `AGENTS.local.md`），两档强度：仅语气 / 完整 |
+| 长期记忆 | 稳定偏好以 `- [日期] (类型) 内容` 追加进 `.pet/memory.log`，可逐条遗忘 |
+| 人格包 | 导出 `.petpack.json`，换机器或换工作区时导入；只带人格和记忆，不带开关 |
+| 多工作区 | 读 DSH 的工作区注册表，一眼看清人格落在哪个文件夹 |
+| 内置说明 | 「使用说明」直接读仓库里的 Markdown，弹窗里看，改文档不用改代码 |
 
 ### 彩蛋
 
 - 猜拳小游戏，输了会被击飞
-- 好感度会随互动变化，说话语气也会跟着变
+- 关系（长期好感）和情绪（此刻心情）分开计算：情绪会自己衰减，生气会消，被冷落会别扭
+- 她会记得你做过的事，也会根据「现在几点、外面什么天气、你多久没来」调整语气
 
 ---
 
@@ -81,8 +112,8 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/menu.png" alt="右键菜单" /><br />
-      <sub>右键菜单：番茄钟 / 待办 / 天气 / 余额 / 设置</sub>
+      <img src="docs/images/quick-actions.png" alt="对话框里的「其他」抽屉" /><br />
+      <sub>默认只有一个「其他」入口，番茄钟 / 猜拳 / 余额收在里面；待办和天气在顶部页签</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/weather.png" alt="天气页" /><br />
@@ -120,7 +151,7 @@ npm start
 
 首次启动后：
 
-1. 右键桌宠 → **⚙️ 设置**
+1. 点对话框右上角的 **⚙️ 齿轮**
 2. 填入你的 API Key
 3. 回到气泡，随便问一句试试
 
@@ -129,6 +160,97 @@ npm start
 ```bash
 npm run dev
 ```
+
+---
+
+## 工作台（Hall）
+
+<div align="center">
+  <img src="docs/images/hall.png" width="920" alt="工作台：左边是状态与设置，右边是 DSH 对话" />
+</div>
+
+点桌宠快捷条上的 **工作台**（或按 `⌃⌥H`）打开。左边是房间、时间和状态，右边是完整的 DSH 对话界面——不是 iframe，而是把 DSH 作为原生层铺在窗口右侧。
+
+### 它自己拉起 DSH
+
+不需要先开终端。窗口打开时在后台执行：
+
+```bash
+dsh web --no-open --port 0
+```
+
+`--port 0` 让系统分配端口，`--no-open` 表示不要弹浏览器。启动后从 stdout 抓出带一次性 token 的地址，交给右侧的 `WebContentsView`。
+
+- token 每次启动都不同，**只放内存，不写盘**
+- 登录态复用 `~/.dsh`，不会重复登录
+- 关掉工作台不会立刻杀进程，空闲 10 分钟才停；再打开会重新拉起
+- 断线自动重连，退避 1 → 2 → 4 → 8 → 16 → 30 秒，8 次后停下等你处理
+
+如果你的 DSH 装在别处，或者想连一个已经在跑的服务，可以在设置里手填地址。
+
+### 人格：写进你正在用的那个文件夹
+
+开启后，人格会以一段带标记的块写进当前工作区的 `AGENTS.md`：
+
+| 作用域 | 位置 |
+| --- | --- |
+| 项目共用 | `AGENTS.md` |
+| 只有我 | `AGENTS.local.md` |
+
+强度分两档：「仅语气」只管说话风格和用词；「完整」再加上工作方式与取舍偏好。
+
+写文件而不是写进 system prompt，是因为 **Cursor、Claude Code 这些工具也读 `AGENTS.md`**——人格跟着文件夹走，不是只在这一个应用里生效。
+
+关闭时只会移除自己那段托管块，不会动你手写的内容；如果文件因此变空，会被删掉。
+
+<div align="center">
+  <img src="docs/images/hall-persona.png" width="520" alt="人格面板：工作区、开关、档位、记忆与迁移" />
+</div>
+
+### 记忆：跟着人格走
+
+稳定的偏好（「命名用下划线」「别写分号」）由模型自己决定要不要记，格式固定：
+
+```
+- [2026-11-06] (preference) 提交信息用中文，动词开头
+```
+
+落点是工作区下的 `.pet/memory.log`。人格换文件时，记忆块会跟着搬；人格关掉，记忆也一起撤走——不会在 `AGENTS.md` 里留下孤儿块。
+
+面板里能看到最近几条，也可以单条遗忘。
+
+### 迁移：一个文件就够
+
+「导出人格包」写出一个 `.petpack.json`：
+
+```json
+{
+  "format": "prompt-pet/persona-pack",
+  "version": 1,
+  "createdAt": "2026-11-06T10:31:00.000Z",
+  "name": "深夜工作室",
+  "persona": "<人格正文>",
+  "memory": [{ "at": "2026-11-06", "kind": "preference", "text": "..." }]
+}
+```
+
+它**只带人格和记忆**：开关状态、档位、作用域、`AGENTS.md` 原文都不在里面——这些属于「这台机器上的这个文件夹」，不该跟着人跑。
+
+导入时人格整份覆盖，记忆按 `日期 | 类型 | 内容` 去重后追加，不改变当前开关。
+
+### 多工作区：先看清落在哪
+
+工作台会读 DSH 的工作区注册表（`~/.dsh/storages/workspace.json`），列出这台机器上所有工作区，并标出每个目录当前有没有人格、记了几条。
+
+切换工作区只改**人格和记忆写到哪**；DSH 那边的会话目录是它自己管的，不受影响。
+
+### 说明就写在仓库里
+
+面板右侧的「使用说明」是一个弹窗，内容直接读 [人格迁移使用指南](../docs/人格迁移使用指南.md)。改文档不用改代码，重新点开就是新的。
+
+<div align="center">
+  <img src="docs/images/hall-guide.png" width="620" alt="使用说明弹窗" />
+</div>
 
 ---
 
@@ -152,8 +274,9 @@ npm run dev
 | --- | --- |
 | 单击桌宠 | 开关气泡 |
 | 按住拖动 | 移动，松手有惯性滑行 |
-| 右键 | 打开功能菜单 |
+| 右键 | 开关对话框 |
 | `⌃⌥P` | 显示 / 隐藏桌宠（全局） |
+| `⌃⌥H` | 打开 / 聚焦工作台（全局） |
 | `⌃⌥Q` | 退出程序（全局） |
 
 > 快捷键可以在 `src/main.js` 的 `registerGlobalShortcuts()` 里改。
@@ -169,8 +292,24 @@ prompt-pet/
 │   ├── preload.js       # contextBridge 白名单，渲染进程唯一出口
 │   ├── renderer.js      # 渲染进程：状态机、气泡、拖拽、天气、番茄钟
 │   ├── index.html       # 单页结构 + CSP
-│   ├── style.css        # 全部样式：立绘动画、气泡、菜单、天气动效
-│   └── assets/          # 立绘差分、图标
+│   ├── style.css        # 全部样式：立绘动画、气泡、快捷操作条、天气动效
+│   ├── assets/          # 立绘差分、图标
+│   └── hall/            # 工作台：独立窗口 + 嵌入 DSH
+│       ├── main.js      # 窗口、DSH 进程、WebContentsView、IPC
+│       ├── preload.js   # hallAPI 白名单
+│       ├── renderer.js  # 状态机、设置面板、人格 / 记忆 / 迁移 UI
+│       ├── index.html   # 大厅结构 + CSP
+│       ├── style.css    # 大厅与弹窗样式
+│       ├── guide.js     # 使用说明：Markdown → 弹窗
+│       ├── markdown.js  # 极简 Markdown 渲染
+│       ├── persona.js   # 人格注入与开关
+│       ├── memory.js    # 长期记忆
+│       ├── pack.js      # 人格包导入 / 导出
+│       ├── workspaces.js # DSH 工作区注册表
+│       ├── lifecycle.js # 重连退避、窗口位置、空闲停止
+│       ├── dsh-probe.js # 观察「提交 / 生成中」
+│       ├── dsh-login.js # 账号授权
+│       └── credentials.js # 读取 / 写入 DSH 凭证
 ├── docs/
 │   ├── images/          # README 截图
 │   ├── PROJECT_SCOPE.md # DEFINE 阶段：要做什么、不做什么
@@ -194,7 +333,9 @@ prompt-pet/
 | 全屏透明窗口 + CSS 定位 | 比「小窗口跟随鼠标」简单得多，也给气泡留足空间 |
 | `setIgnoreMouseEvents(true, { forward: true })` | 官方穿透方案，且穿透时仍能收到 `mousemove`，才能实现"靠近才接管" |
 | 动画分层 | `#pet` 只管 `translate3d` 定位、`.pet-core` 管呼吸与冲击、`#pet-duang` 管点击缩放——三者分开，谁也不覆盖谁 |
-| preload + contextBridge | `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，渲染进程碰不到 Node |
+| 嵌 DSH 用 `WebContentsView` | 原生层能把第三方网页精确铺在右侧，也不受大厅页面 CSP 限制；代价是会盖住 HTML，打开设置面板时必须显式 `setVisible(false)` |
+| 一次性 token 只放内存 | 每次 `dsh web` 启动的地址都不同，写盘既没意义，又会把凭证留在磁盘上 |
+| preload + contextBridge | `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，两侧渲染进程都碰不到 Node；导航锁死在允许的源内 |
 
 更完整的决策记录见 [docs/DECISIONS.md](docs/DECISIONS.md)。
 
@@ -202,9 +343,13 @@ prompt-pet/
 
 ## 已知限制
 
-- **未签名**：本仓库只提供源码。自行打包出的 `.app` 在本机可正常运行；如果你要分发，需要 Apple 开发者证书签名并公证。
+- **未签名、未公证**：Release 里的 `.app` 只做了 ad-hoc 签名（Apple Silicon 的硬性要求），首次打开需要手动放行，见上方「下载与安装」。要消除这一步需要 Apple 开发者证书并公证。
+- **只提供 arm64 包**：Apple Silicon 专用。Intel Mac 需要自行从源码打包。
 - **托盘图标可能不显示**：macOS 26 上，未用开发者证书签名的进程创建的 `NSStatusItem` 可能只占位不绘制。因此额外提供了 `⌃⌥P` / `⌃⌥Q` 两个全局快捷键作为兜底。
 - **天气与地区检索**依赖 [Open-Meteo](https://open-meteo.com/)（免密钥），需要联网。
+- **工作台依赖 DSH**：需要本机装有 `dsh` CLI 并登录过一次。没装也能打开工作台，只是右侧为空，可以在设置里手填地址去连别的实例。
+- **人格是软约束**：写进 `AGENTS.md` 只是告诉模型该怎么说话、怎么做，它仍可能不完全遵守——这是提示词层面的约定，不是强制。
+- **没有开机自启**：需要手动把 app 拖进「系统设置 → 通用 → 登录项」；应用内还没做开关。
 - **仅 macOS 深度测试**：代码里有平台判断，但 Windows / Linux 未验证。
 
 ---
