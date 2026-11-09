@@ -37,7 +37,7 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 
 ## 下载与安装
 
-从 [Releases](https://github.com/Yunochi0v0/prompt-pet/releases) 下载最新的 `Prompt Pet-0.1.0-arm64.dmg`（Apple Silicon），双击挂载，把 `Prompt Pet.app` 拖进 Applications。
+从 [Releases](https://github.com/Yunochi0v0/desktop_pet_ds/releases) 下载最新的 `Prompt-Pet-0.1.0-arm64.dmg`（Apple Silicon），双击挂载，把 `Prompt Pet.app` 拖进 Applications。
 
 本版本**未做 Apple 公证**，首次打开会被 Gatekeeper 拦下：
 
