@@ -1524,3 +1524,10 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 
 - 新增 `test/`：用 `node:test` 覆盖 lifecycle / workspaces / memory / diagnostics，`npm test` 16 项通过。
 - 删除 `onSubmit` 里永远不会命中的旧判断。
+
+### 回退：设置面板改回居中卡片
+
+- 右侧抽屉没有达到预期：宽屏把 DSH 挤窄后对话区不敷使用，窄屏还要反复隐藏原生层，操作比原来更绕。
+- 恢复为改动前的居中卡片 + 全屏遮罩；打开时临时 `setDshVisible(false)`，关闭后恢复。
+- 卡片补了 `max-height` 与内部滚动，避免新增的诊断区在长内容下溢出。
+- 同步移除 `settings-open`、`--drawer-w`、抽屉断点和 `btn-settings-close`。

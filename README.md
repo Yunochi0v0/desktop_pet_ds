@@ -355,7 +355,7 @@ prompt-pet/
 | 全屏透明窗口 + CSS 定位 | 比「小窗口跟随鼠标」简单得多，也给气泡留足空间 |
 | `setIgnoreMouseEvents(true, { forward: true })` | 官方穿透方案，且穿透时仍能收到 `mousemove`，才能实现"靠近才接管" |
 | 动画分层 | `#pet` 只管 `translate3d` 定位、`.pet-core` 管呼吸与冲击、`#pet-duang` 管点击缩放——三者分开，谁也不覆盖谁 |
-| 嵌 DSH 用 `WebContentsView` | 原生层能把第三方网页精确铺在右侧，也不受大厅页面 CSP 限制；代价是会盖住 HTML，所以设置改成右侧抽屉、DSH 同步缩窄，两者不重叠；窄屏才临时 `setVisible(false)` |
+| 嵌 DSH 用 `WebContentsView` | 原生层能把第三方网页精确铺在右侧，也不受大厅页面 CSP 限制；代价是会盖住 HTML，所以打开设置面板时临时 `setVisible(false)`，关闭再恢复 |
 | 一次性 token 只放内存 | 每次 `dsh web` 启动的地址都不同，写盘既没意义，又会把凭证留在磁盘上 |
 | preload + contextBridge | `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，两侧渲染进程都碰不到 Node；导航锁死在允许的源内 |
 

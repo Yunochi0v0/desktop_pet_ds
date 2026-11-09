@@ -7,9 +7,8 @@
   --a1: #5eead4;
   --a2: #38bdf8;
   --panel: rgba(9, 14, 22, 0.72);
-  /* 左侧栏宽度：断点和设置抽屉都只改这一个值，避免多处硬编码 */
+  /* 左侧栏宽度：断点只改这一个值，避免多处硬编码 */
   --side-w: 42%;
-  --drawer-w: 440px;
   --laptop-max: 750px;
 }
 
@@ -89,10 +88,7 @@ body[data-state="sleep"] .state-pill i { background: #a78bfa; box-shadow: 0 0 8p
   position: absolute; left: 0; top: 48px; bottom: 0;
   right: 0;
   display: flex;
-  /* 抽屉打开时整体让出右侧，DSH 原生视图跟着缩窄而不是被盖住 */
-  transition: none;
 }
-body.settings-open .layout { right: var(--drawer-w); }
 
 .hall-side {
   position: relative;
@@ -414,44 +410,25 @@ body[data-state="eat"] .screen-glow { opacity: 0.55; }
 body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
-/* ---------- 设置面板（右侧抽屉，不再盖住 DSH） ---------- */
+/* ---------- 设置面板（居中卡片） ---------- */
 .settings {
-  position: absolute; top: 48px; right: 0; bottom: 0;
-  width: var(--drawer-w); z-index: 40;
-  display: flex;
+  position: absolute; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(2, 4, 8, 0.58);
+  backdrop-filter: blur(8px);
 }
-.settings-drawer {
-  display: flex; flex-direction: column;
-  width: 100%; height: 100%;
-  background: linear-gradient(180deg, rgba(13, 20, 31, 0.985), rgba(8, 13, 21, 0.995));
-  border-left: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: -30px 0 70px -30px rgba(0, 0, 0, 0.9);
-  animation: drawer-in 0.18s ease-out;
-}
-@keyframes drawer-in {
-  from { transform: translateX(16px); opacity: 0; }
-  to { transform: none; opacity: 1; }
-}
-.settings-head {
-  flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: space-between;
-  height: 44px; padding: 0 12px 0 22px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-}
-.settings-eyebrow {
-  font-size: 9px; font-weight: 700; letter-spacing: 0.24em;
-  color: var(--a1); opacity: 0.72;
-}
-.settings-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.settings-scroll::-webkit-scrollbar { width: 8px; }
-.settings-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 6px; }
 .settings-card {
-  width: auto; max-width: 560px; margin: 0 auto;
-  background: none;
-  border: 0; border-radius: 0;
-  box-shadow: none;
-  padding: 18px 22px 34px;
+  width: min(460px, 88vw);
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(11, 17, 27, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px; padding: 22px;
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.9);
 }
+.settings-card::-webkit-scrollbar { width: 8px; }
+.settings-card::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 6px; }
 .settings-card h2 { font-size: 15px; font-weight: 620; }
 .settings-card p { margin-top: 8px; font-size: 11px; line-height: 1.75; color: #93a3ba; }
 .settings-card code {
@@ -925,17 +902,9 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
    响应式：分屏 / 小窗口
    断点只改 --side-w 和外壳档位，DSH 的 bounds 由 ResizeObserver 自动跟随。
    ============================================================================= */
-/* 1240 以上才有并排抽屉的余量：侧栏收窄，DSH 仍留出足够宽度 */
-@media (min-width: 1240px) {
-  body.settings-open { --side-w: 360px; --drawer-w: 400px; }
-}
-
+/* 窄屏时卡片贴近边缘，仍保持居中 */
 @media (max-width: 1239px) {
   :root { --side-w: 360px; --laptop-max: 1000px; }
-  /* 中等宽度下再挤一列会把 DSH 压成一条，抽屉改为覆盖式 */
-  .settings { width: 100%; }
-  body.settings-open .layout { right: 0; }
-  .settings-drawer { background: #0a1019; }
   .hall-side { padding: 24px 18px 22px 36px; }
   .hall-side h1 { font-size: clamp(22px, 2.2vw, 28px); }
   /* 窄一点就把键盘面收进画面外：同一台电脑，镜头推近 */
@@ -968,11 +937,11 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
   .brand .name { display: none; }
   .state-pill { padding: 5px 9px; font-size: 9.5px; }
 
-  /* 全屏抽屉：DSH 原生层由 renderer 临时隐藏，否则会浮在抽屉上面 */
+  /* 小窗口下卡片留白收紧 */
   .settings-card { padding: 16px 18px 28px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-drawer, .hall-toast, .toast-dot { animation: none; }
+  .settings-card, .hall-toast, .toast-dot { animation: none; }
   .work-video, .eat-video, .sleep-video { transition: none; }
 }

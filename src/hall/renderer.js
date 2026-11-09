@@ -409,7 +409,6 @@ apiKeyInput.addEventListener('keydown', (e) => {
 });
 $('btn-open-key').addEventListener('click', () => {
   settings.hidden = true;
-  document.body.classList.remove('settings-open');
   showOnboard();
 });
 
@@ -432,21 +431,10 @@ if (window.hallAPI) {
 }
 
 // -----------------------------------------------------------------------------
-// 设置面板（右侧抽屉）
-// 宽屏：抽屉占右侧，DSH 视图同步缩窄，仍能边看对话边调设置。
-// 窄屏：抽屉全宽，临时隐藏原生层，避免它浮在面板上面。
+// 设置面板（居中卡片，全屏遮罩）
+// DSH 是原生 WebContentsView，永远在 HTML 之上；打开面板时先隐藏它，
+// 关闭后再恢复，否则卡片会被工作台盖住。
 // -----------------------------------------------------------------------------
-const narrowQuery = window.matchMedia ? window.matchMedia('(max-width: 1239px)') : null;
-
-// 设置打开着的时候把窗口拖窄/拉宽：抽屉在「全屏」和「右侧」之间切换，
-// 全屏时必须临时藏起 DSH 原生层，否则它会浮在抽屉上面。
-if (narrowQuery && typeof narrowQuery.addEventListener === 'function') {
-  narrowQuery.addEventListener('change', (event) => {
-    if (settings.hidden) return;
-    setDshVisible(!event.matches);
-  });
-}
-
 function setDshVisible(visible) {
   if (window.hallAPI) window.hallAPI.setDshVisible(Boolean(visible));
 }
@@ -457,8 +445,7 @@ function openSettings() {
   urlInput.disabled = autoStart;
   settingsMsg.textContent = '';
   settings.hidden = false;
-  document.body.classList.add('settings-open');
-  if (narrowQuery && narrowQuery.matches) setDshVisible(false);
+  setDshVisible(false);
   refreshPersona();
   refreshDiagnostics();
   setTimeout(() => urlInput.focus(), 30);
@@ -472,7 +459,6 @@ autoStartEl.addEventListener('change', () => {
 function closeSettings() {
   if (settings.hidden) return;
   settings.hidden = true;
-  document.body.classList.remove('settings-open');
   setDshVisible(true);
 }
 
@@ -514,13 +500,11 @@ async function saveUrl() {
   } else {
     settingsMsg.textContent = (res && res.message) || '保存失败';
     settings.hidden = false;
-    document.body.classList.add('settings-open');
-    if (narrowQuery && narrowQuery.matches) setDshVisible(false);
+    setDshVisible(false);
   }
 }
 
 $('btn-settings').addEventListener('click', openSettings);
-$('btn-settings-close')?.addEventListener('click', closeSettings);
 phBtn.addEventListener('click', openSettings);
 $('btn-cancel').addEventListener('click', closeSettings);
 $('btn-save').addEventListener('click', saveUrl);
