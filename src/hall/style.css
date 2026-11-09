@@ -1177,7 +1177,9 @@ body[data-theme="cafe"] {
 }
 
 /* ---------- 一心专注：侧栏、外壳、标题栏全收起 ---------- */
-body.focus-mode .layout { top: 0; }
+/* 顶部留一条 HUD：DSH 是原生 WebContentsView，永远压在 HTML 之上，
+   留出 46px 才能让「结束专注」按钮点得到 */
+body.focus-mode .layout { top: 46px; }
 body.focus-mode .titlebar,
 body.focus-mode .hall-side,
 body.focus-mode .work-scene,
