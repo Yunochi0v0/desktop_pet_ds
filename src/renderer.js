@@ -2645,7 +2645,17 @@ function bindEvents() {
   //     拖拽期间窗口本身不穿透，mousemove 正常，这里直接跳过避免打架。
   if (api && typeof api.onCursorPosition === 'function') {
     api.onCursorPosition((pos) => {
-      if (!pos || press.active) return;
+      if (!pos) return;
+
+      // 鼠标跑到窗口外（多显示器 / 拖到副屏）：拖拽期间收不到 mouseup，
+      // 必须在这里强制收尾，否则窗口会一直处于「不穿透」状态挡住整个桌面。
+      if (pos.outside) {
+        if (press.active) cancelInteraction();
+        setIgnoreMouse(true);
+        return;
+      }
+
+      if (press.active) return;
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
       setIgnoreMouse(!isPointInteractive(pos.x, pos.y));

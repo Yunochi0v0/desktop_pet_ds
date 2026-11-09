@@ -1235,6 +1235,13 @@ function startCursorTracking() {
     mainWindow.webContents.send('pet:cursor-position', {
       x: pt.x - b.x,
       y: pt.y - b.y,
+      // 多显示器时鼠标可能跑到窗口外：渲染进程据此强制结束拖拽并恢复穿透，
+      // 否则 press.active 卡住 + 窗口非穿透 = 整个桌面点不动。
+      outside:
+        pt.x < b.x ||
+        pt.y < b.y ||
+        pt.x >= b.x + b.width ||
+        pt.y >= b.y + b.height,
     });
   }, 40);
 
