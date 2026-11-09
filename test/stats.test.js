@@ -125,3 +125,11 @@ test('load 遇到坏文件返回空结构', () => {
   assert.deepEqual(stats.load(file), stats.blank());
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('addPomodoro 按天累计专注轮数', () => {
+  const data = stats.blank();
+  stats.addPomodoro(data, at('2026-11-09T10:00:00'));
+  stats.addPomodoro(data, at('2026-11-09T10:30:00'));
+  assert.equal(data.days['2026-11-09'].poms, 2);
+  assert.equal(stats.summarize(data, at('2026-11-09T11:00:00')).today.poms, 2);
+});

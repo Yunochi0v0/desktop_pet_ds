@@ -171,6 +171,8 @@ function applyState(next) {
 
   // 同状态重复推送（getState + onState）不重挑文案，避免刚打开就换句
   renderCopy(false);
+  // 环境音随场景联动：sleep 淡出、eat 压低、work 正常
+  if (window.petSoundOnState) window.petSoundOnState(next);
 }
 
 // 用户自己的台词：<workspace>/.pet/quotes.json
@@ -282,11 +284,17 @@ function applyDshStatus(payload) {
 if (window.hallAPI) {
   window.hallAPI.onDshStatus(applyDshStatus);
   window.hallAPI.getConfig().then((c) => {
-    if (c) {
-      currentUrl = c.dshUrl || '';
-      if (typeof c.autoStart === 'boolean') autoStart = c.autoStart;
-      applyDshStatus({ status: 'unconfigured', url: currentUrl, autoStart });
-    }
+    if (!c) return;
+    currentUrl = c.dshUrl || '';
+    if (typeof c.autoStart === 'boolean') autoStart = c.autoStart;
+    applyDshStatus({ status: 'unconfigured', url: currentUrl, autoStart });
+
+    applyTheme(c.theme || 'night', { silent: true });
+    applySoundConfig(c.sound || {});
+    applyDndConfig(c.dnd || {});
+    if (c.focus) renderFocus(c.focus);
+    noticesUnread = Number(c.unreadNotices) || 0;
+    renderNoticeDot();
   }).catch(() => {});
 }
 
@@ -579,6 +587,7 @@ function openSettings() {
   urlInput.disabled = autoStart;
   settingsMsg.textContent = '';
   settings.hidden = false;
+  document.body.classList.add('settings-open');
   setDshVisible(false);
   refreshPersona();
   refreshDiagnostics();
@@ -593,6 +602,7 @@ autoStartEl.addEventListener('change', () => {
 function closeSettings() {
   if (settings.hidden) return;
   settings.hidden = true;
+  document.body.classList.remove('settings-open');
   setDshVisible(true);
 }
 
@@ -937,6 +947,9 @@ function wsActionNote(w) {
     : w.persona === 'tone' ? '仅语气' : '未开启'));
   bits.push('记忆：' + (w.memoryCount ? w.memoryCount + ' 条' : '无'));
   if (w.custom) bits.push('有自定义人格');
+  if (w.mtime) bits.push(shortAgo(w.mtime) + '活跃');
+  if (w.isRepo) bits.push(w.lastCommitAt ? 'git · ' + shortAgo(w.lastCommitAt) + '提交' : 'git');
+  if (typeof w.sessions === 'number' && w.sessions > 0) bits.push(w.sessions + ' 次会话');
   return bits.join(' · ');
 }
 
@@ -983,9 +996,12 @@ function renderWsActions() {
           + (hasContent ? '' : ' disabled') + '>复制到…</button>'
         + '<button class="ws-act" type="button" data-ws-act="move"'
           + (hasContent ? '' : ' disabled') + '>搬到…</button>'
+        + '<button class="ws-act" type="button" data-ws-act="open">打开文件夹</button>'
         + '<button class="ws-act danger" type="button" data-ws-act="clear"'
           + (hasContent ? '' : ' disabled') + '>清空</button>'
-        + '</div>');
+        + '</div>'
+        + '<p class="ws-actions-tip">「切换到这里」只改人格写入位置；'
+        + 'DSH 的工作区列表由它自己管理，打开文件夹不会切换会话。</p>');
 }
 
 // 工作区列表：每个文件夹一行，显示名字与「人格 / 记忆」现状，点开可操作
@@ -1031,6 +1047,7 @@ function renderWorkspaceList() {
       + '<span class="ws-name">' + escapeHtml(w.title || w.label || w.path) + '</span>'
       + (parent ? '<span class="ws-parent">' + escapeHtml(parent) + '</span>' : '')
       + '<span class="ws-tags">' + wsStatusTags(w) + '</span>'
+      + (wsBoardText(w) ? '<span class="ws-board">' + escapeHtml(wsBoardText(w)) + '</span>' : '')
       + '</li>';
   }).join('');
 
@@ -1273,6 +1290,13 @@ wsActions?.addEventListener('click', async (e) => {
       } catch (err) {
         personaMsg.textContent = err.message || '切换失败';
       }
+      return;
+    }
+
+    if (kind === 'open') {
+      if (!window.hallAPI || !window.hallAPI.openWorkspaceFolder) return;
+      const res = await window.hallAPI.openWorkspaceFolder(w.path);
+      if (res && res.ok === false) personaMsg.textContent = res.message || '打不开这个文件夹';
       return;
     }
 
@@ -1814,3 +1838,726 @@ function tick() {
 }
 tick();
 setInterval(tick, 30 * 1000);
+
+// =============================================================================
+// 第二梯队：主题 / 环境音 / 通知中心 / 专注模式 / 人格编辑 / 工作区看板
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// 主题（纯配色，不动视频）
+// -----------------------------------------------------------------------------
+const THEME_LABELS = { night: '深夜', dawn: '清晨', rain: '雨天', cafe: '咖啡馆' };
+const THEME_IDS = Object.keys(THEME_LABELS);
+let themeId = 'night';
+
+function applyTheme(theme, opts = {}) {
+  const next = THEME_IDS.includes(theme) ? theme : 'night';
+  themeId = next;
+  document.body.dataset.theme = next;
+  document.querySelectorAll('#theme-swatches button').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.theme === next);
+  });
+  const eyebrow = document.querySelector('.eyebrow');
+  if (eyebrow) eyebrow.textContent = THEME_LABELS[next] + ' · 工作室';
+  if (!opts.silent) showToast('主题：' + THEME_LABELS[next], 1800);
+}
+
+document.querySelectorAll('#theme-swatches button').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const next = btn.dataset.theme;
+    applyTheme(next);
+    if (window.hallAPI && window.hallAPI.setTheme) {
+      try {
+        await window.hallAPI.setTheme(next);
+      } catch {
+        /* 立即生效已经完成，持久化失败下次回到默认 */
+      }
+    }
+  });
+});
+
+// -----------------------------------------------------------------------------
+// 环境音（Web Audio 合成，不加载任何音频文件）
+//
+// 雨声 / 白噪音用白噪声滤波；海浪 / 壁炉用布朗噪声 + 慢速 LFO。
+// 全部本地生成，没有版权素材，也不联网。
+// -----------------------------------------------------------------------------
+const SOUND_LABELS = { rain: '雨声', waves: '海浪', noise: '白噪音', fire: '壁炉' };
+const SOUND_KINDS = Object.keys(SOUND_LABELS);
+
+let soundCfg = { kind: 'rain', volume: 40, enabled: false };
+let audioCtx = null;
+let masterGain = null;
+let soundSources = [];
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    audioCtx = new Ctor();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0;
+    masterGain.connect(audioCtx.destination);
+  }
+  return audioCtx;
+}
+
+function noiseBuffer(ctx, seconds, flavor) {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  let brown = 0;
+  for (let i = 0; i < len; i += 1) {
+    const white = Math.random() * 2 - 1;
+    if (flavor === 'brown') {
+      brown = (brown + 0.02 * white) / 1.02;
+      data[i] = brown * 3.5;
+    } else {
+      data[i] = white;
+    }
+  }
+  return buf;
+}
+
+function stopSoundGraph() {
+  for (const node of soundSources) {
+    try {
+      node.stop();
+    } catch {
+      /* 已经停了 */
+    }
+  }
+  soundSources = [];
+}
+
+function buildSoundGraph(kind) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  stopSoundGraph();
+
+  const flavor = kind === 'rain' || kind === 'noise' ? 'white' : 'brown';
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuffer(ctx, 6, flavor);
+  src.loop = true;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = { rain: 6800, waves: 620, noise: 3200, fire: 380 }[kind] || 3000;
+  filter.Q.value = kind === 'waves' ? 0.9 : 0.6;
+
+  const shaper = ctx.createGain();
+  shaper.gain.value = { rain: 0.9, waves: 0.65, noise: 0.5, fire: 0.75 }[kind] || 0.7;
+
+  src.connect(filter);
+  filter.connect(shaper);
+  shaper.connect(masterGain);
+
+  let lfo = null;
+  if (kind === 'waves' || kind === 'rain' || kind === 'fire') {
+    lfo = ctx.createOscillator();
+    lfo.frequency.value = kind === 'waves' ? 0.08 : kind === 'fire' ? 0.45 : 0.1;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = kind === 'waves' ? 0.32 : 0.1;
+    lfo.connect(lfoGain);
+    lfoGain.connect(shaper.gain);
+    lfo.start();
+  }
+
+  src.start();
+  soundSources = lfo ? [src, lfo] : [src];
+}
+
+function soundTarget() {
+  if (!soundCfg.enabled) return 0;
+  const scale = currentState === 'sleep' ? 0.15 : currentState === 'eat' ? 0.5 : 1;
+  return (soundCfg.volume / 100) * 0.42 * scale;
+}
+
+function applySoundGain(immediate) {
+  if (!audioCtx || !masterGain) return;
+  const t = audioCtx.currentTime;
+  masterGain.gain.cancelScheduledValues(t);
+  masterGain.gain.setTargetAtTime(soundTarget(), t, immediate ? 0.03 : 0.7);
+}
+
+function startSound() {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+  buildSoundGraph(soundCfg.kind);
+  applySoundGain(true);
+}
+
+function stopSound() {
+  if (!audioCtx || !masterGain) return;
+  masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+  masterGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.25);
+  setTimeout(() => {
+    if (!soundCfg.enabled) stopSoundGraph();
+  }, 900);
+}
+
+function repaintSoundUi() {
+  document.querySelectorAll('#sound-kinds button').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.kind === soundCfg.kind);
+  });
+  const enabled = $('sound-enabled');
+  if (enabled) enabled.checked = soundCfg.enabled;
+  const volume = $('sound-volume');
+  if (volume) volume.value = String(soundCfg.volume);
+  const text = $('sound-volume-text');
+  if (text) text.textContent = String(soundCfg.volume);
+}
+
+function applySoundConfig(next) {
+  const kind = SOUND_KINDS.includes(next.kind) ? next.kind : 'rain';
+  soundCfg = {
+    kind,
+    volume: Math.max(0, Math.min(100, Math.round(Number(next.volume) || 0))),
+    enabled: Boolean(next.enabled),
+  };
+  repaintSoundUi();
+  if (soundCfg.enabled) {
+    // 配置里恢复的环境音可能被自动播放策略拦住，等第一次点击再启动
+    const ctx = ensureAudio();
+    if (ctx && ctx.state === 'running') startSound();
+    else if (ctx) {
+      const resume = () => {
+        document.removeEventListener('click', resume, true);
+        if (soundCfg.enabled) startSound();
+      };
+      document.addEventListener('click', resume, true);
+    }
+  }
+}
+
+async function saveSound(patch) {
+  soundCfg = { ...soundCfg, ...patch };
+  repaintSoundUi();
+  if (soundCfg.enabled) startSound();
+  else stopSound();
+  if (window.hallAPI && window.hallAPI.setSound) {
+    try {
+      await window.hallAPI.setSound(soundCfg);
+    } catch {
+      /* 本地状态已生效 */
+    }
+  }
+}
+
+document.querySelectorAll('#sound-kinds button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const kind = btn.dataset.kind;
+    if (!SOUND_KINDS.includes(kind)) return;
+    saveSound({ kind, enabled: true });
+  });
+});
+
+$('sound-enabled')?.addEventListener('change', (e) => {
+  saveSound({ enabled: e.target.checked });
+});
+
+$('sound-volume')?.addEventListener('input', (e) => {
+  soundCfg.volume = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+  repaintSoundUi();
+  applySoundGain();
+});
+
+$('sound-volume')?.addEventListener('change', () => {
+  if (window.hallAPI && window.hallAPI.setSound) window.hallAPI.setSound(soundCfg).catch(() => {});
+});
+
+window.petSoundOnState = () => applySoundGain();
+
+// -----------------------------------------------------------------------------
+// 勿扰时段
+// -----------------------------------------------------------------------------
+let dndCfg = { on: false, start: '23:30', end: '08:00' };
+
+function applyDndConfig(next) {
+  dndCfg = {
+    on: Boolean(next.on),
+    start: /^\d{1,2}:\d{2}$/.test(next.start || '') ? next.start : '23:30',
+    end: /^\d{1,2}:\d{2}$/.test(next.end || '') ? next.end : '08:00',
+  };
+  const on = $('dnd-enabled');
+  if (on) on.checked = dndCfg.on;
+  const start = $('dnd-start');
+  if (start) start.value = dndCfg.start;
+  const end = $('dnd-end');
+  if (end) end.value = dndCfg.end;
+  const times = $('dnd-times');
+  if (times) times.classList.toggle('off', !dndCfg.on);
+}
+
+async function saveDnd(patch) {
+  dndCfg = { ...dndCfg, ...patch };
+  applyDndConfig(dndCfg);
+  if (window.hallAPI && window.hallAPI.setDnd) {
+    try {
+      const res = await window.hallAPI.setDnd(dndCfg);
+      if (res && res.dnd) applyDndConfig(res.dnd);
+    } catch {
+      /* 本地状态已生效 */
+    }
+  }
+}
+
+$('dnd-enabled')?.addEventListener('change', (e) => saveDnd({ on: e.target.checked }));
+$('dnd-start')?.addEventListener('change', (e) => saveDnd({ start: e.target.value, on: true }));
+$('dnd-end')?.addEventListener('change', (e) => saveDnd({ end: e.target.value, on: true }));
+
+// -----------------------------------------------------------------------------
+// 通知中心
+// -----------------------------------------------------------------------------
+const NOTICE_KIND_LABEL = { done: '答完', break: '休息', error: '异常', memory: '记忆', focus: '专注' };
+const noticePop = $('notice-pop');
+const noticeList = $('notice-list');
+const noticeEmpty = $('notice-empty');
+const noticeDot = $('notice-dot');
+let noticesCache = [];
+let noticesUnread = 0;
+
+function shortAgo(ts) {
+  const diff = Math.max(0, Date.now() - Number(ts || 0));
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return '刚刚';
+  if (min < 60) return min + ' 分钟前';
+  const hour = Math.floor(min / 60);
+  if (hour < 24) return hour + ' 小时前';
+  return Math.floor(hour / 24) + ' 天前';
+}
+
+function renderNoticeDot() {
+  if (!noticeDot) return;
+  noticeDot.hidden = noticesUnread <= 0;
+  const btn = $('btn-notices');
+  if (btn) btn.title = noticesUnread > 0 ? `通知中心（${noticesUnread} 条未读）` : '通知中心';
+}
+
+function renderNoticeList() {
+  if (!noticeList) return;
+  noticeList.innerHTML = noticesCache.map((item) => {
+    const kind = NOTICE_KIND_LABEL[item.kind] ? item.kind : 'done';
+    return '<li class="notice-item' + (item.read ? '' : ' unread') + '">'
+      + '<span class="notice-kind k-' + kind + '">' + NOTICE_KIND_LABEL[kind] + '</span>'
+      + '<span class="notice-text">' + escapeHtml(item.text) + '</span>'
+      + '<span class="notice-time">' + shortAgo(item.ts) + '</span>'
+      + '</li>';
+  }).join('');
+  if (noticeEmpty) noticeEmpty.hidden = noticesCache.length > 0;
+  renderNoticeDot();
+}
+
+async function refreshNotices(markRead = false) {
+  if (!window.hallAPI || !window.hallAPI.notices) return;
+  try {
+    const res = await window.hallAPI.notices();
+    if (!res || !res.ok) return;
+    noticesCache = res.items || [];
+    noticesUnread = Number(res.unread) || 0;
+    if (markRead && noticesUnread > 0) {
+      await window.hallAPI.markNoticesRead();
+      noticesCache = noticesCache.map((i) => ({ ...i, read: true }));
+      noticesUnread = 0;
+    }
+    renderNoticeList();
+  } catch {
+    /* 通知中心读不到不影响主流程 */
+  }
+}
+
+$('btn-notices')?.addEventListener('click', async (e) => {
+  e.stopPropagation();
+  if (!noticePop) return;
+  const open = noticePop.hidden;
+  noticePop.hidden = !open;
+  if (open) {
+    await refreshNotices(true);
+  }
+});
+
+$('btn-notice-clear')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.clearNotices) return;
+  await window.hallAPI.clearNotices();
+  noticesCache = [];
+  noticesUnread = 0;
+  renderNoticeList();
+});
+
+document.addEventListener('click', (e) => {
+  if (!noticePop || noticePop.hidden) return;
+  if (e.target.closest('#notice-pop') || e.target.closest('#btn-notices')) return;
+  noticePop.hidden = true;
+});
+
+if (window.hallAPI && window.hallAPI.onNotice) {
+  window.hallAPI.onNotice((item) => {
+    if (!item) return;
+    noticesCache.unshift(item);
+    if (noticesCache.length > 120) noticesCache.length = 120;
+    noticesUnread += 1;
+    const open = noticePop && !noticePop.hidden;
+    if (open) {
+      // 面板开着就当作已读，避免自己给自己加红点
+      window.hallAPI.markNoticesRead().then(() => {
+        noticesUnread = 0;
+        noticesCache = noticesCache.map((i) => ({ ...i, read: true }));
+        renderNoticeList();
+      }).catch(() => {});
+    } else {
+      renderNoticeList();
+    }
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 专注模式（番茄钟）
+// -----------------------------------------------------------------------------
+const focusCard = $('focus-card');
+const focusHud = $('focus-hud');
+let focusSnap = {
+  phase: 'idle', paused: false, remainingMs: 0, durationMs: 0,
+  rounds: 0, progress: 0, endsAt: 0, defaultMinutes: 25,
+};
+let focusMinutes = 25;
+let focusClockTimer = null;
+let focusTodayRounds = 0;
+
+function formatClockMs(ms) {
+  const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return (h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
+}
+
+function focusRemaining() {
+  if (focusSnap.paused) return focusSnap.remainingMs;
+  if (focusSnap.endsAt) return Math.max(0, focusSnap.endsAt - Date.now());
+  return focusSnap.remainingMs;
+}
+
+function paintFocusClock() {
+  const clock = $('focus-clock');
+  const hudClock = $('focus-hud-clock');
+  if (!clock) return;
+
+  const idle = focusSnap.phase === 'idle';
+  const totalMs = idle ? focusMinutes * 60000 : (focusSnap.durationMs || 1);
+  const ms = idle ? totalMs : focusRemaining();
+  const text = formatClockMs(ms);
+  clock.textContent = text;
+  if (hudClock) hudClock.textContent = text;
+
+  const fill = $('focus-bar-fill');
+  if (fill) {
+    fill.style.width = idle ? '0%'
+      : Math.max(0, Math.min(100, (1 - ms / totalMs) * 100)) + '%';
+  }
+
+  const title = $('focus-title');
+  if (title) {
+    title.textContent = focusSnap.phase === 'break'
+      ? '休息一下'
+      : '专注 ' + (idle ? focusMinutes : Math.round((focusSnap.durationMs || 0) / 60000)) + ' 分钟';
+  }
+  const rounds = $('focus-rounds');
+  if (rounds) {
+    rounds.textContent = focusTodayRounds > 0 ? '今天 ' + focusTodayRounds + ' 轮' : '';
+  }
+  const hudLabel = $('focus-hud-label');
+  if (hudLabel) hudLabel.textContent = focusSnap.paused ? '已暂停' : '专注中';
+  const pauseBtn = $('btn-focus-pause');
+  if (pauseBtn) pauseBtn.textContent = focusSnap.paused ? '继续' : '暂停';
+}
+
+function ensureFocusClock() {
+  if (focusClockTimer) return;
+  focusClockTimer = setInterval(paintFocusClock, 250);
+}
+function stopFocusClock() {
+  clearInterval(focusClockTimer);
+  focusClockTimer = null;
+}
+
+async function loadFocusRounds() {
+  if (!window.hallAPI || !window.hallAPI.stats) return;
+  try {
+    const res = await window.hallAPI.stats();
+    if (res && res.ok && res.today) {
+      focusTodayRounds = res.today.poms || 0;
+      paintFocusClock();
+    }
+  } catch {
+    /* 统计读不到就只显示本次轮数 */
+  }
+}
+
+function renderFocus(snap) {
+  if (!snap) return;
+  focusSnap = { ...focusSnap, ...snap };
+  if (snap.defaultMinutes) focusMinutes = snap.defaultMinutes;
+
+  const active = focusSnap.phase !== 'idle';
+  const immersive = focusSnap.phase === 'work';
+
+  document.body.classList.toggle('focus-mode', immersive);
+  if (focusHud) focusHud.hidden = !immersive;
+
+  if (focusCard) {
+    const times = $('focus-times');
+    const start = $('btn-focus-start');
+    const pause = $('btn-focus-pause');
+    const end = $('btn-focus-end');
+    const skip = $('btn-focus-skip');
+    if (times) times.hidden = active;
+    if (start) start.hidden = active;
+    if (pause) pause.hidden = !immersive;
+    if (end) end.hidden = !active;
+    if (skip) skip.hidden = focusSnap.phase !== 'break';
+
+    document.querySelectorAll('#focus-times button').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.min) === focusMinutes);
+    });
+
+    const note = $('focus-note');
+    if (note) {
+      note.textContent = focusSnap.phase === 'break'
+        ? '休息 5 分钟。桌宠会陪你去吃饭，回来再继续。'
+        : immersive
+          ? '正在专注，侧栏和外壳已收起。结束或暂停会立刻恢复。'
+          : '专注时侧栏和外壳收起，只留工作台。';
+    }
+  }
+
+  if (active) ensureFocusClock();
+  else stopFocusClock();
+  paintFocusClock();
+}
+
+async function startFocusNow(minutes) {
+  if (!window.hallAPI || !window.hallAPI.focusStart) return;
+  const res = await window.hallAPI.focusStart(minutes);
+  if (res && res.ok) {
+    focusMinutes = minutes;
+    renderFocus(res.focus);
+    loadFocusRounds();
+    showToast('专注开始，' + minutes + ' 分钟后休息。', 2600);
+  } else {
+    showToast((res && res.message) || '开始失败', 3000);
+  }
+}
+
+$('btn-focus')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!focusCard) return;
+  focusCard.hidden = !focusCard.hidden;
+  document.body.classList.toggle('focus-card-open', !focusCard.hidden);
+  if (!focusCard.hidden) loadFocusRounds();
+});
+
+document.querySelectorAll('#focus-times button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    focusMinutes = Number(btn.dataset.min) || 25;
+    document.querySelectorAll('#focus-times button').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    paintFocusClock();
+  });
+});
+
+$('btn-focus-start')?.addEventListener('click', () => startFocusNow(focusMinutes));
+
+$('btn-focus-pause')?.addEventListener('click', async () => {
+  if (!window.hallAPI) return;
+  const res = focusSnap.paused
+    ? await window.hallAPI.focusResume()
+    : await window.hallAPI.focusPause();
+  if (res && res.ok) renderFocus(res.focus);
+});
+
+$('btn-focus-end')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.focusStop) return;
+  const res = await window.hallAPI.focusStop();
+  if (res && res.ok) renderFocus(res.focus);
+});
+
+$('btn-focus-hud-end')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.focusStop) return;
+  const res = await window.hallAPI.focusStop();
+  if (res && res.ok) renderFocus(res.focus);
+});
+
+$('btn-focus-skip')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.focusSkipBreak) return;
+  const res = await window.hallAPI.focusSkipBreak();
+  if (res && res.ok) renderFocus(res.focus);
+});
+
+if (window.hallAPI && window.hallAPI.onFocus) {
+  window.hallAPI.onFocus((snap) => {
+    const wasActive = focusSnap.phase !== 'idle';
+    renderFocus(snap);
+    if (wasActive && focusSnap.phase === 'break') loadFocusRounds();
+  });
+}
+
+if (window.hallAPI && window.hallAPI.focusState) {
+  window.hallAPI.focusState().then((res) => {
+    if (res && res.ok) renderFocus(res.focus);
+  }).catch(() => {});
+}
+
+// -----------------------------------------------------------------------------
+// 人格编辑器
+// -----------------------------------------------------------------------------
+const personaEditor = $('persona-editor');
+const personaTextEl = $('persona-text');
+const personaBytesEl = $('persona-bytes');
+const personaDiffEl = $('persona-diff');
+const personaEditMsg = $('persona-edit-msg');
+let personaBlock = '';
+let personaPresetsLoaded = false;
+
+function updatePersonaBytes() {
+  if (!personaTextEl || !personaBytesEl) return;
+  const bytes = new TextEncoder().encode(personaTextEl.value).length;
+  personaBytesEl.textContent = bytes + ' / 65536 字节';
+  personaBytesEl.classList.toggle('over', bytes > 65536);
+}
+
+async function loadPersonaPresets() {
+  if (personaPresetsLoaded) return;
+  personaPresetsLoaded = true;
+  if (!window.hallAPI || !window.hallAPI.personaPresets) return;
+  try {
+    const res = await window.hallAPI.personaPresets();
+    if (!res || !res.ok) return;
+    const box = $('persona-presets');
+    if (!box) return;
+    box.innerHTML = (res.presets || []).map((p) =>
+      '<button type="button" class="preset-btn" data-preset="' + escapeHtml(p.id) + '">'
+      + '<b>' + escapeHtml(p.name) + '</b><small>' + escapeHtml(p.desc) + '</small></button>'
+    ).join('');
+    box.querySelectorAll('.preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = (res.presets || []).find((p) => p.id === btn.dataset.preset);
+        if (!preset || !personaTextEl) return;
+        personaTextEl.value = preset.text;
+        updatePersonaBytes();
+        personaDiffEl.hidden = true;
+        personaEditMsg.textContent = '已填入「' + preset.name + '」，可以再改，保存后才生效。';
+      });
+    });
+  } catch {
+    /* 预设只是锦上添花 */
+  }
+}
+
+async function openPersonaEditor() {
+  if (!personaEditor || !window.hallAPI || !window.hallAPI.personaText) return;
+  const res = await window.hallAPI.personaText();
+  if (!res || !res.ok) {
+    personaMsg.textContent = (res && res.message) || '读不到人格正文';
+    return;
+  }
+  personaBlock = res.block || '';
+  personaTextEl.value = res.custom || res.effective || '';
+  personaDiffEl.hidden = true;
+  personaEditMsg.textContent = res.present
+    ? '保存后会替换 AGENTS.md 里托管块的内容，块外一个字不动。'
+    : '保存后写进 .pet/persona.md；开启人格时同步到 AGENTS.md。';
+  personaEditor.hidden = false;
+  updatePersonaBytes();
+  loadPersonaPresets();
+  personaTextEl.focus();
+}
+
+async function previewPersonaDiff() {
+  if (!window.hallAPI || !window.hallAPI.diffText || !personaDiffEl) return;
+  const after = personaTextEl.value.trim();
+  const before = personaBlock || '';
+  const res = await window.hallAPI.diffText(before, after);
+  if (!res || !res.ok) {
+    personaEditMsg.textContent = (res && res.message) || '无法预览';
+    return;
+  }
+  const rows = (res.rows || []).slice(0, 240).map((row) => {
+    const sign = row.type === 'add' ? '+' : row.type === 'del' ? '-' : ' ';
+    return '<div class="diff-line ' + row.type + '">'
+      + '<i>' + sign + '</i><span>' + escapeHtml(row.text || ' ') + '</span></div>';
+  }).join('');
+  const more = (res.rows || []).length > 240 ? '<p class="diff-more">只显示前 240 行。</p>' : '';
+  personaDiffEl.innerHTML = '<div class="diff-head">AGENTS.md 将变成这样 · 新增 '
+    + res.stats.added + ' 行，删除 ' + res.stats.removed + ' 行</div>' + rows + more;
+  personaDiffEl.hidden = false;
+}
+
+$('btn-persona-edit')?.addEventListener('click', () => {
+  if (personaEditor && !personaEditor.hidden) {
+    personaEditor.hidden = true;
+    return;
+  }
+  openPersonaEditor();
+});
+
+$('btn-persona-cancel')?.addEventListener('click', () => {
+  if (personaEditor) personaEditor.hidden = true;
+});
+
+$('btn-persona-preview')?.addEventListener('click', previewPersonaDiff);
+
+personaTextEl?.addEventListener('input', () => {
+  updatePersonaBytes();
+  personaDiffEl.hidden = true;
+});
+
+$('btn-persona-save')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.personaSave || !personaTextEl) return;
+  const text = personaTextEl.value.trim();
+  if (!text) {
+    personaEditMsg.textContent = '正文不能为空。';
+    return;
+  }
+  const btn = $('btn-persona-save');
+  btn.disabled = true;
+  try {
+    const res = await window.hallAPI.personaSave(text);
+    if (!res || !res.ok) {
+      personaEditMsg.textContent = (res && res.message) || '保存失败';
+      return;
+    }
+    if (res.status) renderPersona({ ok: true, ...res.status });
+    if (res.memory) renderMemory(res.memory);
+    personaBlock = text;
+    personaEditMsg.textContent = '已保存，' + (res.status && res.status.present
+      ? 'AGENTS.md 里的托管块已更新。'
+      : '开启人格后会写进 AGENTS.md。');
+    personaSucceeded('人格正文已保存');
+    refreshWorkspaces();
+  } catch (err) {
+    personaEditMsg.textContent = err.message || '保存失败';
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 工作区看板（列表行补：最后活跃、git、会话数）
+// -----------------------------------------------------------------------------
+function wsBoardText(w) {
+  const bits = [];
+  if (w.mtime) bits.push(shortAgo(w.mtime) + '活跃');
+  if (w.isRepo) {
+    bits.push(w.lastCommitAt ? 'git · ' + shortAgo(w.lastCommitAt) : 'git');
+  }
+  if (typeof w.sessions === 'number' && w.sessions > 0) {
+    bits.push(w.sessions + ' 次会话');
+  }
+  if (!w.exists) bits.unshift('目录不在了');
+  return bits.join(' · ');
+}

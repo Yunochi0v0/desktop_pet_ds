@@ -36,7 +36,7 @@ function dayKey(date = new Date()) {
 
 function dayOf(data, key) {
   if (!data.days[key]) {
-    data.days[key] = { activeMs: 0, submits: 0, longestFocusMs: 0 };
+    data.days[key] = { activeMs: 0, submits: 0, longestFocusMs: 0, poms: 0 };
   }
   return data.days[key];
 }
@@ -54,6 +54,7 @@ function normalize(raw) {
       activeMs: Math.max(0, Number(value.activeMs) || 0),
       submits: Math.max(0, Math.floor(Number(value.submits) || 0)),
       longestFocusMs: Math.max(0, Number(value.longestFocusMs) || 0),
+      poms: Math.max(0, Math.floor(Number(value.poms) || 0)),
     };
   }
   return out;
@@ -103,6 +104,12 @@ function addFocus(data, ms, date = new Date()) {
   return data;
 }
 
+/** 完成一轮专注（番茄）。和「最长专注」分开记：那个是自然工作时长。 */
+function addPomodoro(data, date = new Date()) {
+  dayOf(data, dayKey(date)).poms += 1;
+  return data;
+}
+
 function formatDuration(ms) {
   const min = Math.floor((Number(ms) || 0) / 60000);
   if (min < 1) return '不到 1 分钟';
@@ -127,12 +134,13 @@ function lastDays(data, count, now = new Date()) {
   for (let i = count - 1; i >= 0; i -= 1) {
     const d = new Date(base.getTime() - i * 86400000);
     const key = dayKey(d);
-    const day = data.days[key] || { activeMs: 0, submits: 0, longestFocusMs: 0 };
+    const day = data.days[key] || { activeMs: 0, submits: 0, longestFocusMs: 0, poms: 0 };
     out.push({
       key,
       label: WEEK_LABELS[d.getDay()],
       activeMs: day.activeMs,
       submits: day.submits,
+      poms: day.poms,
       isToday: i === 0,
     });
   }
@@ -150,7 +158,7 @@ function periodWord(hour) {
 }
 
 function summarize(data, now = new Date()) {
-  const today = data.days[dayKey(now)] || { activeMs: 0, submits: 0, longestFocusMs: 0 };
+  const today = data.days[dayKey(now)] || { activeMs: 0, submits: 0, longestFocusMs: 0, poms: 0 };
   const week = lastDays(data, 7, now);
   const yesterday = week.length > 1 ? week[week.length - 2].activeMs : 0;
 
@@ -171,6 +179,7 @@ function summarize(data, now = new Date()) {
       activeMs: today.activeMs,
       submits: today.submits,
       longestFocusMs: today.longestFocusMs,
+      poms: today.poms,
     },
     week,
     text,
@@ -189,6 +198,7 @@ module.exports = {
   addActive,
   addSubmit,
   addFocus,
+  addPomodoro,
   formatDuration,
   shortDuration,
   lastDays,

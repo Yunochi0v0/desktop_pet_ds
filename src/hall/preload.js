@@ -58,6 +58,30 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:persona-apply', payload || {});
   },
 
+  /** 读当前人格正文（persona.md + AGENTS.md 里已写入的那段） */
+  personaText() {
+    return ipcRenderer.invoke('hall:persona-text');
+  },
+
+  /** 保存自定义人格正文；开启中会立刻同步到 AGENTS.md */
+  personaSave(text) {
+    return ipcRenderer.invoke('hall:persona-save', { text: String(text || '') });
+  },
+
+  personaPresets() {
+    return ipcRenderer.invoke('hall:persona-presets');
+  },
+
+  /** 行级 diff：预览人格写入 AGENTS.md 的效果 */
+  diffText(before, after) {
+    return ipcRenderer.invoke('hall:diff-text', { before: String(before || ''), after: String(after || '') });
+  },
+
+  /** 在 Finder / 资源管理器里打开某个工作区 */
+  openWorkspaceFolder(folder) {
+    return ipcRenderer.invoke('hall:open-workspace-folder', { path: String(folder || '') });
+  },
+
   /** 关闭人格并移除托管块 */
   personaDisable() {
     return ipcRenderer.invoke('hall:persona-disable');
@@ -181,6 +205,60 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:set-notify-mode', String(mode || ''));
   },
 
+  // ---- 主题 / 环境音 / 勿扰 ----
+
+  setTheme(theme) {
+    return ipcRenderer.invoke('hall:set-theme', String(theme || ''));
+  },
+
+  setSound(payload) {
+    return ipcRenderer.invoke('hall:set-sound', payload || {});
+  },
+
+  setDnd(payload) {
+    return ipcRenderer.invoke('hall:set-dnd', payload || {});
+  },
+
+  // ---- 通知中心 ----
+
+  notices() {
+    return ipcRenderer.invoke('hall:notices');
+  },
+
+  markNoticesRead() {
+    return ipcRenderer.invoke('hall:notices-read');
+  },
+
+  clearNotices() {
+    return ipcRenderer.invoke('hall:notices-clear');
+  },
+
+  // ---- 专注模式 ----
+
+  focusStart(minutes) {
+    return ipcRenderer.invoke('hall:focus-start', { minutes });
+  },
+
+  focusPause() {
+    return ipcRenderer.invoke('hall:focus-pause');
+  },
+
+  focusResume() {
+    return ipcRenderer.invoke('hall:focus-resume');
+  },
+
+  focusStop() {
+    return ipcRenderer.invoke('hall:focus-stop');
+  },
+
+  focusSkipBreak() {
+    return ipcRenderer.invoke('hall:focus-skip-break');
+  },
+
+  focusState() {
+    return ipcRenderer.invoke('hall:focus-state');
+  },
+
   /** 当前工作区 .pet/quotes.json 里的自定义台词 */
   quotes() {
     return ipcRenderer.invoke('hall:quotes');
@@ -252,5 +330,26 @@ contextBridge.exposeInMainWorld('hallAPI', {
     const fn = (_event, payload) => listener(payload);
     ipcRenderer.on('hall:notify', fn);
     return () => ipcRenderer.removeListener('hall:notify', fn);
+  },
+
+  /** 通知中心新增一条 */
+  onNotice(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:notice', fn);
+    return () => ipcRenderer.removeListener('hall:notice', fn);
+  },
+
+  /** 专注模式状态变化 */
+  onFocus(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:focus', fn);
+    return () => ipcRenderer.removeListener('hall:focus', fn);
+  },
+
+  /** 主题切换（主进程是唯一真源，命令面板也会改） */
+  onTheme(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:theme', fn);
+    return () => ipcRenderer.removeListener('hall:theme', fn);
   },
 });

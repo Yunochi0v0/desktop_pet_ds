@@ -42,6 +42,10 @@ const logger = require('./logger');
 const diagnostics = require('./diagnostics');
 const stats = require('./stats');
 const migrate = require('./migrate');
+const focus = require('./focus');
+const notices = require('./notices');
+const personaPresets = require('./persona-presets');
+const lineDiff = require('./diff');
 
 const HALL_HTML = path.join(__dirname, 'index.html');
 const HALL_PRELOAD = path.join(__dirname, 'preload.js');
@@ -126,6 +130,10 @@ let config = {
   workspaceDir: '',
   windowBounds: null,
   notifyMode: 'all',
+  theme: 'night',
+  sound: { kind: 'rain', volume: 40, enabled: false },
+  dnd: { on: false, start: '23:30', end: '08:00' },
+  pomodoroMinutes: 25,
 };
 let dshStatus = 'unconfigured'; // unconfigured | loading | ready | error
 let dshMessage = '';
@@ -163,6 +171,16 @@ let lastActiveTickAt = 0;
 let focusStartedAt = 0;
 // 手动切场景后的一段时间内不被空闲判定覆盖
 let manualStateUntil = 0;
+
+// 专注模式（番茄钟）：计时在主进程，窗口关了也准
+let focusSession = focus.blank();
+let focusTimer = null;
+let lastFocusPushAt = 0;
+
+// 通知中心
+let noticesFile = '';
+let noticesData = notices.blank();
+let noticesSaveTimer = null;
 
 let state = 'work'; // work | eat | sleep
 let lastSubmitAt = 0;
@@ -208,6 +226,24 @@ function loadConfig() {
       if (c.notifyMode === 'all' || c.notifyMode === 'bubble' || c.notifyMode === 'off') {
         config.notifyMode = c.notifyMode;
       }
+      if (c.theme === 'night' || c.theme === 'dawn' || c.theme === 'rain' || c.theme === 'cafe') {
+        config.theme = c.theme;
+      }
+      if (c.sound && typeof c.sound === 'object') {
+        const kind = ['rain', 'waves', 'noise', 'fire'].includes(c.sound.kind) ? c.sound.kind : 'rain';
+        const volume = Math.max(0, Math.min(100, Math.round(Number(c.sound.volume) || 0)));
+        config.sound = { kind, volume, enabled: Boolean(c.sound.enabled) };
+      }
+      if (c.dnd && typeof c.dnd === 'object') {
+        config.dnd = {
+          on: Boolean(c.dnd.on),
+          start: notices.parseMinute(c.dnd.start) === null ? '23:30' : String(c.dnd.start),
+          end: notices.parseMinute(c.dnd.end) === null ? '08:00' : String(c.dnd.end),
+        };
+      }
+      if (Number.isFinite(Number(c.pomodoroMinutes))) {
+        config.pomodoroMinutes = focus.clampMinutes(c.pomodoroMinutes);
+      }
       if (c.windowBounds && typeof c.windowBounds === 'object') {
         const b = c.windowBounds;
         const nums = [b.x, b.y, b.width, b.height];
@@ -233,6 +269,10 @@ function saveConfig() {
       workspaceDir: config.workspaceDir,
       windowBounds: config.windowBounds,
       notifyMode: config.notifyMode,
+      theme: config.theme,
+      sound: config.sound,
+      dnd: config.dnd,
+      pomodoroMinutes: config.pomodoroMinutes,
     };
     fs.writeFileSync(configPath(), JSON.stringify(out, null, 2), 'utf8');
   } catch (err) {
@@ -356,6 +396,7 @@ function pushDshStatus() {
 function setDshStatus(status, message = '') {
   dshStatus = status;
   dshMessage = message;
+  if (status === 'error' && message) pushNotice('error', message);
   pushDshStatus();
 }
 
@@ -868,16 +909,83 @@ function notifyDone(busyFor) {
 
   // 窗口内提示始终发：用户可能只是把工作台放在另一块屏幕上
   send('hall:notify', { text, ms: 5000, focus: true });
+  pushNotice('done', text);
 
-  // 只留气泡时，不再走系统通知
-  if (config.notifyMode === 'bubble') return;
+  // 只留气泡 / 勿扰时段：不再走系统通知
+  if (!canSystemNotify()) return;
+  showSystemNotice(text + '点这里回到工作台。');
+}
 
+// -----------------------------------------------------------------------------
+// 通知中心
+//
+// 提醒负责打扰，这里负责留底：答完、休息、连接异常、记忆写入都记一条。
+// 勿扰只拦系统通知，历史照记，第二天还能补看。
+// -----------------------------------------------------------------------------
+function noticesPath() {
+  return path.join(appRef.getPath('userData'), 'hall-notices.json');
+}
+
+function loadNotices() {
+  noticesFile = noticesPath();
+  try {
+    noticesData = notices.normalize(JSON.parse(fs.readFileSync(noticesFile, 'utf8')));
+  } catch {
+    noticesData = notices.blank();
+  }
+}
+
+function saveNoticesSoon() {
+  if (noticesSaveTimer) return;
+  noticesSaveTimer = setTimeout(() => {
+    noticesSaveTimer = null;
+    if (!noticesFile) return;
+    try {
+      const out = notices.prune(noticesData);
+      fs.mkdirSync(path.dirname(noticesFile), { recursive: true });
+      const tmp = `${noticesFile}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(out, null, 2)}\n`, { mode: 0o600 });
+      fs.renameSync(tmp, noticesFile);
+    } catch (err) {
+      console.warn('[Hall] 保存通知记录失败：' + err.message);
+    }
+  }, 1200);
+  if (typeof noticesSaveTimer.unref === 'function') noticesSaveTimer.unref();
+}
+
+// 同一句话 60 秒内只记一次，避免重连失败时刷屏
+const noticeDedupe = new Map();
+
+function pushNotice(kind, text) {
+  const clean = String(text || '').trim();
+  if (!clean) return null;
+
+  const key = `${kind}:${clean}`;
+  const last = noticeDedupe.get(key) || 0;
+  if (Date.now() - last < 60 * 1000) return null;
+  noticeDedupe.set(key, Date.now());
+  if (noticeDedupe.size > 50) {
+    for (const [k, ts] of noticeDedupe) {
+      if (Date.now() - ts > 10 * 60 * 1000) noticeDedupe.delete(k);
+    }
+  }
+
+  const res = notices.add(noticesData, { kind, text: clean }, Date.now());
+  noticesData = res.data;
+  saveNoticesSoon();
+  if (res.item) send('hall:notice', res.item);
+  return res.item;
+}
+
+function canSystemNotify() {
+  if (config.notifyMode === 'off' || config.notifyMode === 'bubble') return false;
+  return !notices.isDnd(new Date(), config.dnd);
+}
+
+function showSystemNotice(body) {
   try {
     if (!Notification.isSupported()) return;
-    const note = new Notification({
-      title: 'Prompt Pet',
-      body: text + '点这里回到工作台。',
-    });
+    const note = new Notification({ title: 'Prompt Pet', body });
     note.on('click', () => {
       if (!hallWindow || hallWindow.isDestroyed()) return;
       hallWindow.show();
@@ -887,6 +995,97 @@ function notifyDone(busyFor) {
   } catch (err) {
     console.warn('[Hall] 系统通知发送失败：' + err.message);
   }
+}
+
+// -----------------------------------------------------------------------------
+// 专注模式（番茄钟）
+// -----------------------------------------------------------------------------
+function focusSnapshot() {
+  return { ...focus.snapshot(focusSession, Date.now()), defaultMinutes: config.pomodoroMinutes };
+}
+
+function pushFocus(force = false) {
+  if (!force && Date.now() - lastFocusPushAt < 900) return;
+  lastFocusPushAt = Date.now();
+  send('hall:focus', focusSnapshot());
+}
+
+function stopFocusTimer() {
+  clearInterval(focusTimer);
+  focusTimer = null;
+}
+
+function ensureFocusTimer() {
+  if (focusTimer) return;
+  focusTimer = setInterval(() => {
+    if (focusSession.phase === 'idle') {
+      stopFocusTimer();
+      return;
+    }
+    tickFocus();
+  }, 1000);
+  if (typeof focusTimer.unref === 'function') focusTimer.unref();
+}
+
+function tickFocus() {
+  const before = focusSession.phase;
+  const workMinutes = Math.round((focusSession.durationMs || 0) / 60000);
+  const next = focus.tick(focusSession, Date.now());
+  if (next === focusSession) {
+    pushFocus();
+    return;
+  }
+  focusSession = next;
+
+  if (before === 'work' && focusSession.phase === 'break') {
+    hallStats = stats.addPomodoro(hallStats, new Date());
+    scheduleStatsSave();
+
+    const text = `完成一轮 ${workMinutes} 分钟专注，起来走两步。`;
+    pushNotice('focus', text);
+    send('hall:notify', { text, ms: 6000, focus: true });
+    if (canSystemNotify()) showSystemNotice(text);
+
+    // 休息时间让桌宠去吃饭，并且不被空闲判定立刻切走
+    manualStateUntil = Date.now() + focus.BREAK_MS;
+    if (state !== 'eat') setState('eat');
+  } else if (before === 'break' && focusSession.phase === 'idle') {
+    const text = '休息结束，回来继续。';
+    pushNotice('break', text);
+    send('hall:notify', { text, ms: 5000, focus: true });
+    if (canSystemNotify()) showSystemNotice(text);
+    manualStateUntil = 0;
+    if (state !== 'work') setState('work');
+    stopFocusTimer();
+  }
+
+  pushFocus(true);
+}
+
+function startFocus(minutes) {
+  if (focusSession.phase !== 'idle') {
+    return { ok: false, message: '已经有一轮在进行中' };
+  }
+  const m = focus.clampMinutes(minutes || config.pomodoroMinutes);
+  focusSession = focus.start(m, Date.now());
+  manualStateUntil = 0;
+  if (state !== 'work') setState('work');
+  ensureFocusTimer();
+  pushFocus(true);
+  return { ok: true, focus: focusSnapshot() };
+}
+
+function stopFocus({ silent = false } = {}) {
+  if (focusSession.phase === 'idle') return { ok: false, message: '还没有开始专注' };
+  focusSession = focus.stop();
+  stopFocusTimer();
+  manualStateUntil = 0;
+  if (!silent) {
+    send('hall:notify', { text: '专注已结束。', ms: 2600 });
+  }
+  pushFocus(true);
+  scheduleIdleExit(2000);
+  return { ok: true, focus: focusSnapshot() };
 }
 
 // -----------------------------------------------------------------------------
@@ -945,6 +1144,12 @@ function tickIdleExit() {
 
   // 锁屏/休眠中：等解锁事件回来再重新排
   if (suspended) return;
+
+  // 专注中：场景由番茄钟接管，空闲判定只推迟不执行
+  if (focusSession.phase !== 'idle') {
+    idleTimer = setTimeout(tickIdleExit, 30 * 1000);
+    return;
+  }
 
   // 用户用快捷键手动切了场景：20 分钟内不自动覆盖
   if (Date.now() < manualStateUntil) {
@@ -1132,7 +1337,7 @@ function createHallWindow() {
     ...bounds,
     minWidth: MIN_HALL_WIDTH,
     minHeight: MIN_HALL_HEIGHT,
-    title: 'Prompt Pet · Hall',
+    title: 'Prompt Pet · 工作台',
     backgroundColor: '#05070c',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 18, y: 16 },
@@ -1316,6 +1521,13 @@ function registerIpc() {
     autoStart: config.autoStart,
     state,
     busy: dshBusy,
+    theme: config.theme,
+    sound: config.sound,
+    dnd: config.dnd,
+    notifyMode: config.notifyMode,
+    pomodoroMinutes: config.pomodoroMinutes,
+    focus: focusSnapshot(),
+    unreadNotices: notices.unreadCount(noticesData),
   }));
 
   ipcMain.handle('hall:get-onboarding', () => {
@@ -1594,6 +1806,81 @@ function registerIpc() {
     }
   });
 
+  // ---- 人格编辑器 / 预设 ----
+
+  ipcMain.handle('hall:persona-text', () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const cfg = persona.readConfig(wsDir);
+      const block = persona.readBlock(persona.targetPath(wsDir, cfg.scope));
+      const custom = persona.readCustomPersona(wsDir);
+      return {
+        ok: true,
+        workspace: wsDir,
+        level: cfg.level,
+        scope: cfg.scope,
+        present: block.present,
+        block: block.inner,
+        custom,
+        effective: persona.renderPersona(cfg.level, custom) || '',
+        budget: persona.BUDGET_BYTES,
+        bytes: Buffer.byteLength(custom || '', 'utf8'),
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:persona-save', (_event, payload) => {
+    try {
+      const text = String((payload && payload.text) || '').trim();
+      if (!text) return { ok: false, message: '人格正文不能为空' };
+      const bytes = Buffer.byteLength(text, 'utf8');
+      if (bytes > persona.BUDGET_BYTES) {
+        return { ok: false, message: `正文 ${bytes} 字节，超过 ${persona.BUDGET_BYTES} 字节预算` };
+      }
+
+      const wsDir = resolveWorkspaceDir();
+      const cfg = persona.readConfig(wsDir);
+      persona.writeAtomic(path.join(persona.petDir(wsDir), 'persona.md'), `${text}\n`);
+
+      let status = persona.status(wsDir);
+      if (cfg.level !== 'off') {
+        status = persona.apply(wsDir, { level: cfg.level, scope: cfg.scope }).status;
+      }
+      return { ok: true, status, memory: memory.status(wsDir), bytes };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:diff-text', (_event, payload) => {
+    try {
+      const before = String((payload && payload.before) || '');
+      const after = String((payload && payload.after) || '');
+      const rows = lineDiff.lines(before, after);
+      return { ok: true, rows, stats: lineDiff.stats(rows) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:persona-presets', () => ({
+    ok: true,
+    presets: personaPresets.PRESETS.map(({ id, name, desc, text }) => ({ id, name, desc, text })),
+  }));
+
+  ipcMain.handle('hall:open-workspace-folder', (_event, payload) => {
+    try {
+      const target = payload && typeof payload.path === 'string' ? payload.path.trim() : resolveWorkspaceDir();
+      if (!target || !fs.existsSync(target)) return { ok: false, message: '这个文件夹已经不在了' };
+      const err = shell.openPath(target);
+      return { ok: !err, message: err || '' };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
   // 列表里的每个工作区都带上「人格 / 记忆」的现状，界面不用再算一遍
   function describeWorkspace(dir, current) {
     const p = persona.status(dir);
@@ -1615,17 +1902,25 @@ function registerIpc() {
     };
   }
 
-  ipcMain.handle('hall:workspaces', () => {
+  ipcMain.handle('hall:workspaces', async () => {
     try {
       const current = resolveWorkspaceDir();
-      const list = readDshWorkspaces().map((w) => {
-        const info = describeWorkspace(w.path, current);
-        return { ...w, label: info.label, ...info };
-      });
+      const sessionRoot = path.join(os.homedir(), '.dsh', 'sessions');
+
+      const rows = readDshWorkspaces();
+      const list = await Promise.all(
+        rows.map(async (w) => {
+          const info = describeWorkspace(w.path, current);
+          const board = await workspaces.inspect(w.path, { sessionRoot });
+          return { ...w, label: info.label, ...info, ...board };
+        })
+      );
 
       // 手动选过的文件夹可能不在 DSH 列表里，也要能看见它现在是当前项
       if (!list.some((w) => w.current)) {
-        list.unshift({ id: 'custom', extra: true, ...describeWorkspace(current, current) });
+        const info = describeWorkspace(current, current);
+        const board = await workspaces.inspect(current, { sessionRoot });
+        list.unshift({ id: 'custom', extra: true, ...info, ...board });
       }
 
       return { ok: true, current, list };
@@ -1754,6 +2049,7 @@ function registerIpc() {
       const on = Boolean(payload && payload.enabled);
       if (on) {
         memory.enable(wsDir, persona.readConfig(wsDir).scope);
+        pushNotice('memory', '已开始记录长期偏好，发现稳定习惯时会写进记忆。');
       } else {
         memory.disable(wsDir);
       }
@@ -1778,6 +2074,105 @@ function registerIpc() {
   });
 
   // ---- 陪伴统计 / 场景 / 提醒 / 台词 ----
+
+  // ---- 主题 / 环境音 / 勿扰 ----
+
+  ipcMain.handle('hall:set-theme', (_event, theme) => {
+    const next = ['night', 'dawn', 'rain', 'cafe'].includes(theme) ? theme : 'night';
+    config.theme = next;
+    saveConfig();
+    send('hall:theme', { theme: next });
+    return { ok: true, theme: next };
+  });
+
+  ipcMain.handle('hall:set-sound', (_event, payload) => {
+    const prev = config.sound || {};
+    const kind = payload && payload.kind;
+    const next = {
+      kind: ['rain', 'waves', 'noise', 'fire'].includes(kind) ? kind : prev.kind || 'rain',
+      volume: Math.max(0, Math.min(100, Math.round(Number(payload && payload.volume !== undefined ? payload.volume : prev.volume)))),
+      enabled: payload && payload.enabled !== undefined ? Boolean(payload.enabled) : Boolean(prev.enabled),
+    };
+    config.sound = next;
+    saveConfig();
+    return { ok: true, sound: next };
+  });
+
+  ipcMain.handle('hall:set-dnd', (_event, payload) => {
+    const prev = config.dnd || { on: false, start: '23:30', end: '08:00' };
+    const start = notices.parseMinute(payload && payload.start) === null ? prev.start : String(payload.start);
+    const end = notices.parseMinute(payload && payload.end) === null ? prev.end : String(payload.end);
+    const next = {
+      on: payload && payload.on !== undefined ? Boolean(payload.on) : Boolean(prev.on),
+      start,
+      end,
+    };
+    config.dnd = next;
+    saveConfig();
+    return { ok: true, dnd: next };
+  });
+
+  // ---- 通知中心 ----
+
+  ipcMain.handle('hall:notices', () => ({
+    ok: true,
+    items: noticesData.items,
+    unread: notices.unreadCount(noticesData),
+  }));
+
+  ipcMain.handle('hall:notices-read', () => {
+    noticesData = notices.markAllRead(noticesData);
+    saveNoticesSoon();
+    return { ok: true, unread: 0 };
+  });
+
+  ipcMain.handle('hall:notices-clear', () => {
+    noticesData = notices.blank();
+    saveNoticesSoon();
+    return { ok: true, unread: 0 };
+  });
+
+  // ---- 专注模式 ----
+
+  ipcMain.handle('hall:focus-start', (_event, payload) => {
+    try {
+      const minutes = payload && payload.minutes !== undefined ? payload.minutes : config.pomodoroMinutes;
+      const res = startFocus(minutes);
+      if (res.ok) {
+        config.pomodoroMinutes = focus.clampMinutes(minutes || config.pomodoroMinutes);
+        saveConfig();
+      }
+      return res;
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:focus-pause', () => {
+    focusSession = focus.pause(focusSession, Date.now());
+    pushFocus(true);
+    return { ok: true, focus: focusSnapshot() };
+  });
+
+  ipcMain.handle('hall:focus-resume', () => {
+    focusSession = focus.resume(focusSession, Date.now());
+    ensureFocusTimer();
+    pushFocus(true);
+    return { ok: true, focus: focusSnapshot() };
+  });
+
+  ipcMain.handle('hall:focus-stop', () => stopFocus());
+
+  ipcMain.handle('hall:focus-skip-break', () => {
+    focusSession = focus.skipBreak(focusSession, Date.now());
+    stopFocusTimer();
+    manualStateUntil = 0;
+    if (state !== 'work') setState('work');
+    pushFocus(true);
+    return { ok: true, focus: focusSnapshot() };
+  });
+
+  ipcMain.handle('hall:focus-state', () => ({ ok: true, focus: focusSnapshot() }));
 
   ipcMain.handle('hall:focus-window', () => {
     if (hallWindow && !hallWindow.isDestroyed()) {
@@ -1924,6 +2319,7 @@ function registerIpc() {
       if (!list.length) return { ok: false, message: '文件里没有记忆条目' };
 
       const out = memory.importEntries(resolveWorkspaceDir(), list);
+      if (out.added > 0) pushNotice('memory', `导入了 ${out.added} 条记忆。`);
       return { ok: true, added: out.added, memory: out.memory };
     } catch (err) {
       return { ok: false, message: err.message };
@@ -2009,6 +2405,7 @@ function registerIpc() {
 // 生命周期
 // -----------------------------------------------------------------------------
 let memoryTimer = null;
+let lastMemoryCount = -1;
 
 // 说明文档的开发位置：仓库根 docs/；打包后可能在 resources/docs/。
 function locateGuide() {
@@ -2030,6 +2427,7 @@ function init(opts) {
 
   statsFile = path.join(appRef.getPath('userData'), 'hall-stats.json');
   hallStats = stats.load(statsFile);
+  loadNotices();
   lastActiveTickAt = Date.now();
   if (!statsTickTimer) {
     statsTickTimer = setInterval(tickStats, 60 * 1000);
@@ -2041,7 +2439,14 @@ function init(opts) {
     memoryTimer = setInterval(() => {
       try {
         const wsDir = resolveWorkspaceDir();
-        if (persona.readConfig(wsDir).memory) memory.sync(wsDir);
+        if (persona.readConfig(wsDir).memory) {
+          const count = memory.status(wsDir).count || 0;
+          if (lastMemoryCount >= 0 && count > lastMemoryCount) {
+            pushNotice('memory', `模型记下了 ${count - lastMemoryCount} 条新记忆。`);
+          }
+          lastMemoryCount = count;
+          memory.sync(wsDir);
+        }
       } catch (err) {
         console.warn('[Hall] 记忆同步失败：', err.message);
       }
@@ -2055,6 +2460,17 @@ function init(opts) {
 }
 
 function dispose() {
+  stopFocusTimer();
+  clearTimeout(noticesSaveTimer);
+  noticesSaveTimer = null;
+  if (noticesFile) {
+    try {
+      const out = notices.prune(noticesData);
+      fs.writeFileSync(noticesFile, `${JSON.stringify(out, null, 2)}\n`, { mode: 0o600 });
+    } catch {
+      /* 退出时写不进去也不该阻塞 */
+    }
+  }
   clearInterval(statsTickTimer);
   statsTickTimer = null;
   clearTimeout(statsSaveTimer);

@@ -7,12 +7,18 @@
 //
 // 人格只能落在一个目录，把这份列表读出来是为了让人看清「写的是哪一个」，
 // 以及机器上还有哪些别的。解析单独放这里，不依赖 electron，方便单测。
+//
+// 「看板」部分（最后活跃、git、会话数）全部是可失败的可选项：
+// 读不到就留空，界面降级显示，绝不因为版本变化把整个列表拖垮。
 // =============================================================================
 
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
+
+const GIT_TIMEOUT_MS = 1200;
 
 /**
  * 从已解析的 workspace.json 内容里取出工作区。
@@ -53,4 +59,106 @@ function list(file) {
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 
-module.exports = { parseTable, readTable, list };
+// -----------------------------------------------------------------------------
+// DSH 会话目录
+//
+// ~/.dsh/sessions 下每个工作区一个目录，名字是路径的转义：
+//   /Users/me/Desktop/桌宠  →  --Users-me-Desktop-~684C~5BA0--
+// 非 [A-Za-z0-9._-] 的字符按 UTF-16 码位写成 ~HEX（4 位大写）：
+// 桌宠 → ~684C~5BA0
+// 这是 DSH 内部格式，变了就返回 null，界面只少一个数字。
+// -----------------------------------------------------------------------------
+function encodeSegment(segment) {
+  let out = '';
+  for (const ch of segment) {
+    if (/[A-Za-z0-9._-]/.test(ch)) {
+      out += ch;
+    } else {
+      // 实测格式是「~ + 4 位大写 HEX」，没有结尾的 ~：桌宠 → ~684C~5BA0
+      out += `~${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+    }
+  }
+  return out;
+}
+
+function sessionKey(dir) {
+  const abs = path.resolve(dir).replace(/\/+$/, '') || '/';
+  const body = abs.replace(/^\/+/, '').split('/').map(encodeSegment).join('-');
+  return `--${body}--`;
+}
+
+function countSessions(sessionRoot, dir) {
+  try {
+    const at = path.join(sessionRoot, sessionKey(dir));
+    return fs.readdirSync(at).filter((n) => n.startsWith('session-')).length;
+  } catch {
+    return null;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// git
+// -----------------------------------------------------------------------------
+function readGit(dir) {
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      ['-C', dir, 'log', '-1', '--format=%ct%n%s'],
+      { timeout: GIT_TIMEOUT_MS, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          resolve(null);
+          return;
+        }
+        const [ts, subject] = String(stdout || '').split('\n');
+        const at = Number(ts);
+        resolve({
+          at: Number.isFinite(at) ? at * 1000 : 0,
+          subject: String(subject || '').trim().slice(0, 120),
+        });
+      }
+    );
+  });
+}
+
+/**
+ * 给看板补信息。永不抛错：
+ *   { mtime, isRepo, lastCommitAt, lastCommitSubject, sessions }
+ */
+async function inspect(dir, { sessionRoot } = {}) {
+  const out = {
+    mtime: 0,
+    isRepo: false,
+    lastCommitAt: 0,
+    lastCommitSubject: '',
+    sessions: sessionRoot ? countSessions(sessionRoot, dir) : null,
+  };
+
+  try {
+    const st = fs.statSync(dir);
+    if (st.isDirectory()) out.mtime = st.mtimeMs;
+    else return out;
+  } catch {
+    return out;
+  }
+
+  out.isRepo = fs.existsSync(path.join(dir, '.git'));
+  if (!out.isRepo) return out;
+
+  const commit = await readGit(dir);
+  if (commit) {
+    out.lastCommitAt = commit.at;
+    out.lastCommitSubject = commit.subject;
+  }
+  return out;
+}
+
+module.exports = {
+  parseTable,
+  readTable,
+  list,
+  encodeSegment,
+  sessionKey,
+  countSessions,
+  inspect,
+};

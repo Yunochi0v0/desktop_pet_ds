@@ -35,3 +35,37 @@ test('结构不认识时宁可返回空数组，也不要崩', () => {
 test('读不存在的文件返回空数组', () => {
   assert.deepEqual(workspaces.readTable('/tmp/definitely-not-here-xyz.json'), []);
 });
+
+test('会话目录名按 DSH 规则转义', () => {
+  assert.equal(
+    workspaces.sessionKey('/Users/katzegott/Desktop/桌宠'),
+    '--Users-katzegott-Desktop-~684C~5BA0--'
+  );
+  assert.equal(workspaces.sessionKey('/Users/me/proj'), '--Users-me-proj--');
+  assert.equal(workspaces.encodeSegment('桌宠'), '~684C~5BA0');
+});
+
+test('inspect：目录能读时给 mtime，非 git 不做多余判断', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-ws-'));
+  const info = await workspaces.inspect(dir, { sessionRoot: path.join(dir, 'nope') });
+  assert.ok(info.mtime > 0);
+  assert.equal(info.isRepo, false);
+  assert.equal(info.sessions, null);
+
+  fs.mkdirSync(path.join(dir, '.git'));
+  const repo = await workspaces.inspect(dir, {});
+  assert.equal(repo.isRepo, true);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('inspect：目录不存在时返回空对象而不是抛错', async () => {
+  const info = await workspaces.inspect('/tmp/definitely-not-here-xyz');
+  assert.equal(info.mtime, 0);
+  assert.equal(info.isRepo, false);
+  assert.equal(info.sessions, null);
+});
