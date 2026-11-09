@@ -64,59 +64,85 @@ window.addEventListener('load', () => {
 });
 
 // -----------------------------------------------------------------------------
-// 状态文案
+// 状态文案（文案库在 copy.js，按时段挑，避免每次打开都一样）
 // -----------------------------------------------------------------------------
-const COPY = {
-  work: {
+const reduceMotion = Boolean(
+  window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+);
+
+function pickCopy(next) {
+  if (window.HALL_COPY && typeof window.HALL_COPY.pick === 'function') {
+    return window.HALL_COPY.pick(next);
+  }
+  // copy.js 没加载时的兜底，保证界面不会空着
+  return {
     pill: '工作中',
     title: '今晚也一起<br />写点东西吧。',
     text: '屏幕亮着，房间很安静。你写，我陪着。',
     bubbleName: '专注模式',
     bubble: '大厅已就位。右边是你的工作台，左边是我。',
-  },
-  eat: {
-    pill: '吃饭中',
-    title: '先吃口饭<br />再继续吧。',
-    text: '白米饭还热着。屏幕暗下来了，正好歇一会儿。',
-    bubbleName: '休息模式',
-    bubble: '我去盛碗饭。你回来的时候，屏幕会先亮一下。',
-  },
-  sleep: {
-    pill: '睡着了',
-    title: '夜深了，<br />我先睡一会儿。',
-    text: '电脑还留着一点余光。你回来的时候，我会醒。',
-    bubbleName: '睡眠模式',
-    bubble: '困了就先睡。工作台给你留着灯。',
-  },
-};
-
-function syncSceneVideo(next) {
-  const layer = {
-    work: document.querySelector('.work-video'),
-    eat: document.querySelector('.eat-video'),
-    sleep: document.querySelector('.sleep-video'),
   };
-  if (!layer.work || !layer.eat || !layer.sleep) return;
+}
 
-  const active = layer[next] ? next : 'work';
+const VIDEO_SELECTORS = {
+  work: '.work-video',
+  eat: '.eat-video',
+  sleep: '.sleep-video',
+};
+const videos = {};
 
-  for (const [key, video] of Object.entries(layer)) {
-    if (key === active) {
-      if (video.paused) {
-        video.currentTime = 0;
-        video.play().catch(() => {});
-      }
-    } else {
-      if (!video.paused) video.pause();
-      video.currentTime = 0;
-    }
+for (const [key, selector] of Object.entries(VIDEO_SELECTORS)) {
+  const el = document.querySelector(selector);
+  if (el) videos[key] = el;
+}
+
+function releaseVideo(video) {
+  if (!video) return;
+  try {
+    video.pause();
+  } catch {
+    /* 页面卸载时 pause 可能抛，忽略 */
+  }
+  if (video.getAttribute('src')) {
+    video.removeAttribute('src');
+    // load() 才会真正断开缓冲、释放解码器；只 removeAttribute 不会
+    video.load();
   }
 }
 
+function playVideo(key) {
+  const video = videos[key];
+  if (!video) return;
+  if (!video.getAttribute('src') && video.dataset.src) {
+    video.src = video.dataset.src;
+    video.load();
+  }
+  if (video.paused) {
+    video.currentTime = 0;
+    const started = video.play();
+    if (started && typeof started.catch === 'function') started.catch(() => {});
+  }
+}
+
+function syncSceneVideo(next) {
+  const active = VIDEO_SELECTORS[next] ? next : 'work';
+  for (const [key, video] of Object.entries(videos)) {
+    if (key === active && !reduceMotion) playVideo(key);
+    else releaseVideo(video);
+  }
+}
+
+let renderedState = '';
+
 function applyState(next) {
-  const c = COPY[next] || COPY.work;
-  document.body.dataset.state = next;
   syncSceneVideo(next);
+
+  // 同状态重复推送（getState + onState）不重挑文案，避免刚打开就换句
+  if (renderedState === next) return;
+  renderedState = next;
+
+  const c = pickCopy(next);
+  document.body.dataset.state = next;
 
   $('state-pill').querySelector('b').textContent = c.pill;
   $('meta-state').textContent = c.pill;
@@ -133,6 +159,27 @@ if (window.hallAPI) {
   window.hallAPI.getState().then((s) => {
     if (s && s.state) applyState(s.state);
   }).catch(() => {});
+}
+
+// 侧栏内提示：答完了、连接失败、复制成功之类，都走这一条
+let toastTimer = null;
+
+function showToast(text, ms = 4200) {
+  const el = $('hall-toast');
+  const label = $('hall-toast-text');
+  if (!el || !label) return;
+  label.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.hidden = true;
+  }, ms);
+}
+
+if (window.hallAPI) {
+  window.hallAPI.onNotify((payload) => {
+    if (payload && payload.text) showToast(payload.text, payload.ms || 4200);
+  });
 }
 
 // -----------------------------------------------------------------------------
@@ -167,8 +214,9 @@ function applyDshStatus(payload) {
 
   if (status === 'error') {
     phTitle.textContent = '连接失败';
-    phDesc.textContent = message || '检查地址后重试';
-    phBtn.textContent = '重新配置';
+    phDesc.textContent = (message || '检查地址后重试')
+      + ' 打开设置里的「连接诊断」可以看到具体原因。';
+    phBtn.textContent = '打开诊断';
     return;
   }
 
@@ -361,6 +409,7 @@ apiKeyInput.addEventListener('keydown', (e) => {
 });
 $('btn-open-key').addEventListener('click', () => {
   settings.hidden = true;
+  document.body.classList.remove('settings-open');
   showOnboard();
 });
 
@@ -383,16 +432,35 @@ if (window.hallAPI) {
 }
 
 // -----------------------------------------------------------------------------
-// 设置面板
+// 设置面板（右侧抽屉）
+// 宽屏：抽屉占右侧，DSH 视图同步缩窄，仍能边看对话边调设置。
+// 窄屏：抽屉全宽，临时隐藏原生层，避免它浮在面板上面。
 // -----------------------------------------------------------------------------
+const narrowQuery = window.matchMedia ? window.matchMedia('(max-width: 1239px)') : null;
+
+// 设置打开着的时候把窗口拖窄/拉宽：抽屉在「全屏」和「右侧」之间切换，
+// 全屏时必须临时藏起 DSH 原生层，否则它会浮在抽屉上面。
+if (narrowQuery && typeof narrowQuery.addEventListener === 'function') {
+  narrowQuery.addEventListener('change', (event) => {
+    if (settings.hidden) return;
+    setDshVisible(!event.matches);
+  });
+}
+
+function setDshVisible(visible) {
+  if (window.hallAPI) window.hallAPI.setDshVisible(Boolean(visible));
+}
+
 function openSettings() {
   urlInput.value = currentUrl;
   autoStartEl.checked = autoStart;
   urlInput.disabled = autoStart;
   settingsMsg.textContent = '';
   settings.hidden = false;
+  document.body.classList.add('settings-open');
+  if (narrowQuery && narrowQuery.matches) setDshVisible(false);
   refreshPersona();
-  if (window.hallAPI) window.hallAPI.setDshVisible(false);
+  refreshDiagnostics();
   setTimeout(() => urlInput.focus(), 30);
 }
 
@@ -402,8 +470,18 @@ autoStartEl.addEventListener('change', () => {
 });
 
 function closeSettings() {
+  if (settings.hidden) return;
   settings.hidden = true;
-  if (window.hallAPI) window.hallAPI.setDshVisible(true);
+  document.body.classList.remove('settings-open');
+  setDshVisible(true);
+}
+
+async function reconnectNow() {
+  if (!window.hallAPI) return;
+  applyDshStatus({ status: 'loading', starting: autoStart, autoStart });
+  await window.hallAPI.reconnect();
+  setTimeout(sendBounds, 60);
+  refreshDiagnostics();
 }
 
 async function saveUrl() {
@@ -436,11 +514,13 @@ async function saveUrl() {
   } else {
     settingsMsg.textContent = (res && res.message) || '保存失败';
     settings.hidden = false;
-    if (window.hallAPI) window.hallAPI.setDshVisible(false);
+    document.body.classList.add('settings-open');
+    if (narrowQuery && narrowQuery.matches) setDshVisible(false);
   }
 }
 
 $('btn-settings').addEventListener('click', openSettings);
+$('btn-settings-close')?.addEventListener('click', closeSettings);
 phBtn.addEventListener('click', openSettings);
 $('btn-cancel').addEventListener('click', closeSettings);
 $('btn-save').addEventListener('click', saveUrl);
@@ -450,6 +530,115 @@ urlInput.addEventListener('keydown', (e) => {
 });
 settings.addEventListener('click', (e) => {
   if (e.target === settings) closeSettings();
+});
+
+// -----------------------------------------------------------------------------
+// 连接诊断
+// -----------------------------------------------------------------------------
+const diagState = $('diag-state');
+const diagGrid = $('diag-grid');
+const diagLog = $('diag-log');
+const dshBinInput = $('dsh-bin');
+let lastDiagnostics = null;
+
+function diagRow(label, value, tone) {
+  const cls = tone === 'bad' ? 'bad' : tone === 'good' ? 'good' : '';
+  return '<div class="diag-row"><span>' + escapeHtml(label) + '</span><b class="' + cls + '">'
+    + escapeHtml(value == null || value === '' ? '—' : String(value)) + '</b></div>';
+}
+
+function renderDiagnostics(data) {
+  if (!data || data.ok === false) {
+    if (diagState) {
+      diagState.textContent = '读不到';
+      diagState.classList.remove('on');
+    }
+    if (diagGrid) {
+      diagGrid.innerHTML = diagRow('原因', (data && data.message) || '主进程没有返回诊断信息', 'bad');
+    }
+    return;
+  }
+
+  lastDiagnostics = data;
+  if (diagState) {
+    diagState.textContent = data.status === 'ready' ? '已连接' : (data.status || '—');
+    diagState.classList.toggle('on', data.status === 'ready');
+  }
+
+  if (diagGrid) {
+    diagGrid.innerHTML = [
+      diagRow('dsh 路径', data.dshBin || '未找到', data.dshBinExists ? 'good' : 'bad'),
+      diagRow('dsh 版本', data.dshVersion || '未知'),
+      diagRow('服务状态', data.status === 'ready' ? '运行中' : (data.status || '—'),
+        data.status === 'ready' ? 'good' : 'bad'),
+      diagRow('端口', data.port || '—'),
+      diagRow('自动启动', data.autoStart ? '开' : '关'),
+      diagRow('重连计数', String(data.restartAttempt || 0)),
+      diagRow('凭证文件', data.hasCredentials ? '已就绪' : '缺失',
+        data.hasCredentials ? 'good' : 'bad'),
+    ].join('');
+  }
+
+  if (dshBinInput && document.activeElement !== dshBinInput) {
+    // 只回填用户手填的值；自动查找到的路径显示在上面的诊断行里
+    dshBinInput.value = data.configuredDshBin || '';
+  }
+  if (diagLog) {
+    diagLog.textContent = data.logTail && data.logTail.length
+      ? data.logTail.join('\n')
+      : '还没有日志。';
+    diagLog.scrollTop = diagLog.scrollHeight;
+  }
+}
+
+async function refreshDiagnostics() {
+  if (!window.hallAPI || !window.hallAPI.diagnostics) return;
+  try {
+    renderDiagnostics(await window.hallAPI.diagnostics());
+  } catch (err) {
+    renderDiagnostics({ ok: false, message: err.message || '读取失败' });
+  }
+}
+
+$('btn-diag-reconnect')?.addEventListener('click', () => reconnectNow());
+
+$('btn-diag-restart')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.restartDsh) return;
+  applyDshStatus({ status: 'loading', starting: autoStart, autoStart });
+  await window.hallAPI.restartDsh();
+  setTimeout(refreshDiagnostics, 700);
+});
+
+$('btn-diag-save-bin')?.addEventListener('click', async () => {
+  if (!window.hallAPI || !window.hallAPI.setDshBin) return;
+  const value = dshBinInput ? dshBinInput.value.trim() : '';
+  const res = await window.hallAPI.setDshBin(value);
+  if (res && res.ok === false) {
+    if (diagState) {
+      diagState.textContent = '路径不可用';
+      diagState.classList.remove('on');
+    }
+    showToast((res && res.message) || '这个路径用不了');
+    return;
+  }
+  showToast(value ? '已切换 dsh 路径，正在重启' : '已恢复自动查找');
+  applyDshStatus({ status: 'loading', starting: autoStart, autoStart });
+  setTimeout(refreshDiagnostics, 900);
+});
+
+$('btn-diag-copy')?.addEventListener('click', async () => {
+  if (!lastDiagnostics) return;
+  const text = lastDiagnostics.text || '';
+  try {
+    if (window.hallAPI && window.hallAPI.copyText) {
+      await window.hallAPI.copyText(text);
+    } else {
+      await navigator.clipboard.writeText(text);
+    }
+    showToast('诊断信息已复制');
+  } catch {
+    showToast('复制失败，可以直接从下方日志里选');
+  }
 });
 
 // -----------------------------------------------------------------------------
@@ -501,12 +690,17 @@ function renderMemory(info) {
     return;
   }
 
-  const items = info.entries.slice(0, 4).map((e) => (
-    '<span class="memory-item">' + escapeHtml(e.at) + ' · ' + escapeHtml(e.kind)
-    + ' · ' + escapeHtml(e.text) + '</span>'
+  const items = info.entries.map((e) => (
+    '<div class="memory-item">'
+    + '<span class="memory-text" title="' + escapeHtml(e.at + ' · ' + e.kind) + '">'
+    + escapeHtml(e.at + ' · ' + e.kind + ' · ' + e.text) + '</span>'
+    + '<button type="button" class="memory-del" data-id="' + escapeHtml(e.id)
+    + '" title="忘掉这条">×</button>'
+    + '</div>'
   )).join('');
 
-  memoryList.innerHTML = '<span class="memory-head">最近 ' + info.count + ' 条</span>' + items;
+  memoryList.innerHTML = '<span class="memory-head">共 ' + info.count
+    + ' 条 · 点 × 忘掉单条</span>' + items;
 }
 
 function shortPath(p) {
@@ -786,6 +980,28 @@ memoryEnabled?.addEventListener('change', async () => {
   }
 });
 
+memoryList?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.memory-del');
+  if (!btn) return;
+  e.preventDefault();
+  if (!window.hallAPI || !window.hallAPI.memoryRemove) return;
+  const id = btn.dataset.id;
+  btn.disabled = true;
+  try {
+    const res = await window.hallAPI.memoryRemove(id);
+    if (!res || res.ok === false) {
+      btn.disabled = false;
+      personaMsg.textContent = (res && res.message) || '删除失败';
+      return;
+    }
+    renderMemory(res.memory);
+    personaSucceeded('已忘掉这一条');
+  } catch (err) {
+    btn.disabled = false;
+    personaMsg.textContent = err.message || '删除失败';
+  }
+});
+
 $('btn-pack-export')?.addEventListener('click', async () => {
   if (!window.hallAPI || !window.hallAPI.exportPack) return;
   try {
@@ -850,7 +1066,11 @@ guideModal?.addEventListener('click', (e) => {
   if (e.target === guideModal) closeGuide();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && guideModal && !guideModal.hidden) closeGuide();
+  if (e.key === 'Escape' && guideModal && !guideModal.hidden) {
+    // 说明弹窗通常叠在设置抽屉上：这一下只关最上层，不要连抽屉一起关
+    e.stopImmediatePropagation();
+    closeGuide();
+  }
 });
 
 $('btn-pack-import')?.addEventListener('click', async () => {
@@ -893,6 +1113,34 @@ $('btn-pack-ok')?.addEventListener('click', async () => {
     personaSucceeded('已导入 · 新增记忆 ' + res.memoryAdded + ' 条');
   } catch (err) {
     personaMsg.textContent = err.message || '导入失败';
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 快捷键：设置 / 重连 / 逐层关闭
+// -----------------------------------------------------------------------------
+document.addEventListener('keydown', (e) => {
+  const meta = e.metaKey || e.ctrlKey;
+
+  if (meta && (e.key === ',' || e.code === 'Comma')) {
+    e.preventDefault();
+    openSettings();
+    return;
+  }
+
+  if (meta && !e.shiftKey && (e.key === 'r' || e.key === 'R')) {
+    // Electron 默认 Cmd+R 会刷新整个大厅，这里改成重连 DSH
+    e.preventDefault();
+    reconnectNow();
+    return;
+  }
+
+  if (e.key !== 'Escape') return;
+  if (guideModal && !guideModal.hidden) return;   // 上一条监听已经处理
+  if (!onboardEl.hidden) return;                  // 首次引导必须走按钮
+  if (!settings.hidden) {
+    e.preventDefault();
+    closeSettings();
   }
 });
 

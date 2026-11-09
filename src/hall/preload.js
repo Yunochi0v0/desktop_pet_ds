@@ -92,6 +92,33 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:memory-sync');
   },
 
+  /** 忘掉单条记忆（按 id） */
+  memoryRemove(id) {
+    return ipcRenderer.invoke('hall:memory-remove', { id: String(id || '') });
+  },
+
+  // ---- 诊断 ----
+
+  /** dsh 路径、版本、端口、最近日志与可复制的诊断文本 */
+  diagnostics() {
+    return ipcRenderer.invoke('hall:diagnostics');
+  },
+
+  /** 手动指定 dsh 可执行文件路径；空串恢复自动查找 */
+  setDshBin(value) {
+    return ipcRenderer.invoke('hall:set-dsh-bin', String(value || ''));
+  },
+
+  /** 停掉当前服务并重新拉起 */
+  restartDsh() {
+    return ipcRenderer.invoke('hall:restart-dsh');
+  },
+
+  /** 通过主进程写系统剪贴板（file:// 下 navigator.clipboard 不一定可用） */
+  copyText(text) {
+    return ipcRenderer.invoke('hall:copy-text', String(text || ''));
+  },
+
   // ---- 人格包 ----
 
   exportPack() {
@@ -143,5 +170,12 @@ contextBridge.exposeInMainWorld('hallAPI', {
     const fn = (_event, payload) => listener(payload);
     ipcRenderer.on('hall:dsh-status', fn);
     return () => ipcRenderer.removeListener('hall:dsh-status', fn);
+  },
+
+  /** 主进程推来的轻提示：答完了、连接异常之类 */
+  onNotify(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:notify', fn);
+    return () => ipcRenderer.removeListener('hall:notify', fn);
   },
 });

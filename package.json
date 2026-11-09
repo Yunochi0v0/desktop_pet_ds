@@ -11,7 +11,8 @@
     "pack": "electron-builder --mac dir",
     "dist": "electron-builder --mac dmg zip --prepackaged \"dist/mac-arm64/Prompt Pet.app\"",
     "pack:win": "electron-builder --win dir --x64",
-    "dist:win": "electron-builder --win nsis portable --x64"
+    "dist:win": "electron-builder --win nsis portable --x64",
+    "test": "node --test test/*.test.js"
   },
   "keywords": [
     "electron",

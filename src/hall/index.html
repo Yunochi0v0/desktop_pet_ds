@@ -25,15 +25,12 @@
 
   <div class="layout">
     <div class="work-scene" id="work-scene">
-      <video class="work-video" autoplay muted loop playsinline preload="auto" poster="assets/work-poster.jpg">
-        <source src="assets/work-loop.mp4" type="video/mp4" />
-      </video>
-      <video class="eat-video" muted loop playsinline preload="auto" poster="assets/eat-poster.jpg">
-        <source src="assets/eat-loop.mp4" type="video/mp4" />
-      </video>
-      <video class="sleep-video" muted loop playsinline preload="auto" poster="assets/sleep-poster.jpg">
-        <source src="assets/sleep-loop.mp4" type="video/mp4" />
-      </video>
+      <video class="work-video" muted loop playsinline preload="none" poster="assets/work-poster.jpg"
+             data-src="assets/work-loop.mp4"></video>
+      <video class="eat-video" muted loop playsinline preload="none" poster="assets/eat-poster.jpg"
+             data-src="assets/eat-loop.mp4"></video>
+      <video class="sleep-video" muted loop playsinline preload="none" poster="assets/sleep-poster.jpg"
+             data-src="assets/sleep-loop.mp4"></video>
     </div>
 
     <section class="hall-side">
@@ -46,6 +43,11 @@
       <div class="bubble" id="bubble">
         <div class="bubble-name"><i></i><span id="bubble-name">专注模式</span></div>
         <p id="bubble-text">大厅已就位。右边是你的工作台，左边是我。</p>
+      </div>
+
+      <div class="hall-toast" id="hall-toast" hidden>
+        <i class="toast-dot"></i>
+        <span id="hall-toast-text"></span>
       </div>
 
       <div class="metas">
@@ -86,6 +88,12 @@
   </div>
 
   <div class="settings" id="settings" hidden>
+    <div class="settings-drawer" role="dialog" aria-label="工作台设置">
+      <div class="settings-head">
+        <span class="settings-eyebrow">HALL · SETTINGS</span>
+        <button class="icon-btn" id="btn-settings-close" title="关闭设置">✕</button>
+      </div>
+      <div class="settings-scroll">
     <div class="settings-card">
       <h2>工作台连接</h2>
       <label class="setting-row">
@@ -177,6 +185,29 @@
 
         <p class="persona-msg" id="persona-msg"></p>
       </div>
+
+      <div class="settings-divider"></div>
+
+      <div class="diag-panel" id="diag-panel">
+        <div class="persona-head">
+          <span class="persona-title">连接诊断</span>
+          <span class="persona-state" id="diag-state">—</span>
+        </div>
+        <div class="diag-grid" id="diag-grid"></div>
+        <label class="diag-path">
+          <span>dsh 路径（留空自动查找）</span>
+          <input id="dsh-bin" type="text" spellcheck="false" placeholder="/usr/local/bin/dsh" />
+        </label>
+        <div class="diag-actions">
+          <button class="ghost" id="btn-diag-reconnect">重新连接</button>
+          <button class="ghost" id="btn-diag-restart">重启服务</button>
+          <button class="ghost" id="btn-diag-save-bin">保存路径</button>
+          <button class="ghost" id="btn-diag-copy">复制诊断</button>
+        </div>
+        <pre class="diag-log" id="diag-log">还没有日志。</pre>
+      </div>
+    </div>
+      </div>
     </div>
   </div>
 
@@ -229,6 +260,7 @@
   </div>
 </div>
 
+<script src="copy.js"></script>
 <script src="renderer.js"></script>
 </body>
 </html>

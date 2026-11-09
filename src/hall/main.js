@@ -23,6 +23,8 @@ const {
   shell,
   dialog,
   powerMonitor,
+  Notification,
+  clipboard,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -36,10 +38,17 @@ const pack = require('./pack');
 const lifecycle = require('./lifecycle');
 const workspaces = require('./workspaces');
 const guide = require('./guide');
+const logger = require('./logger');
+const diagnostics = require('./diagnostics');
 
 const HALL_HTML = path.join(__dirname, 'index.html');
 const HALL_PRELOAD = path.join(__dirname, 'preload.js');
 const DSH_PROBE = path.join(__dirname, 'dsh-probe.js');
+
+// 窗口最小尺寸：720 是 13 寸屏左右分屏的常见宽度，
+// 再往下 DSH 的对话区就不够用了。
+const MIN_HALL_WIDTH = 720;
+const MIN_HALL_HEIGHT = 620;
 
 const WORK_DELAY_MS = 10 * 1000;      // 提交后 10 秒仍在进行 → 工作态
 const WORK_HOLD_MS = 60 * 1000;       // 无新提交 60 秒 → 退出工作态
@@ -132,6 +141,11 @@ let dshIdleTimer = null;
 
 // 真实生成状态（由 dsh-probe 上报）
 let dshBusy = false;
+let busyStartedAt = 0;
+let lastNotifyAt = 0;
+
+// dsh --version 只查一次；换路径时清空
+let dshVersionCache = null;
 
 let state = 'work'; // work | eat | sleep
 let lastSubmitAt = 0;
@@ -742,11 +756,9 @@ function onSubmit() {
   }
 
   clearTimeout(workTimer);
-  workTimer = setTimeout(() => {
-    // 10 秒内有新提交就重来
-    if (Date.now() - lastSubmitAt < WORK_DELAY_MS - 800) return;
-    enterWork();
-  }, WORK_DELAY_MS);
+  // 10 秒内有新提交时，这个定时器会被 clear 并重排；
+  // 走到这里的回调说明确实安静了 10 秒，直接进工作态。
+  workTimer = setTimeout(enterWork, WORK_DELAY_MS);
 }
 
 /**
@@ -760,6 +772,7 @@ function onDshBusy(busy) {
   if (suspended) return;
 
   if (busy) {
+    busyStartedAt = Date.now();
     // 有真实生成信号：等价于一次提交，但保留 10 秒的视觉节奏
     lastSubmitAt = Date.now();
     if (state !== 'work') {
@@ -774,9 +787,46 @@ function onDshBusy(busy) {
     return;
   }
 
-  // 生成结束，从这里开始算空闲
+  // 生成结束：只有持续了 3 秒以上才算「一次真的回答」，
+  // 避免按钮闪一下也弹通知。
+  const busyFor = busyStartedAt ? Date.now() - busyStartedAt : 0;
+  busyStartedAt = 0;
+  notifyDone(busyFor);
+
+  // 从这里开始算空闲
   lastSubmitAt = Date.now();
   if (state === 'work') scheduleIdleExit();
+}
+
+// 答完提醒：窗口没聚焦时才打扰，30 秒内最多一次
+const NOTIFY_MIN_BUSY_MS = 3000;
+const NOTIFY_COOLDOWN_MS = 30 * 1000;
+
+function notifyDone(busyFor) {
+  if (busyFor < NOTIFY_MIN_BUSY_MS) return;
+  if (!hallWindow || hallWindow.isDestroyed()) return;
+  if (hallWindow.isFocused() && hallWindow.isVisible()) return;
+  if (Date.now() - lastNotifyAt < NOTIFY_COOLDOWN_MS) return;
+  lastNotifyAt = Date.now();
+
+  // 窗口内提示始终发：用户可能只是把工作台放在另一块屏幕上
+  send('hall:notify', { text: '答完了，回来看看。', ms: 5000 });
+
+  try {
+    if (!Notification.isSupported()) return;
+    const note = new Notification({
+      title: 'Prompt Pet',
+      body: 'DSH 已经答完了，点这里回到工作台。',
+    });
+    note.on('click', () => {
+      if (!hallWindow || hallWindow.isDestroyed()) return;
+      hallWindow.show();
+      hallWindow.focus();
+    });
+    note.show();
+  } catch (err) {
+    console.warn('[Hall] 系统通知发送失败：' + err.message);
+  }
 }
 
 function scheduleIdleExit(delay = WORK_HOLD_MS) {
@@ -965,13 +1015,13 @@ function createHallWindow() {
     config.windowBounds,
     screen.getAllDisplays(),
     defaultHallBounds(),
-    { minWidth: 1080, minHeight: 700 }
+    { minWidth: MIN_HALL_WIDTH, minHeight: MIN_HALL_HEIGHT }
   );
 
   hallWindow = new BrowserWindow({
     ...bounds,
-    minWidth: 1080,
-    minHeight: 700,
+    minWidth: MIN_HALL_WIDTH,
+    minHeight: MIN_HALL_HEIGHT,
     title: 'Prompt Pet · Hall',
     backgroundColor: '#05070c',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
@@ -989,6 +1039,20 @@ function createHallWindow() {
 
   // 大厅页面不允许被导航走，新窗口一律拒绝
   lockNavigation(hallWindow.webContents);
+
+  // Cmd+R 在 macOS 默认会 reload 整个大厅（菜单加速器，renderer 拦不住）。
+  // 这里改成重连 DSH：用户按这个组合时想要的是「救一下连接」，不是刷新界面。
+  hallWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (!(input.meta || input.control) || input.shift) return;
+    if (String(input.key).toLowerCase() !== 'r') return;
+
+    event.preventDefault();
+    restartAttempt = 0;
+    cancelRestart();
+    if (config.autoStart) ensureDshServer();
+    else createDshView();
+  });
 
   hallWindow.loadFile(HALL_HTML);
 
@@ -1026,8 +1090,9 @@ function createHallWindow() {
   });
 
   hallWindow.on('resize', () => {
-    // renderer 会通过 ResizeObserver 重发 bounds，这里只做兜底
-    setTimeout(applyDshBounds, 30);
+    // renderer 会通过 ResizeObserver 重发 bounds，这里只做兜底。
+    // 延迟拉长到 120ms，避免和 renderer 的 rAF 抢同一帧。
+    setTimeout(applyDshBounds, 120);
     schedulePersistBounds();
   });
 
@@ -1275,6 +1340,91 @@ function registerIpc() {
     return { ok: true };
   });
 
+  // ---- 诊断 ----
+
+  ipcMain.handle('hall:diagnostics', async () => {
+    try {
+      const bin = resolveDshBinary();
+      if (!dshVersionCache || dshVersionCache.bin !== bin) {
+        const version = await diagnostics.readVersion(bin);
+        dshVersionCache = { bin, version };
+      }
+
+      return diagnostics.build({
+        dshBin: bin,
+        configuredDshBin: config.dshBin,
+        dshVersion: dshVersionCache.version,
+        status: dshStatus,
+        message: dshMessage,
+        autoStart: config.autoStart,
+        restartAttempt,
+        dshUrl: config.dshUrl,
+        dshProc: Boolean(dshProc),
+        dshStarting,
+        credentialsFile: credentialsPath(),
+        configFile: configPath(),
+        workspaceDir: resolveWorkspaceDir(),
+        appVersion: appRef ? appRef.getVersion() : '',
+        electronVersion: process.versions.electron,
+      });
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:set-dsh-bin', (_event, raw) => {
+    const value = String(raw || '').trim();
+    if (value) {
+      try {
+        if (!fs.existsSync(value) || !fs.statSync(value).isFile()) {
+          return { ok: false, message: '这个路径不是一个可执行文件' };
+        }
+      } catch (err) {
+        return { ok: false, message: err.message };
+      }
+    }
+
+    config.dshBin = value;
+    saveConfig();
+    dshVersionCache = null;
+
+    if (config.autoStart) {
+      stopDshServer();
+      config.dshUrl = '';
+      pushDshStatus();
+      setTimeout(() => ensureDshServer(), 300);
+    }
+    return { ok: true, dshBin: value };
+  });
+
+  ipcMain.handle('hall:restart-dsh', () => {
+    restartAttempt = 0;
+    cancelRestart();
+    dshVersionCache = null;
+    stopDshServer();
+    config.dshUrl = '';
+    pushDshStatus();
+
+    if (config.autoStart) {
+      setTimeout(() => ensureDshServer(), 200);
+    } else if (config.manualDshUrl) {
+      setTimeout(() => {
+        config.dshUrl = config.manualDshUrl;
+        createDshView();
+      }, 200);
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('hall:copy-text', (_event, text) => {
+    try {
+      clipboard.writeText(String(text || ''));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
   ipcMain.on('hall:close', () => close());
   ipcMain.on('hall:set-dsh-visible', (_event, visible) => {
     dshViewHidden = !visible;
@@ -1439,6 +1589,17 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle('hall:memory-remove', (_event, payload) => {
+    try {
+      const id = payload && typeof payload.id === 'string' ? payload.id : '';
+      const res = memory.removeEntry(resolveWorkspaceDir(), id);
+      if (!res.ok) return { ok: false, message: res.message };
+      return { ok: true, removed: res.removed, memory: res.memory };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
   // ---- 人格包：导出 / 导入 ----
 
   ipcMain.handle('hall:pack-export', async () => {
@@ -1532,6 +1693,8 @@ function locateGuide() {
 function init(opts) {
   appRef = opts.app;
   getPetWindow = opts.getPetWindow || (() => null);
+  // 先接管 console，后面的配置读取、DSH 启动日志才能落盘
+  logger.init(appRef.getPath('userData'));
   loadConfig();
   registerIpc();
 

@@ -202,6 +202,52 @@ function append(wsDir, line) {
   return sync(wsDir);
 }
 
+/**
+ * 忘掉单条记忆。
+ *
+ * log 里除了条目还可能有注释和空行，只删「解析出的 id 与目标一致」的那一行，
+ * 其余原样保留；删完重新 sync，AGENTS 里的摘要块会一起更新。
+ */
+function removeEntry(wsDir, id) {
+  const target = String(id || '').trim();
+  if (!target) return { ok: false, message: '没有指定条目' };
+
+  const file = logPath(wsDir);
+  let raw = '';
+  try {
+    raw = persona.readText(file);
+  } catch {
+    raw = '';
+  }
+  if (!raw) return { ok: false, message: '还没有记忆' };
+
+  const kept = [];
+  let removed = 0;
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      kept.push(line);
+      continue;
+    }
+    const parsed = parseEntries(trimmed);
+    if (parsed.length && idOf(parsed[0]) === target) {
+      removed += 1;
+      continue;
+    }
+    kept.push(line);
+  }
+
+  if (!removed) return { ok: false, message: '这条已经不在日志里了' };
+
+  // 去掉末尾多余空行，避免每次删完文件多长一截
+  while (kept.length && !kept[kept.length - 1].trim()) kept.pop();
+  persona.writeAtomic(file, `${kept.join('\n')}\n`);
+  sync(wsDir);
+
+  return { ok: true, removed, memory: status(wsDir) };
+}
+
 function status(wsDir) {
   const cfg = persona.readConfig(wsDir);
   const entries = readEntries(wsDir);
@@ -241,5 +287,6 @@ module.exports = {
   disable,
   clear,
   append,
+  removeEntry,
   status,
 };

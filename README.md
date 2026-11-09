@@ -111,6 +111,9 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 | 人格包 | 导出 `.petpack.json`，换机器或换工作区时导入；只带人格和记忆，不带开关 |
 | 多工作区 | 读 DSH 的工作区注册表，一眼看清人格落在哪个文件夹 |
 | 内置说明 | 「使用说明」直接读仓库里的 Markdown，弹窗里看，改文档不用改代码 |
+| 分屏 / 窄窗口 | 窗口最小 720 宽；1240 以下自动收起键盘面、推近镜头，13 寸屏左右分屏也能用 |
+| 连接诊断 | 设置里显示 dsh 路径、版本、端口、凭证与最近日志，可重连 / 重启 / 手动指定路径 |
+| 答完提醒 | 工作台失焦时 DSH 答完会冒泡提醒，点击回到工作台 |
 
 ### 彩蛋
 
@@ -201,6 +204,8 @@ dsh web --no-open --port 0
 
 如果你的 DSH 装在别处，或者想连一个已经在跑的服务，可以在设置里手填地址。
 
+连不上时不用猜：设置拉到最下面有「连接诊断」，能看到 dsh 路径、版本、端口、凭证是否存在和最近 60 行日志，也可以直接重连、重启服务，或手动指定 dsh 路径。
+
 ### 人格：写进你正在用的那个文件夹
 
 开启后，人格会以一段带标记的块写进当前工作区的 `AGENTS.md`：
@@ -230,7 +235,7 @@ dsh web --no-open --port 0
 
 落点是工作区下的 `.pet/memory.log`。人格换文件时，记忆块会跟着搬；人格关掉，记忆也一起撤走——不会在 `AGENTS.md` 里留下孤儿块。
 
-面板里能看到最近几条，也可以单条遗忘。
+面板里能看到全部条目（列表可滚动），点每条右侧的 `×` 可以单条遗忘；删完会同步更新 `AGENTS.md` 里的摘要块。
 
 ### 迁移：一个文件就够
 
@@ -321,8 +326,12 @@ prompt-pet/
 │       ├── workspaces.js # DSH 工作区注册表
 │       ├── lifecycle.js # 重连退避、窗口位置、空闲停止
 │       ├── dsh-probe.js # 观察「提交 / 生成中」
+│       ├── copy.js      # 台词库：按时段挑状态文案
+│       ├── logger.js    # 本地日志：脱敏、轮转、诊断用
+│       ├── diagnostics.js # 连接诊断：版本、端口、可复制文本
 │       ├── dsh-login.js # 账号授权
 │       └── credentials.js # 读取 / 写入 DSH 凭证
+├── test/                # node:test：lifecycle / workspaces / memory / diagnostics
 ├── docs/
 │   ├── images/          # README 截图
 │   ├── PROJECT_SCOPE.md # DEFINE 阶段：要做什么、不做什么
@@ -346,7 +355,7 @@ prompt-pet/
 | 全屏透明窗口 + CSS 定位 | 比「小窗口跟随鼠标」简单得多，也给气泡留足空间 |
 | `setIgnoreMouseEvents(true, { forward: true })` | 官方穿透方案，且穿透时仍能收到 `mousemove`，才能实现"靠近才接管" |
 | 动画分层 | `#pet` 只管 `translate3d` 定位、`.pet-core` 管呼吸与冲击、`#pet-duang` 管点击缩放——三者分开，谁也不覆盖谁 |
-| 嵌 DSH 用 `WebContentsView` | 原生层能把第三方网页精确铺在右侧，也不受大厅页面 CSP 限制；代价是会盖住 HTML，打开设置面板时必须显式 `setVisible(false)` |
+| 嵌 DSH 用 `WebContentsView` | 原生层能把第三方网页精确铺在右侧，也不受大厅页面 CSP 限制；代价是会盖住 HTML，所以设置改成右侧抽屉、DSH 同步缩窄，两者不重叠；窄屏才临时 `setVisible(false)` |
 | 一次性 token 只放内存 | 每次 `dsh web` 启动的地址都不同，写盘既没意义，又会把凭证留在磁盘上 |
 | preload + contextBridge | `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，两侧渲染进程都碰不到 Node；导航锁死在允许的源内 |
 

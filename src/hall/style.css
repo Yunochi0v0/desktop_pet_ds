@@ -7,6 +7,10 @@
   --a1: #5eead4;
   --a2: #38bdf8;
   --panel: rgba(9, 14, 22, 0.72);
+  /* 左侧栏宽度：断点和设置抽屉都只改这一个值，避免多处硬编码 */
+  --side-w: 42%;
+  --drawer-w: 440px;
+  --laptop-max: 750px;
 }
 
 html, body { width: 100%; height: 100%; overflow: hidden; background: #05070c; }
@@ -82,12 +86,18 @@ body[data-state="sleep"] .state-pill i { background: #a78bfa; box-shadow: 0 0 8p
 
 /* ---------- 主体 ---------- */
 .layout {
-  position: absolute; left: 0; right: 0; top: 48px; bottom: 0;
+  position: absolute; left: 0; top: 48px; bottom: 0;
+  right: 0;
   display: flex;
+  /* 抽屉打开时整体让出右侧，DSH 原生视图跟着缩窄而不是被盖住 */
+  transition: none;
 }
+body.settings-open .layout { right: var(--drawer-w); }
 
 .hall-side {
-  position: relative; width: 48%; min-width: 440px;
+  position: relative;
+  flex: 0 0 var(--side-w);
+  width: var(--side-w); min-width: 0;
   padding: 28px 20px 26px 44px;
   display: flex; flex-direction: column;
   z-index: 1;
@@ -126,7 +136,7 @@ body[data-state="sleep"] .state-pill i { background: #a78bfa; box-shadow: 0 0 8p
 .work-scene {
   position: absolute;
   left: 0; top: 0;
-  width: 48%; min-width: 440px; height: 100%;
+  width: var(--side-w); height: 100%;
   z-index: 0;
   overflow: hidden;
   background: #070b12;
@@ -178,6 +188,34 @@ body[data-state="sleep"] .sleep-video { opacity: 1; }
   pointer-events: none;
 }
 
+/* 侧栏内提示：只占侧栏宽度，永远不会伸到 DSH 原生层上面 */
+.hall-toast {
+  position: absolute; left: 44px; right: 24px; bottom: 96px;
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 10px 12px;
+  background: rgba(10, 16, 26, 0.86);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  backdrop-filter: blur(18px) saturate(1.1);
+  box-shadow: 0 18px 40px -22px rgba(0, 0, 0, 0.9);
+  font-size: 11px; line-height: 1.65; color: #cfe0ef;
+  z-index: 6;
+  animation: toast-in 0.2s ease-out;
+}
+.toast-dot {
+  flex: 0 0 auto; width: 5px; height: 5px; margin-top: 6px;
+  border-radius: 50%; background: var(--a1); box-shadow: 0 0 8px var(--a1);
+  animation: toast-pulse 1.8s ease-in-out infinite;
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
 .metas { display: flex; gap: 8px; margin-top: auto; margin-bottom: 14px; }
 .meta {
   flex: 1; background: rgba(10, 16, 26, 0.5); border: 1px solid var(--line);
@@ -213,8 +251,12 @@ body[data-state="sleep"] .meta .dot { background: #a78bfa; box-shadow: 0 0 7px #
 
 .laptop {
   position: relative;
-  width: 100%;
-  max-width: 750px;
+  /* 不再只按宽度算：高度不够时整机一起缩，避免屏幕被压成一张邮票 */
+  width: min(100%, var(--laptop-max), calc((100vh - 260px) * 1.505));
+  max-width: 100%;
+  /* deck 是 absolute，不参与 .laptop 的盒高；用 margin 把它的空间算进居中，
+     否则整机会被垂直居中后把键盘面推到窗口下沿之外 */
+  margin-bottom: 150px;
 }
 
 /* 屏幕盖：铝合金外壳，正面开一块黑玻璃 */
@@ -246,11 +288,12 @@ body[data-state="eat"] .screen-glow { opacity: 0.55; }
 /* 黑玻璃屏框：四周极窄，底部留出铝合金下巴 */
 .bezel {
   position: absolute;
-  top: 4px; left: 4px; right: 4px; bottom: 26px;
+  top: 4px; left: 4px; right: 4px; bottom: 24px;
   z-index: 1;
   background: linear-gradient(160deg, #1d2128 0%, #0d1015 44%, #05070a 100%);
   border-radius: 16px 16px 3px 3px;
-  padding: 15px 13px;
+  /* 边框收窄一点：同样的外壳，屏幕多出 6×8px 可用面积 */
+  padding: 11px 10px;
   overflow: hidden;
   box-shadow:
     inset 0 0 0 1px rgba(0, 0, 0, 0.95),
@@ -371,19 +414,43 @@ body[data-state="eat"] .screen-glow { opacity: 0.55; }
 body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
-/* ---------- 设置面板 ---------- */
+/* ---------- 设置面板（右侧抽屉，不再盖住 DSH） ---------- */
 .settings {
-  position: absolute; inset: 0; z-index: 40;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(2, 4, 8, 0.58);
-  backdrop-filter: blur(8px);
+  position: absolute; top: 48px; right: 0; bottom: 0;
+  width: var(--drawer-w); z-index: 40;
+  display: flex;
 }
+.settings-drawer {
+  display: flex; flex-direction: column;
+  width: 100%; height: 100%;
+  background: linear-gradient(180deg, rgba(13, 20, 31, 0.985), rgba(8, 13, 21, 0.995));
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: -30px 0 70px -30px rgba(0, 0, 0, 0.9);
+  animation: drawer-in 0.18s ease-out;
+}
+@keyframes drawer-in {
+  from { transform: translateX(16px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.settings-head {
+  flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: space-between;
+  height: 44px; padding: 0 12px 0 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.settings-eyebrow {
+  font-size: 9px; font-weight: 700; letter-spacing: 0.24em;
+  color: var(--a1); opacity: 0.72;
+}
+.settings-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.settings-scroll::-webkit-scrollbar { width: 8px; }
+.settings-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 6px; }
 .settings-card {
-  width: min(460px, 88vw);
-  background: rgba(11, 17, 27, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 16px; padding: 22px;
-  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.9);
+  width: auto; max-width: 560px; margin: 0 auto;
+  background: none;
+  border: 0; border-radius: 0;
+  box-shadow: none;
+  padding: 18px 22px 34px;
 }
 .settings-card h2 { font-size: 15px; font-weight: 620; }
 .settings-card p { margin-top: 8px; font-size: 11px; line-height: 1.75; color: #93a3ba; }
@@ -541,9 +608,27 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.02);
   font-size: 10px; line-height: 1.9; color: #7f93ad;
+  max-height: 190px; overflow-y: auto; overscroll-behavior: contain;
 }
 .memory-head { display: block; margin-bottom: 3px; color: #5c7189; letter-spacing: 0.3px; }
-.memory-item { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.memory-item {
+  display: flex; align-items: flex-start; gap: 6px;
+  padding: 1px 0;
+}
+.memory-text {
+  flex: 1 1 auto; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.memory-del {
+  flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 4px; background: transparent;
+  color: #6d8199; font-size: 12px; line-height: 1; cursor: pointer;
+  opacity: 0; transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+.memory-item:hover .memory-del { opacity: 1; }
+.memory-del:hover { background: rgba(252, 165, 165, 0.14); color: #fca5a5; }
+.memory-del:disabled { opacity: 0.4; cursor: default; }
 .memory-empty { color: #5c7189; }
 
 .persona-migrate {
@@ -585,6 +670,52 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
   font-size: 10px; color: #fca5a5;
 }
 .persona-msg.ok { color: var(--a1); }
+
+/* ---------- 连接诊断 ---------- */
+.diag-grid { display: flex; flex-direction: column; gap: 5px; margin: 8px 0 10px; }
+.diag-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  font-size: 10px; line-height: 1.6; color: #7f90a8;
+}
+.diag-row b {
+  font-weight: 600; color: #c7d7ea; text-align: right;
+  overflow-wrap: anywhere;
+}
+.diag-row b.bad { color: #fca5a5; }
+.diag-row b.good { color: var(--a1); }
+.diag-path { display: block; margin-top: 10px; }
+.diag-path > span {
+  display: block; margin-bottom: 5px;
+  font-size: 9.5px; color: #6d8199;
+}
+.diag-path input {
+  width: 100%; height: 32px; padding: 0 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px; color: var(--txt);
+  font: inherit; font-size: 10.5px; outline: none;
+  user-select: text;
+}
+.diag-path input:focus { border-color: rgba(94, 234, 212, 0.45); }
+.diag-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.diag-actions button {
+  font: inherit; font-size: 10px; padding: 6px 10px;
+  border-radius: 7px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04); color: #b9c8dd;
+}
+.diag-actions button:hover { border-color: rgba(94, 234, 212, 0.4); color: #e8eef8; }
+.diag-log {
+  margin-top: 10px; max-height: 150px; overflow: auto;
+  padding: 9px 10px;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px; line-height: 1.65; color: #7f93ad;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: text;
+}
 
 /* 首次引导 */
 .onboard {
@@ -789,3 +920,59 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
 .guide-loading, .guide-error { margin: 26px 0 0; font-size: 11.5px; }
 .guide-loading { color: #6f8399; }
 .guide-error { color: #fca5a5; }
+
+/* =============================================================================
+   响应式：分屏 / 小窗口
+   断点只改 --side-w 和外壳档位，DSH 的 bounds 由 ResizeObserver 自动跟随。
+   ============================================================================= */
+/* 1240 以上才有并排抽屉的余量：侧栏收窄，DSH 仍留出足够宽度 */
+@media (min-width: 1240px) {
+  body.settings-open { --side-w: 360px; --drawer-w: 400px; }
+}
+
+@media (max-width: 1239px) {
+  :root { --side-w: 360px; --laptop-max: 1000px; }
+  /* 中等宽度下再挤一列会把 DSH 压成一条，抽屉改为覆盖式 */
+  .settings { width: 100%; }
+  body.settings-open .layout { right: 0; }
+  .settings-drawer { background: #0a1019; }
+  .hall-side { padding: 24px 18px 22px 36px; }
+  .hall-side h1 { font-size: clamp(22px, 2.2vw, 28px); }
+  /* 窄一点就把键盘面收进画面外：同一台电脑，镜头推近 */
+  .deck { display: none; }
+  .hinge { bottom: -9px; }
+  .laptop {
+    width: min(100%, var(--laptop-max), calc((100vh - 116px) * 1.5));
+    margin-bottom: 0;
+  }
+  .monitor-area { padding: 22px 24px 20px 10px; }
+}
+
+@media (max-width: 999px) {
+  :root { --side-w: 208px; }
+  .hall-side { padding: 18px 12px 16px 24px; }
+  .hall-side h1 {
+    font-size: 17px; line-height: 1.42; margin-top: 8px;
+    text-shadow: 0 6px 22px rgba(0, 0, 0, 0.7);
+  }
+  .hall-side p, .eyebrow { display: none; }
+  .metas { gap: 6px; margin-bottom: 10px; }
+  .meta { padding: 8px 9px; border-radius: 9px; }
+  .meta .k { font-size: 7px; letter-spacing: 0.14em; }
+  .meta .v { font-size: 13px; margin-top: 2px; }
+  .back-btn { font-size: 9.5px; padding: 6px 9px; }
+  .monitor-area { padding: 18px 16px 16px 6px; }
+  .bubble { display: none; }
+  .hall-toast { left: 24px; right: 10px; bottom: 78px; font-size: 10px; }
+  .titlebar { padding-left: 78px; gap: 6px; }
+  .brand .name { display: none; }
+  .state-pill { padding: 5px 9px; font-size: 9.5px; }
+
+  /* 全屏抽屉：DSH 原生层由 renderer 临时隐藏，否则会浮在抽屉上面 */
+  .settings-card { padding: 16px 18px 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-drawer, .hall-toast, .toast-dot { animation: none; }
+  .work-video, .eat-video, .sleep-video { transition: none; }
+}
