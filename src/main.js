@@ -39,6 +39,7 @@ const {
   globalShortcut,
   powerSaveBlocker,
   powerMonitor, // [AI-GEN] Phase 5：锁屏 / 休眠感知
+  Notification, // [AI-GEN] Phase 5.1：窗口不可见时的提醒兜底
   shell, // [AI-GEN] Phase 4：系统回收箱 / 打开网页
 } = require('electron');
 const path = require('node:path');
@@ -48,6 +49,11 @@ const { spawn } = require('node:child_process'); // [AI-GEN] Phase 4：打开 Ma
 // [HALL] 工作台大厅：独立窗口 + DSH WebContentsView + 状态机。
 //        放在独立模块里，避免把 1800 行的桌宠主进程继续撑大。
 const hall = require('./hall/main');
+const {
+  ReminderScheduler,
+  parse: parseReminder,
+  formatClock,
+} = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
 
 // -----------------------------------------------------------------------------
 // 打包相关：应用名与 PATH
@@ -1821,6 +1827,140 @@ ipcMain.handle('pet:autostart-set', (event, on) => {
 });
 
 // -----------------------------------------------------------------------------
+// Phase 5.1：延时提醒
+//
+// 调度放在主进程，理由写在 src/reminder.js 顶部：渲染进程后台会被节流，
+// 锁屏回来会把积压的定时器一次性补发。
+// 这里只负责三件事：解析用户这句话、记进调度器、到点把桌宠叫出来。
+// -----------------------------------------------------------------------------
+let reminders = null;
+
+function initReminders() {
+  if (reminders) return reminders;
+
+  reminders = new ReminderScheduler({
+    file: path.join(app.getPath('userData'), 'reminders.json'),
+    onFire: (items) => pushReminderFired(items),
+  });
+
+  const loaded = reminders.load();
+  if (loaded.loaded || (loaded.fired && loaded.fired.length)) {
+    console.log(
+      '[PromptPet] 提醒已恢复：待触发 ' + loaded.loaded + ' 条' +
+        (loaded.fired && loaded.fired.length ? '，过期补发 ' + loaded.fired.length + ' 条' : '')
+    );
+  }
+  return reminders;
+}
+
+/** 到点：把桌宠叫出来 + 推给渲染进程；窗口不可见时再补一条系统通知 */
+function pushReminderFired(items) {
+  if (!Array.isArray(items) || !items.length) return;
+
+  const win = mainWindow;
+  const alive = win && !win.isDestroyed() && !win.webContents.isDestroyed();
+  const visible = alive && win.isVisible();
+
+  // 工作台打开时桌宠是隐藏的，提醒该把她叫出来（不抢焦点）
+  if (alive && !visible) {
+    try {
+      win.showInactive();
+    } catch (err) {
+      console.warn('[PromptPet] 提醒时无法显示窗口：' + err.message);
+    }
+  }
+
+  if (alive) {
+    win.webContents.send('pet:reminder', { items });
+  }
+
+  // 窗口本来不可见：说明用户可能在全屏应用里，系统通知兜一层底
+  if (!visible) {
+    try {
+      if (Notification.isSupported()) {
+        const body = items.map((it) => it.text).join('；');
+        new Notification({ title: 'Prompt Pet 提醒', body }).show();
+      }
+    } catch (err) {
+      console.warn('[PromptPet] 系统通知失败：' + err.message);
+    }
+  }
+}
+
+function reminderListReply() {
+  const items = reminders.list();
+  if (!items.length) return '没有提醒，桌面很干净。';
+  const now = Date.now();
+  const lines = items.map((it, i) => (i + 1) + '. ' + formatClock(it.dueAt, now) + ' · ' + it.text);
+  return '现在有 ' + items.length + ' 个提醒：\n' + lines.join('\n');
+}
+
+/**
+ * 一句话进：解析 → 执行 → 回一句人话。
+ * 渲染进程只在「句子里含提醒线索」时调用，普通聊天不会走到这里。
+ */
+function handleReminderTry(rawText) {
+  initReminders();
+
+  const parsed = parseReminder(String(rawText == null ? '' : rawText), Date.now());
+
+  if (parsed.kind === 'none') return { matched: false, reply: '' };
+  if (parsed.kind === 'ask') return { matched: true, reply: parsed.reply };
+
+  if (parsed.kind === 'list') {
+    return { matched: true, reply: reminderListReply() };
+  }
+
+  if (parsed.kind === 'cancel-all') {
+    const count = reminders.cancelAll();
+    return { matched: true, reply: count ? '清空了，' + count + ' 条。' : '本来就没有提醒。' };
+  }
+
+  if (parsed.kind === 'cancel') {
+    const res = reminders.cancel(parsed.token);
+    if (res.ok) return { matched: true, reply: '删了：「' + res.item.text + '」。' };
+    if (res.code === 'empty') return { matched: true, reply: '本来就没有提醒。' };
+    if (res.code === 'ambiguous') {
+      return { matched: true, reply: '要取消哪一个？\n' + reminderListReply() };
+    }
+    return {
+      matched: true,
+      reply: parsed.token == null ? '没找到这条提醒。' : '第 ' + parsed.token + ' 个不存在。',
+    };
+  }
+
+  if (parsed.kind === 'add') {
+    const res = reminders.add(parsed.text, parsed.dueAt);
+    if (res.ok) {
+      const when = parsed.mode === 'clock' ? parsed.human : parsed.human + '后';
+      return { matched: true, reply: '行，' + when + '提醒你「' + parsed.text + '」。' };
+    }
+    if (res.code === 'too-soon') return { matched: true, reply: '至少 10 秒，太短的我来不及。' };
+    if (res.code === 'too-far') return { matched: true, reply: '最多记 7 天，再远的我记不住。' };
+    if (res.code === 'full') return { matched: true, reply: '手里已经有 20 个提醒了，先取消一个吧。' };
+    return { matched: true, reply: '这个提醒没记上，换个说法？' };
+  }
+
+  return { matched: false, reply: '' };
+}
+
+ipcMain.handle('pet:reminder-try', (event, text) => {
+  if (!isTrustedSender(event)) return { matched: false, reply: '' };
+  try {
+    return handleReminderTry(text);
+  } catch (err) {
+    console.warn('[PromptPet] 提醒处理失败：' + err.message);
+    return { matched: true, reply: '提醒这块出了点问题，再试一次？' };
+  }
+});
+
+ipcMain.handle('pet:reminder-list', (event) => {
+  if (!isTrustedSender(event)) return [];
+  initReminders();
+  return reminders.list();
+});
+
+// -----------------------------------------------------------------------------
 // Phase 5：系统电源事件
 //
 // 桌宠自己的睡眠是「60 秒没交互」推断出来的，但锁屏、合盖、系统休眠这些
@@ -1845,7 +1985,12 @@ function bindPowerEvents() {
   powerMonitor.on('lock-screen', () => pushPowerEvent('lock'));
   powerMonitor.on('unlock-screen', () => pushPowerEvent('unlock'));
   powerMonitor.on('suspend', () => pushPowerEvent('suspend'));
-  powerMonitor.on('resume', () => pushPowerEvent('resume'));
+  powerMonitor.on('resume', () => {
+    pushPowerEvent('resume');
+    // 休眠期间 setTimeout 是停的，醒来先把已过期的提醒补发掉，
+    // 不等系统慢慢把积压的定时器排到队首
+    if (reminders) reminders.scheduleAll();
+  });
 }
 
 // -----------------------------------------------------------------------------
@@ -2103,6 +2248,7 @@ if (!gotSingleInstanceLock) {
 
     createWindow();
     bindPowerEvents();
+    initReminders(); // 窗口建好之后再读存档：过期项要能 showInactive 出来
     hall.init({ app, getPetWindow: () => mainWindow });
     // 调试：PET_HALL_AUTO=1 启动后自动打开大厅，方便验证
     if (process.env.PET_HALL_AUTO) {

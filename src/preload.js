@@ -281,6 +281,41 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   // ---------------------------------------------------------------------------
+  // Phase 5.1：延时提醒
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 试着把一句话当提醒指令处理。
+   * 解析和执行都在主进程，渲染进程只负责「值不值得问一句」。
+   * @param {string} text
+   * @returns {Promise<{matched: boolean, reply: string}>}
+   */
+  reminderTry(text) {
+    return ipcRenderer.invoke('pet:reminder-try', String(text == null ? '' : text));
+  },
+
+  /**
+   * 当前未触发的提醒，按时间升序。
+   * @returns {Promise<Array<{id: string, text: string, dueAt: number, createdAt: number}>>}
+   */
+  reminderList() {
+    return ipcRenderer.invoke('pet:reminder-list');
+  },
+
+  /**
+   * 到点提醒：主进程已经把她叫出来了，这里只管说话。
+   * @param {(payload: {items: Array<{id: string, text: string, dueAt: number}>}) => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onReminderFired(handler) {
+    const listener = (_event, payload) => {
+      if (typeof handler === 'function') handler(payload);
+    };
+    ipcRenderer.on('pet:reminder', listener);
+    return () => ipcRenderer.removeListener('pet:reminder', listener);
+  },
+
+  // ---------------------------------------------------------------------------
   // Phase 3.21：剪贴板监听
   //   开关在主进程（它才拿得到系统剪贴板），渲染进程只说「开 / 关」。
   //   命中时主进程推一条 { kind, text, at }，渲染进程决定说什么。

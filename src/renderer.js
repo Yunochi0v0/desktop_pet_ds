@@ -326,6 +326,13 @@ const POS_SAVE_DEBOUNCE_MS = 400;
 /** Phase 5：锁屏作息开关（关掉后锁屏不再影响桌宠） */
 const POWER_AWARE_KEY = 'pet_power_aware';
 
+/**
+ * Phase 5.1：提醒线索。
+ * 只是「值不值得问主进程一句」的粗筛 —— 真正的解析在 src/reminder.js，
+ * 普通聊天一个正则 test 就过，不会多一次 IPC。
+ */
+const REMIND_HINT_RE = /(?:提醒|叫我|记得|通知我)/;
+
 // -----------------------------------------------------------------------------
 // Phase 3：接口与文案常量（集中放这里，方便以后改）
 // -----------------------------------------------------------------------------
@@ -1804,6 +1811,7 @@ async function init() {
   bindSystemSettings();
   bindSystemEvents();
   loadAutostartState();
+  bindReminderEvents();
 
   // 7.9) Phase 3.24：恢复待办 + 绑定面板事件。
   //      面板保持收起；数据从 localStorage 读回来即可（重启不丢）。
@@ -2561,6 +2569,61 @@ function bindSystemSettings() {
       if (!state.powerAware) state.systemLocked = false;
     });
   }
+}
+
+// =============================================================================
+// Phase 5.1：延时提醒（渲染侧）
+//
+// 主进程负责计时和存档，这里只在到点时把话说明白，并给一个不吵的视觉提示。
+// =============================================================================
+
+/** 念出来之前把 Markdown 符号去掉，别把「1.」「**」也念了 */
+function plainForSpeech(text) {
+  return String(text == null ? '' : text)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*_`~|]+/g, ' ')
+    .replace(/^\s*\d+[.)、]\s*/gm, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
+function onReminderFired(payload) {
+  const items = (payload && payload.items) || [];
+  if (!items.length) return;
+
+  wakeUp();
+  markActive();
+
+  const text =
+    items.length === 1
+      ? '提醒你：' + items[0].text
+      : '有 ' + items.length + ' 件事到点了：\n' +
+        items.map((it, i) => i + 1 + '. ' + it.text).join('\n');
+
+  // 用户可能在设置页 / 钱包页。提醒是他自己约的，切回聊天不算打扰。
+  if (state.panel !== 'chat') setPanel('chat');
+
+  openBubblePassive();
+  appendMessage('roast', text, { plain: true });
+  scheduleRoastClose();
+
+  if (readSpeechOn()) {
+    speakText(plainForSpeech('提醒你：' + items.map((it) => it.text).join('，')));
+  }
+
+  // 抖一下。用独立的 scale 属性：transform 归定位逻辑，动画碰它会打架。
+  if (pet) {
+    pet.classList.remove('is-alert');
+    void pet.offsetWidth; // 强制回流，连续两次提醒也能重新播放
+    pet.classList.add('is-alert');
+    setTimeout(() => pet && pet.classList.remove('is-alert'), 1200);
+  }
+}
+
+function bindReminderEvents() {
+  if (!api || typeof api.onReminderFired !== 'function') return;
+  api.onReminderFired((payload) => onReminderFired(payload));
 }
 
 // =============================================================================
@@ -8311,6 +8374,25 @@ async function onSend() {
     state.sending = false;
     updateSendState();
   };
+
+  // [AI-GEN] Phase 5.1：延时提醒优先于聊天。
+  //   ① 同样在「有没有 API key」之前：设提醒不该先要 key；
+  //   ② 只有句子里出现提醒线索才问主进程，普通聊天不多一次往返；
+  //   ③ 命中后直接 return，不写 state.history，聊天记忆不被提醒污染。
+  if (REMIND_HINT_RE.test(text) && api && typeof api.reminderTry === 'function') {
+    try {
+      const reminder = await api.reminderTry(text);
+      if (reminder && reminder.matched) {
+        appendMessage('assistant', reminder.reply || '记下了。');
+        if (readSpeechOn()) speakText(plainForSpeech(reminder.reply));
+        releaseSendLock();
+        setTag(TAG_HINT);
+        return;
+      }
+    } catch (err) {
+      console.warn('[PromptPet] 提醒解析失败：', err);
+    }
+  }
 
   // [AI-GEN] Phase 4：本地系统指令优先拦截。
   //   ① 必须在「有没有 API key」之前 —— 打开计算器不该先要饭卡；
