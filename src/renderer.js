@@ -132,6 +132,11 @@ const speechSelect = document.getElementById('speech-select');
 const speechStatus = document.getElementById('speech-status');
 const clipSelect = document.getElementById('clip-select');
 
+// Phase 5 新增：开机自启 / 锁屏作息
+const autostartSelect = document.getElementById('autostart-select');
+const autostartNote = document.getElementById('autostart-note');
+const powerSelect = document.getElementById('power-select');
+
 // Phase 3.18 新增：番茄钟倒计时胶囊 + 右键菜单
 const pomoChip = document.getElementById('pomo-chip');
 const pomoChipText = document.getElementById('pomo-chip-text');
@@ -309,6 +314,17 @@ const BUBBLE_FALLBACK = { w: 300, h: 150 };
 const BUBBLE_EXPANDED_KEY = 'pet_bubble_expanded';
 const BUBBLE_EXPANDED_W = 'min(440px, calc(100vw - 24px))';
 const BUBBLE_EXPANDED_H = 'min(86vh, 760px)';
+
+/**
+ * Phase 5：位置记忆。
+ * 存的是「窗口内坐标 + 当时的视口尺寸」，读回时按比例换算再 clamp。
+ * 存比例而不是绝对坐标，是为了换分辨率 / 改窗口尺寸之后不会跑到屏幕外。
+ */
+const PET_POS_KEY = 'pet_pos';
+const POS_SAVE_DEBOUNCE_MS = 400;
+
+/** Phase 5：锁屏作息开关（关掉后锁屏不再影响桌宠） */
+const POWER_AWARE_KEY = 'pet_power_aware';
 
 // -----------------------------------------------------------------------------
 // Phase 3：接口与文案常量（集中放这里，方便以后改）
@@ -1440,6 +1456,12 @@ const state = {
   faceSrc: '', // 当前真正写进 <img> 的地址（判重用，避免同图重复解码）
   imageSeq: 0, // 换图序号：解码慢的旧请求不许盖掉新表情
   sleeping: false, // 是否睡着（60 秒无交互后自动入睡）
+  // —— Phase 5：系统电源 ——
+  systemLocked: false, // 系统锁屏里（不是自己的 60 秒睡眠）
+  suspendAt: 0, // 系统休眠开始时间；resume 时算离开了多久
+  powerAware: true, // 锁屏作息开关
+  posTimer: 0, // 位置写盘防抖
+  autostart: { supported: true, enabled: false, reason: '' },
   airborne: false, // 是否正在被甩飞（空中强制铁盆）
   lastActiveAt: 0, // 最后一次「用户还在」的时间戳（ms）
   sleepTimer: 0, // 睡眠巡检的 setInterval id
@@ -1714,8 +1736,8 @@ async function init() {
   //      再因为换深度重摆一次，第一帧能看到明显的跳动。
   applyDepth(readDepth());
 
-  // 2) 初始位置：屏幕右下角
-  placeAtBottomRight();
+  // 2) 初始位置：优先恢复上次的位置，没有记忆才回右下角
+  restorePetPos();
 
   // 3) 初始状态：穿透开启（主进程已经设好了，这里只同步本地状态）
   setIgnoreMouse(true);
@@ -1775,6 +1797,14 @@ async function init() {
   applyClipRoastSetting(readClipRoastOn());
   bindClipboardEvents();
 
+  // 7.85) Phase 5：开机自启 + 锁屏作息。
+  //       自启状态必须从主进程读回，不能只看 localStorage ——
+  //       用户可能刚在「系统设置 → 登录项」里手动移除过。
+  applyPowerAware(readPowerAware());
+  bindSystemSettings();
+  bindSystemEvents();
+  loadAutostartState();
+
   // 7.9) Phase 3.24：恢复待办 + 绑定面板事件。
   //      面板保持收起；数据从 localStorage 读回来即可（重启不丢）。
   initTodo();
@@ -1800,6 +1830,101 @@ async function init() {
       `depth=${state.depth}, box=${state.box.w}x${state.box.h}, ` +
       `bubble=${state.bubbleSize.w}x${state.bubbleSize.h}`
   );
+}
+
+// -----------------------------------------------------------------------------
+// Phase 5：位置记忆
+//
+// 以前每次启动都无条件回到右下角，等于「你摆好的位置一关就没」。
+// 存窗口内坐标 + 当时的视口尺寸，读回时按比例换算：换了分辨率、改了窗口大小，
+// 位置仍然大体落在原来的角落，而不是跑到屏幕外。
+// -----------------------------------------------------------------------------
+function readPetPos() {
+  try {
+    const raw = localStorage.getItem(PET_POS_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== 'object') return null;
+    const x = Number(o.x);
+    const y = Number(o.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const vw = Number(o.vw);
+    const vh = Number(o.vh);
+    return { x, y, vw: Number.isFinite(vw) ? vw : 0, vh: Number.isFinite(vh) ? vh : 0 };
+  } catch {
+    return null;
+  }
+}
+
+function savePetPos() {
+  try {
+    localStorage.setItem(
+      PET_POS_KEY,
+      JSON.stringify({
+        x: Math.round(state.pos.x),
+        y: Math.round(state.pos.y),
+        vw: Math.round(state.bounds.width),
+        vh: Math.round(state.bounds.height),
+      })
+    );
+  } catch {
+    /* localStorage 不可用就退化成「不记忆」，不影响使用 */
+  }
+}
+
+/** 防抖写盘：拖拽 / 甩飞过程中位置每帧都在变，没必要每帧写一次 */
+function savePetPosSoon() {
+  if (typeof setTimeout !== 'function') return;
+  if (state.posTimer) clearTimeout(state.posTimer);
+  state.posTimer = setTimeout(() => {
+    state.posTimer = 0;
+    savePetPos();
+  }, POS_SAVE_DEBOUNCE_MS);
+}
+
+/** 把球拉回当前可视区（窗口尺寸变了、显示器换了、切了画框大小都用它） */
+function clampPetToBounds() {
+  const { w, h } = state.box;
+  const maxX = Math.max(0, state.bounds.width - w);
+  const maxY = Math.max(0, state.bounds.height - h);
+  const x = clamp(state.pos.x, 0, maxX);
+  const y = clamp(state.pos.y, 0, maxY);
+  const moved = x !== state.pos.x || y !== state.pos.y;
+  state.pos.x = x;
+  state.pos.y = y;
+  if (moved) applyTransform();
+  return moved;
+}
+
+/**
+ * 启动时的位置：有记忆就用记忆，没有才回右下角。
+ * 必须排在 applyDepth 之后 —— 画框尺寸决定了 maxX / maxY。
+ */
+function restorePetPos() {
+  const saved = readPetPos();
+  if (!saved) {
+    placeAtBottomRight();
+    return false;
+  }
+
+  const { w, h } = state.box;
+  const vw = saved.vw > 0 ? saved.vw : state.bounds.width;
+  const vh = saved.vh > 0 ? saved.vh : state.bounds.height;
+  const maxX = Math.max(0, state.bounds.width - w);
+  const maxY = Math.max(0, state.bounds.height - h);
+
+  let x = vw > 0 ? Math.round((saved.x / vw) * state.bounds.width) : saved.x;
+  let y = vh > 0 ? Math.round((saved.y / vh) * state.bounds.height) : saved.y;
+
+  // 原来贴着右 / 下边的，换算后也贴回去：
+  // 比例换算会差几个像素，但「贴边」是用户明确摆出来的意图，不该被抹掉。
+  if (saved.x + w >= vw - 4) x = maxX;
+  if (saved.y + h >= vh - 4) y = maxY;
+
+  state.pos.x = clamp(x, 0, maxX);
+  state.pos.y = clamp(y, 0, maxY);
+  applyTransform();
+  return true;
 }
 
 function placeAtBottomRight() {
@@ -2238,6 +2363,204 @@ function onClipboardHint(payload) {
 function bindClipboardEvents() {
   if (!api || typeof api.onClipboardHint !== 'function') return;
   api.onClipboardHint((payload) => onClipboardHint(payload));
+}
+
+// =============================================================================
+// Phase 5：开机自启 + 锁屏作息
+//
+// 两件事都依赖主进程（只有它能写登录项、只有它收得到 powerMonitor 事件），
+// 渲染进程负责「什么时候该睡、回来说什么」和设置界面。
+// =============================================================================
+
+/** 锁屏后回来的一句话。不抢焦点、8 秒自动收，别在用户刚回来时弹一大坨 */
+const LOCK_WAKE_LINES = [
+  '回来了？我可没在等你。',
+  '刚才你不在，我睡了一会儿。',
+  '总算回来了，桌面空着挺没意思。',
+];
+
+/** 系统休眠很久之后回来的一句话 */
+const SUSPEND_WAKE_LINE = '睡了这么久，你倒是轻松。';
+
+/**
+ * 被动说一句：不抢焦点、不写聊天记录、定时自动收起。
+ * 和 showRoast 的区别是台词由调用方给，不走剪贴板那套。
+ */
+function sayPassive(text) {
+  const raw = String(text == null ? '' : text).trim();
+  if (!raw) return false;
+  // 用户正在设置页 / 钱包页 / 牌桌上，不插话
+  if (state.panel !== 'chat') return false;
+  // 气泡已经开着且不是被动打开的：说明用户正在用，别把他的内容挤走
+  if (state.bubbleOpen && !state.roastPassive) return false;
+
+  openBubblePassive();
+  appendMessage('roast', raw, { plain: true });
+  scheduleRoastClose();
+  return true;
+}
+
+function readPowerAware() {
+  try {
+    return localStorage.getItem(POWER_AWARE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function writePowerAware(on) {
+  try {
+    localStorage.setItem(POWER_AWARE_KEY, on ? '1' : '0');
+  } catch {
+    /* 存不了就按本次会话生效 */
+  }
+}
+
+function applyPowerAware(on, options) {
+  const opts = options || {};
+  state.powerAware = on !== false;
+  if (powerSelect) powerSelect.value = state.powerAware ? 'on' : 'off';
+  if (opts.persist) writePowerAware(state.powerAware);
+  return state.powerAware;
+}
+
+/**
+ * 主进程推来的系统电源事件。
+ *
+ * 为什么要和「60 秒没交互」分开：锁屏时用户可能刚点完鼠标，计时器还没到，
+ * 桌宠会睁着眼停在锁屏界面背后；解锁回来又不会自动醒。系统事件是准的。
+ */
+function onPowerEvent(payload) {
+  const kind = payload && payload.kind;
+  if (!kind) return;
+
+  if (kind === 'lock') {
+    state.systemLocked = true;
+    // 锁屏了还在念台词很怪，直接掐断正在播的语音
+    if (typeof cancelSpeech === 'function') cancelSpeech();
+    if (state.powerAware) enterSleep();
+    return;
+  }
+
+  if (kind === 'unlock') {
+    const wasLocked = state.systemLocked;
+    state.systemLocked = false;
+    if (!state.powerAware || !wasLocked) return;
+
+    const woke = wakeUp();
+    if (woke) {
+      sayPassive(LOCK_WAKE_LINES[Math.floor(Math.random() * LOCK_WAKE_LINES.length)]);
+    } else {
+      // 锁屏时间很短、她本来就没睡着：只重置计时，不硬塞台词
+      markActive();
+    }
+    return;
+  }
+
+  if (kind === 'suspend') {
+    state.suspendAt = Date.now();
+    if (typeof cancelSpeech === 'function') cancelSpeech();
+    if (state.powerAware) enterSleep();
+    return;
+  }
+
+  if (kind === 'resume') {
+    const away = state.suspendAt ? Date.now() - state.suspendAt : 0;
+    state.suspendAt = 0;
+    if (!state.powerAware) return;
+    const woke = wakeUp();
+    // 离开超过 10 分钟才值得说一句：合盖几秒就唠叨会很烦
+    if (woke && away > 10 * 60 * 1000) sayPassive(SUSPEND_WAKE_LINE);
+  }
+}
+
+function bindSystemEvents() {
+  if (!api || typeof api.onPowerEvent !== 'function') return;
+  api.onPowerEvent((payload) => onPowerEvent(payload));
+}
+
+// -----------------------------------------------------------------------------
+// 开机自启：界面永远显示「读回的真实状态」，不显示「刚刚点了什么」
+// -----------------------------------------------------------------------------
+function renderAutostartState() {
+  const info = state.autostart || { supported: false, enabled: false, reason: 'unknown' };
+
+  if (autostartSelect) {
+    autostartSelect.value = info.enabled ? 'on' : 'off';
+    autostartSelect.disabled = !info.supported;
+  }
+
+  if (!autostartNote) return;
+  let text = '';
+  let kindValue = '';
+
+  if (!info.supported && info.reason === 'dev') {
+    text = '开发态不写登录项；打包成 .app（安装版）之后这里才能设置。';
+    kindValue = 'warn';
+  } else if (!info.supported) {
+    text = '这台机器上读不到登录项，暂时只能手动打开。';
+    kindValue = 'warn';
+  } else if (info.enabled) {
+    text = '已加入登录项：下次登录会自动出现。';
+    kindValue = 'ok';
+  } else {
+    text = '未加入登录项：需要手动打开。';
+  }
+
+  autostartNote.textContent = text;
+  if (kindValue) autostartNote.dataset.kind = kindValue;
+  else delete autostartNote.dataset.kind;
+}
+
+async function loadAutostartState() {
+  if (!api || typeof api.autostartState !== 'function') {
+    state.autostart = { supported: false, enabled: false, reason: 'noapi' };
+    renderAutostartState();
+    return;
+  }
+  try {
+    const res = await api.autostartState();
+    if (res && typeof res === 'object') state.autostart = res;
+  } catch {
+    state.autostart = { supported: false, enabled: false, reason: 'error' };
+  }
+  renderAutostartState();
+}
+
+function bindSystemSettings() {
+  if (autostartSelect) {
+    autostartSelect.addEventListener('change', async () => {
+      if (!api || typeof api.setAutostart !== 'function') return;
+      const want = autostartSelect.value === 'on';
+      autostartSelect.disabled = true;
+      try {
+        const res = await api.setAutostart(want);
+        if (res && typeof res === 'object') state.autostart = res;
+      } catch {
+        state.autostart = { supported: false, enabled: !want, reason: 'error' };
+      }
+      renderAutostartState();
+
+      // 读回值没跟着变 = 系统没接受（未签名 / 权限没给），说清楚而不是假装成功
+      const info = state.autostart || {};
+      if (info.supported && info.enabled !== want) {
+        if (autostartNote) {
+          autostartNote.textContent = want
+            ? '系统没有接受这次设置，可能需要到「登录项」里手动允许。'
+            : '系统没有接受这次关闭，请到「系统设置 → 通用 → 登录项」里移除。';
+          autostartNote.dataset.kind = 'error';
+        }
+      }
+    });
+  }
+
+  if (powerSelect) {
+    powerSelect.addEventListener('change', () => {
+      applyPowerAware(powerSelect.value === 'on', { persist: true });
+      // 关掉锁屏作息时，顺手清掉「锁屏中」的标记，避免下次解锁误报
+      if (!state.powerAware) state.systemLocked = false;
+    });
+  }
 }
 
 // =============================================================================
@@ -2732,6 +3055,11 @@ function bindEvents() {
 
   // 视口尺寸变了，气泡（含待办 / 天气页）要重新量、重新摆
   window.addEventListener('resize', () => {
+    // 窗口尺寸真的变了（换显示器 / 分辨率），先同步边界再夹位置，
+    // 否则球会按旧边界停在屏幕外，连拖都拖不回来
+    state.bounds = { width: window.innerWidth, height: window.innerHeight };
+    clampPetToBounds();
+    savePetPosSoon();
     if (state.bubbleOpen) relayoutBubble();
   });
 
@@ -2914,6 +3242,9 @@ function onMouseUp() {
   }
 
   refreshIgnore();
+  // 拖拽结束后落点已经定了：此刻记一次。
+  // 甩飞的最终落点由 endFling 再记一次（防抖会合并成一次写盘）。
+  if (wasDrag) savePetPosSoon();
 }
 
 // -----------------------------------------------------------------------------
@@ -3100,6 +3431,7 @@ function endFling(snap) {
 
   if (wasActive && snap) snapToNearestEdge();
   refreshIgnore();
+  if (wasActive) savePetPosSoon();
 
   // Phase 3.16：真正落地了才恢复常态。
   // 只有「刚才确实在飞」才重算，避免 startFling 内部 stopFling 的空调用把表情抖一下。
@@ -5513,6 +5845,11 @@ function applyDepth(depth, options) {
       Math.max(0, state.bounds.height - state.box.h)
     );
     applyTransform();
+
+    // 用户主动换档位时画框变了、位置可能被夹回可视区，记住新落点。
+    // 启动时的 applyDepth（无 persist）不能存 —— 那时 state.pos 还没恢复，
+    // 存下去会把上次的位置覆盖成 (0,0)。
+    if (opts.persist) savePetPosSoon();
 
     if (state.bubbleOpen) reflowBubble();
     refreshIgnore();

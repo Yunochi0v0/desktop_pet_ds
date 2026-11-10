@@ -500,6 +500,36 @@
               </div>
             </div>
           </section>
+
+          <!-- ---------- 区块四：启动与系统（Phase 5） ---------- -->
+          <section class="settings-card" aria-labelledby="settings-system-title">
+            <div class="settings-card-head">
+              <h3 id="settings-system-title" class="settings-card-title">启动与系统</h3>
+              <span class="settings-card-meta">本机</span>
+            </div>
+
+            <div class="settings-row">
+              <label class="settings-label" for="autostart-select">开机自启</label>
+              <div class="bubble-select-wrap">
+                <select id="autostart-select" class="bubble-select settings-control" aria-label="开机自启">
+                  <option value="off">关闭</option>
+                  <option value="on">开启 · 登录后自动出现</option>
+                </select>
+              </div>
+            </div>
+            <!-- 开发态这里会写「装成 .app 之后才能设」，不留一个点了没反应的开关 -->
+            <p id="autostart-note" class="settings-note key-status"></p>
+
+            <div class="settings-row">
+              <label class="settings-label" for="power-select">锁屏作息</label>
+              <div class="bubble-select-wrap">
+                <select id="power-select" class="bubble-select settings-control" aria-label="锁屏作息">
+                  <option value="on">开启 · 锁屏就睡，回来打声招呼</option>
+                  <option value="off">关闭 · 不受锁屏影响</option>
+                </select>
+              </div>
+            </div>
+          </section>
           </div>
 
           <!-- ---------- 底部：唯一的全局主按钮 ---------- -->

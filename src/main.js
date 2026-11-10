@@ -38,6 +38,7 @@ const {
   nativeImage,
   globalShortcut,
   powerSaveBlocker,
+  powerMonitor, // [AI-GEN] Phase 5：锁屏 / 休眠感知
   shell, // [AI-GEN] Phase 4：系统回收箱 / 打开网页
 } = require('electron');
 const path = require('node:path');
@@ -1782,6 +1783,72 @@ ipcMain.handle('pet:get-pet-size', (event) => {
 });
 
 // -----------------------------------------------------------------------------
+// Phase 5：开机自启
+//
+// 只对打包版开放。开发态（npm start）下 setLoginItemSettings 会把 Electron.app
+// 本身注册成登录项，路径指向 node_modules，卸载项目后就是一个坏掉的启动项。
+// 所以这里明确返回 supported:false，界面置灰并说明「装成 .app 之后才能设」。
+// -----------------------------------------------------------------------------
+function readAutostartState() {
+  if (!app.isPackaged) {
+    return { supported: false, enabled: false, reason: 'dev' };
+  }
+  try {
+    const s = app.getLoginItemSettings();
+    return { supported: true, enabled: Boolean(s.openAtLogin), reason: '' };
+  } catch (err) {
+    return { supported: true, enabled: false, reason: 'error: ' + err.message };
+  }
+}
+
+ipcMain.handle('pet:autostart-state', (event) => {
+  if (!isTrustedSender(event)) return { supported: false, enabled: false, reason: 'untrusted' };
+  return readAutostartState();
+});
+
+ipcMain.handle('pet:autostart-set', (event, on) => {
+  if (!isTrustedSender(event)) return { supported: false, enabled: false, reason: 'untrusted' };
+  if (!app.isPackaged) return { supported: false, enabled: false, reason: 'dev' };
+  try {
+    // openAsHidden：macOS 上让应用登录后先静默，不抢当前窗口焦点。
+    // 新系统里这一项可能被忽略，但传了不会报错。
+    app.setLoginItemSettings({ openAtLogin: on === true, openAsHidden: true });
+  } catch (err) {
+    console.warn('[PromptPet] 设置开机自启失败：' + err.message);
+  }
+  // 不信「设置成功」，一律读回真实状态再交给界面
+  return readAutostartState();
+});
+
+// -----------------------------------------------------------------------------
+// Phase 5：系统电源事件
+//
+// 桌宠自己的睡眠是「60 秒没交互」推断出来的，但锁屏、合盖、系统休眠这些
+// 是系统知道而页面不知道的：锁屏了还睁着眼睛、或者在锁屏界面背后念台词，
+// 都是明显的「假」。这里把它们转成一条 pet:power 推给渲染进程。
+// -----------------------------------------------------------------------------
+let powerEventsBound = false;
+
+function pushPowerEvent(kind) {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  if (win.webContents.isDestroyed()) return;
+  win.webContents.send('pet:power', { kind, at: Date.now() });
+  console.log('[PromptPet] 电源事件：' + kind);
+}
+
+function bindPowerEvents() {
+  if (powerEventsBound) return;
+  powerEventsBound = true;
+
+  // macOS / Windows 都支持；Linux 上部分事件不会触发，绑了也无害
+  powerMonitor.on('lock-screen', () => pushPowerEvent('lock'));
+  powerMonitor.on('unlock-screen', () => pushPowerEvent('unlock'));
+  powerMonitor.on('suspend', () => pushPowerEvent('suspend'));
+  powerMonitor.on('resume', () => pushPowerEvent('resume'));
+}
+
+// -----------------------------------------------------------------------------
 // IPC ④（Phase 2 新增）：让窗口获得焦点
 // 气泡打开时调用，好处有两个：
 //   ① 键盘输入可以直接进输入框，不用先点一下；
@@ -2035,6 +2102,7 @@ if (!gotSingleInstanceLock) {
     }
 
     createWindow();
+    bindPowerEvents();
     hall.init({ app, getPetWindow: () => mainWindow });
     // 调试：PET_HALL_AUTO=1 启动后自动打开大厅，方便验证
     if (process.env.PET_HALL_AUTO) {

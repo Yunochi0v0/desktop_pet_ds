@@ -246,6 +246,41 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   // ---------------------------------------------------------------------------
+  // Phase 5：开机自启 + 系统电源事件
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 读真实的登录项状态。开发态会返回 { supported:false, reason:'dev' }。
+   * @returns {Promise<{supported: boolean, enabled: boolean, reason: string}>}
+   */
+  autostartState() {
+    return ipcRenderer.invoke('pet:autostart-state');
+  },
+
+  /**
+   * 设置开机自启，返回读回的最终状态（不信主进程的「成功」，只信读回值）。
+   * @param {boolean} on
+   * @returns {Promise<{supported: boolean, enabled: boolean, reason: string}>}
+   */
+  setAutostart(on) {
+    return ipcRenderer.invoke('pet:autostart-set', on === true);
+  },
+
+  /**
+   * 系统电源事件：lock / unlock / suspend / resume。
+   * 锁屏了就睡，解锁回来打个招呼；系统休眠同理。
+   * @param {(payload: {kind: string, at: number}) => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onPowerEvent(handler) {
+    const listener = (_event, payload) => {
+      if (typeof handler === 'function') handler(payload);
+    };
+    ipcRenderer.on('pet:power', listener);
+    return () => ipcRenderer.removeListener('pet:power', listener);
+  },
+
+  // ---------------------------------------------------------------------------
   // Phase 3.21：剪贴板监听
   //   开关在主进程（它才拿得到系统剪贴板），渲染进程只说「开 / 关」。
   //   命中时主进程推一条 { kind, text, at }，渲染进程决定说什么。

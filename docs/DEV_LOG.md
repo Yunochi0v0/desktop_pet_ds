@@ -1811,3 +1811,56 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 ### 下一步
 - 若以后再加预设，直接把条目插到 `PRESETS` 末尾（保持前三个位置），
   改 `test/presets.test.js` 的数量断言即可，界面会自动跟着变。
+
+---
+
+## 2026-11-10 · 桌宠体验三件套：位置记忆 / 开机自启 / 锁屏作息
+
+### 为什么先做这三件
+- 位置记忆：以前每次启动无条件回右下角（`placeAtBottomRight()`），
+  用户每天第一件事就是把它再拖回去。
+- 开机自启：全仓没有 `setLoginItemSettings`，每次都要手动打开。
+- 锁屏作息：睡眠是「60 秒没交互」推断的，系统锁屏 / 合盖时页面不知道，
+  会出现「锁屏界面背后还睁着眼」「解锁回来不会自己醒」。
+
+### 完成事项
+- [AI-GEN] 位置记忆（渲染进程）：`pet_pos` 存 `{x, y, vw, vh}`，
+  读回时按视口比例换算再 clamp；原来贴右 / 下边的换算后继续贴边。
+  写盘走 400ms 防抖（`savePetPosSoon`），拖拽松手、甩飞落地、换档位时触发。
+  resize 时先同步 `state.bounds` 再夹位置，避免球停在屏幕外拖不回来。
+- [AI-GEN] 开机自启（主进程）：`pet:autostart-state` / `pet:autostart-set`
+  两个 IPC。**只对 `app.isPackaged` 开放** —— 开发态设置会把 Electron.app
+  本身写进登录项，卸载项目后就是个坏启动项，所以直接返回 `supported:false`。
+  界面永远显示「读回的真实状态」，读回和请求不一致时明确说系统没接受，
+  不假装成功。
+- [AI-GEN] 锁屏作息（主进程 + 渲染进程）：主进程 `powerMonitor` 的
+  `lock-screen / unlock-screen / suspend / resume` 转成 `pet:power`；
+  渲染进程锁屏就 `enterSleep()` 并掐断正在播的语音，解锁则 `wakeUp()` +
+  被动说一句（不抢焦点、8 秒自动收）。系统休眠离开超过 10 分钟才说话，
+  合盖几秒不唠叨。开关存 `pet_power_aware`，可整体关掉。
+- [AI-GEN] 设置页新增「启动与系统」卡片：开机自启（select，开发态禁用 +
+  黄色说明）、锁屏作息（select，即时生效并落盘）。
+- [AI-GEN] `sayPassive()`：通用「被动说一句」，不写聊天记录、不抢焦点；
+  在设置页 / 钱包页 / 牌桌上不插话，用户正开着气泡时也不挤走内容。
+
+### 遇到的问题
+- 第一版把位置保存挂在 `applyDepth` 的 `applyBox` 里无条件调用，
+  而启动时 `applyDepth(readDepth())` 早于 `restorePetPos()`，
+  会把记忆位置覆盖成 (0,0)。改为只在用户主动换档位（`opts.persist`）时保存。
+- e2e 复用同一个 userData 目录时，第二轮启动已经是上次的位置，
+  「起点是右下角」这条断言失去意义。脚本开头先 `clearStorageData` 再 reload。
+
+### 验证
+- 真实 Electron 端到端（`.deepworks/tmp/pet-system-e2e.js`，独立 userData）：
+  初始 1280×595（右下角）→ 拖到 370×280 → 写盘一致 → 重载后仍是 370×280；
+  自启 dev 态 `supported:false` + 界面 disabled + 说明文案；
+  锁屏开关默认 on，关闭后落盘 `'0'`，再发 lock/unlock 不再插话；
+  解锁问候出现 1 条被动气泡。8 项断言全绿，渲染进程无报错。
+- `npm test` 89 项通过；`node --check` 三个文件通过。
+
+### 已知边界
+- 位置记忆仍在主显示器的工作区内 —— 窗口尺寸由主屏 workArea 决定，
+  球走不出主屏。多显示器支持是下一步（需要按光标所在 display 建窗 +
+  监听 display 增删 / 分辨率变化）。
+- 开机自启在未签名的 macOS 上可能被系统拦下；界面按读回值显示真实结果，
+  不会谎报成功。
