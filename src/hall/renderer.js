@@ -1823,7 +1823,6 @@ document.addEventListener('keydown', (e) => {
 // -----------------------------------------------------------------------------
 // 窗口操作
 // -----------------------------------------------------------------------------
-$('btn-close').addEventListener('click', () => window.hallAPI && window.hallAPI.close());
 $('btn-back').addEventListener('click', () => window.hallAPI && window.hallAPI.close());
 
 // -----------------------------------------------------------------------------

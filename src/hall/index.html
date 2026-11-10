@@ -25,22 +25,31 @@
     </div>
     <div class="drag-space"></div>
     <div class="state-pill" id="state-pill"><i></i><b>工作中</b><span id="clock">21:47</span></div>
-    <button class="icon-btn notice-btn" id="btn-notices" title="通知中心">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
-           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-        <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-      </svg>
-      <i class="notice-dot" id="notice-dot" hidden></i>
-    </button>
-    <button class="icon-btn" id="btn-usage" title="本地用量">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
-           stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <path d="M4 20V11M10 20V5M16 20v-6M2 20h20" />
-      </svg>
-    </button>
-    <button class="icon-btn" id="btn-settings" title="连接 DSH">⚙</button>
-    <button class="back-btn" id="btn-close" title="收起工作台，回到桌面">回桌面</button>
+    <div class="title-actions">
+      <button class="icon-btn notice-btn" id="btn-notices" title="通知中心">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+          <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+        </svg>
+        <i class="notice-dot" id="notice-dot" hidden></i>
+      </button>
+      <button class="icon-btn" id="btn-usage" title="本地用量">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 20V11M10 20V5M16 20v-6M2 20h20" />
+        </svg>
+      </button>
+      <button class="icon-btn" id="btn-settings" title="设置">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h5M15 7h5M4 12h9M17 12h3M4 17h3M11 17h9" />
+          <circle cx="12" cy="7" r="2.1" />
+          <circle cx="15" cy="12" r="2.1" />
+          <circle cx="9" cy="17" r="2.1" />
+        </svg>
+      </button>
+    </div>
   </header>
 
   <div class="layout">

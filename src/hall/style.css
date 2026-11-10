@@ -94,8 +94,14 @@ body[data-state="sleep"] .state-pill i { background: #a78bfa; box-shadow: 0 0 8p
   color: #d7f7f0;
 }
 
+/* 图标按钮组：三个都用 SVG，靠 flex 居中，不再依赖字体基线 */
+.title-actions {
+  display: flex; align-items: center; gap: 4px;
+  -webkit-app-region: no-drag;
+}
 .icon-btn {
-  width: 28px; height: 28px; border-radius: 8px;
+  width: 26px; height: 26px; padding: 0; border-radius: 7px;
+  display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid transparent; background: transparent;
   color: #9fb0c6; font-size: 13px; line-height: 1;
   cursor: pointer; -webkit-app-region: no-drag;
