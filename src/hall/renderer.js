@@ -2960,11 +2960,12 @@ let playsOpen = false;
 let playsDetailId = null;
 let recoSeq = 0;
 
-/** 面板最少这么高：再矮列表就只剩一条半，翻了也没意义 */
-const PLAYS_SHEET_MIN = 220;
+/** 兜底最低高度：只防「屏幕几乎占满窗口」时算成 0 或负数，正常窗口用不到 */
+const PLAYS_SHEET_MIN = 120;
 
 /**
  * 把面板贴到「屏幕以下」：上边贴屏幕底边（盖住转轴 6px，不露缝），下边到窗口底。
+ * 高度严格等于剩下的空间，不额外撑高 —— 撑高就会伸出窗口，底部内容反而看不到。
  *
  * 为什么用 getBoundingClientRect 而不是 CSS 写死：笔记本是居中 + 按窗口缩放的，
  * 屏幕高度还会随窗口变。写死 left/top 在别的窗口尺寸下一定对不上。
@@ -3045,12 +3046,8 @@ function openPlays() {
   resetReco();
   closePlayDetail();
 
-  // 先让屏幕缩矮、键盘面长高，再量键盘区的矩形 —— 顺序反了会量到旧位置
-  const laptop = document.querySelector('.laptop');
-  if (laptop) laptop.classList.add('is-plays');
-
   playsEl.hidden = false;
-  // 等一帧让 is-plays 的样式生效，量到的是最终矩形；量完再滑入
+  // 笔记本尺寸不动：面板直接贴屏幕底边，等一帧让 hidden 生效后量，量完再滑入
   requestAnimationFrame(() => {
     placePlaysSheet();
     placePlaysSheet();
@@ -3068,12 +3065,10 @@ function closePlays() {
   setTimeout(() => {
     if (playsOpen) return;
     playsEl.hidden = true;
-    const laptop = document.querySelector('.laptop');
-    if (laptop) laptop.classList.remove('is-plays');
   }, 300);
 }
 
-// 窗口尺寸变了，键盘区的位置也变；开着的时候跟着走
+// 窗口尺寸变了，屏幕的位置也变；开着的时候跟着走
 window.addEventListener('resize', () => {
   if (playsOpen) placePlaysSheet();
 });

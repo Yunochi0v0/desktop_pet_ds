@@ -381,22 +381,10 @@ body[data-state="eat"] .screen-glow { opacity: 0.55; }
 }
 
 /* 键盘面：银色掌托 + 黑色键帽 */
-/* 招式库打开：屏幕让出下面整条，抽屉长在「屏幕以下」。
-   为什么不让抽屉盖住屏幕：DSH 是 WebContentsView，DOM 盖不住它。
-   为什么缩屏幕而不是把整机上移：上移只改位置不改尺寸，ResizeObserver 不触发，
-   原生视图会留在原地错位；缩高度会同时改尺寸，bounds 才会重新同步。
-   高度用 100vh 反算：laptop 在窗口里垂直居中、margin-bottom 150 参与居中，
-   屏幕底边到窗口底 = (100vh - lid高 + 150) / 2；取 lid = 100vh - 500 时恒为 325px，
-   所以任何窗口高度下抽屉都是同一个高度，列表不会忽多忽少。 */
-.laptop.is-plays {
-  margin-bottom: 150px;
-}
-/* 没有 transition：一是面板要按最终矩形定位，过渡中量到的位置是错的；
-   二是屏幕每帧缩一次，DSH 就要重排一次，卡得肉眼可见。 */
-.laptop.is-plays .lid {
-  aspect-ratio: auto;
-  height: max(200px, calc(100vh - 500px));
-}
+/* 招式库打开时笔记本完全不动：屏幕保持原尺寸，抽屉只占「屏幕以下」那块空白。
+   不缩屏幕：缩了 DSH 会跟着变矮，用户要的是「抽屉是抽屉，屏幕是屏幕」。
+   抽屉矩形由 JS 按屏幕底边算（见 hall/renderer.js 的 placePlaysSheet），
+   所以这里不需要任何打开状态下的规则。 */
 
 .deck {
   position: absolute;
