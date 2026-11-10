@@ -216,11 +216,15 @@
         <p class="setting-note">全部用 Web Audio 本地合成，不加载音频文件，也不联网。</p>
       </div>
 
-      <div class="setting-block">
+      <div class="setting-block" id="section-hooks">
         <div class="setting-label">脚本钩子</div>
         <p class="hook-warn">命令用你的登录 shell 执行，拥有你的全部权限。只添加自己看得懂的命令；回答内容不会传给命令。</p>
         <div class="hook-list" id="hook-list"></div>
-        <p class="hook-empty" id="hook-empty">还没有钩子。</p>
+        <p class="hook-empty" id="hook-empty">还没有钩子。不懂命令也没关系，下面挑一个用就行。</p>
+        <div class="hook-presets" id="hook-presets" hidden>
+          <p class="hook-presets-title">常用预设<span>点一下添加，添加后可以试跑</span></p>
+          <div class="hook-preset-list" id="hook-preset-list"></div>
+        </div>
         <div class="hook-add">
           <select id="hook-event"></select>
           <input id="hook-command" type="text" spellcheck="false" placeholder="例如：say 答完了" />

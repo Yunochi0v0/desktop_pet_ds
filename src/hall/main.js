@@ -48,6 +48,7 @@ const personaPresets = require('./persona-presets');
 const lineDiff = require('./diff');
 const usage = require('./usage');
 const hooks = require('./hooks');
+const hookPresets = require('./hook-presets');
 
 const HALL_HTML = path.join(__dirname, 'index.html');
 const HALL_PRELOAD = path.join(__dirname, 'preload.js');
@@ -1673,10 +1674,15 @@ function registerIpc() {
 
   // ---- 脚本钩子 ----
 
+  // 钩子走 $SHELL -lc，Windows 上没有可信的登录 shell，直接不开放这个入口。
+  const hooksSupported = () => process.platform !== 'win32';
+
   ipcMain.handle('hall:hooks-get', () => ({
     ok: true,
     hooks: config.hooks,
     events: hooks.EVENTS,
+    presets: hookPresets.available(process.platform),
+    supported: hooksSupported(),
     max: hooks.MAX_HOOKS,
     timeoutMs: hooks.TIMEOUT_MS,
     runs: hookRunList(),
@@ -1686,7 +1692,14 @@ function registerIpc() {
     try {
       config.hooks = hooks.normalize(payload && payload.hooks);
       saveConfig();
-      return { ok: true, hooks: config.hooks, events: hooks.EVENTS, max: hooks.MAX_HOOKS };
+      return {
+        ok: true,
+        hooks: config.hooks,
+        events: hooks.EVENTS,
+        presets: hookPresets.available(process.platform),
+        supported: hooksSupported(),
+        max: hooks.MAX_HOOKS,
+      };
     } catch (err) {
       return { ok: false, message: err.message };
     }

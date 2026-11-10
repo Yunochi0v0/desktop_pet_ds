@@ -1615,6 +1615,40 @@ body.settings-open .focus-hud { display: none; }
 .hook-run .run-bad { color: #fb7185; }
 .hook-empty { font-size: 9px; color: #5c7189; margin: 4px 0 7px; }
 
+/* 预设：给不写命令的人一个入口，点一下才落地成真正的 hook */
+.hook-presets { margin: 9px 0 2px; }
+.hook-presets-title {
+  display: flex; align-items: baseline; gap: 7px;
+  font-size: 8.5px; color: #8b9bb4; margin-bottom: 6px;
+}
+.hook-presets-title span { font-size: 8px; color: #5c7189; }
+.hook-preset-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.hook-preset {
+  display: flex; flex-direction: column; gap: 3px;
+  font: inherit; text-align: left; padding: 7px 8px;
+  border-radius: 8px; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: #c8d6e8; cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.hook-preset:hover:not(:disabled) {
+  border-color: rgba(94, 234, 212, 0.4);
+  background: rgba(94, 234, 212, 0.07);
+}
+.hook-preset-top { display: flex; align-items: center; gap: 6px; }
+.hook-preset-name { flex: 1 1 auto; font-size: 9px; color: #e2ecf7; }
+.hook-preset-event {
+  flex: 0 0 auto; font-size: 7.5px; padding: 1px 4px; border-radius: 3px;
+  background: rgba(94, 234, 212, 0.14); color: var(--a1);
+}
+.hook-preset-desc { font-size: 8px; line-height: 1.55; color: #7e90a8; }
+.hook-preset.added { opacity: 0.58; cursor: default; }
+.hook-preset.added .hook-preset-event { background: rgba(255, 255, 255, 0.08); color: #8b9bb4; }
+
 .hook-add { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .hook-add select,
 .hook-add input {

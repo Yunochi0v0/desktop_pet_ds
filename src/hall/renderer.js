@@ -2700,7 +2700,7 @@ $('usage-recent')?.addEventListener('click', async (e) => {
 // -----------------------------------------------------------------------------
 // 脚本钩子
 // -----------------------------------------------------------------------------
-let hookState = { hooks: [], events: [], runs: [], max: 10, timeoutMs: 20000 };
+let hookState = { hooks: [], events: [], presets: [], runs: [], max: 10, timeoutMs: 20000 };
 let hooksLoaded = false;
 
 function hookRunFor(id) {
@@ -2737,6 +2737,33 @@ function renderHooks() {
   }).join('');
 
   if (empty) empty.hidden = (hookState.hooks || []).length > 0;
+  renderPresets();
+}
+
+// 预设只是候选清单，点一下才写进配置。已添加的同命令预设置灰，避免重复。
+function renderPresets() {
+  const wrap = $('hook-presets');
+  const box = $('hook-preset-list');
+  if (!wrap || !box) return;
+  const list = hookState.presets || [];
+  if (!list.length) {
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  const added = new Set((hookState.hooks || []).map((h) => h.command));
+  box.innerHTML = list.map((p) => {
+    const on = added.has(p.command);
+    return '<button type="button" class="hook-preset' + (on ? ' added' : '') + '"'
+      + ' data-preset="' + escapeHtml(p.id) + '" title="' + escapeHtml(p.command) + '"'
+      + (on ? ' disabled' : '') + '>'
+      + '<span class="hook-preset-top">'
+      + '<span class="hook-preset-name">' + escapeHtml(p.name) + '</span>'
+      + '<span class="hook-preset-event">' + escapeHtml(on ? '已添加' : hookEventLabel(p.event)) + '</span>'
+      + '</span>'
+      + '<span class="hook-preset-desc">' + escapeHtml(p.desc) + '</span>'
+      + '</button>';
+  }).join('');
 }
 
 function hookEventLabel(id) {
@@ -2752,6 +2779,8 @@ async function loadHooks(force = false) {
     if (!res || !res.ok) return;
     hookState = res;
     hooksLoaded = true;
+    const section = $('section-hooks');
+    if (section && res.supported === false) section.hidden = true;
     const select = $('hook-event');
     if (select) {
       select.innerHTML = (res.events || []).map((ev) =>
@@ -2773,10 +2802,36 @@ async function saveHooks(next, message) {
     if (msg) msg.textContent = (res && res.message) || '保存失败';
     return;
   }
-  hookState = { ...hookState, hooks: res.hooks, events: res.events || hookState.events, max: res.max || hookState.max };
+  hookState = {
+    ...hookState,
+    hooks: res.hooks,
+    events: res.events || hookState.events,
+    presets: res.presets || hookState.presets,
+    max: res.max || hookState.max,
+  };
   renderHooks();
   if (msg) msg.textContent = message || '';
 }
+
+$('hook-preset-list')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-preset]');
+  if (!btn || btn.disabled) return;
+  const preset = (hookState.presets || []).find((p) => p.id === btn.dataset.preset);
+  if (!preset) return;
+  const msg = $('hook-msg');
+  if ((hookState.hooks || []).length >= (hookState.max || 10)) {
+    if (msg) msg.textContent = '最多 ' + (hookState.max || 10) + ' 条，先删一条。';
+    return;
+  }
+  if ((hookState.hooks || []).some((h) => h.command === preset.command)) {
+    if (msg) msg.textContent = '这条已经加过了。';
+    return;
+  }
+  saveHooks(
+    [...(hookState.hooks || []), { event: preset.event, command: preset.command, enabled: true }],
+    '已添加「' + preset.name + '」，可以点试跑看看效果。'
+  );
+});
 
 $('btn-hook-add')?.addEventListener('click', () => {
   const select = $('hook-event');

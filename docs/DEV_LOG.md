@@ -1690,3 +1690,40 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
   `hooksSave` → `hooksTest` 真实执行 `echo hook-ok` 退出码 0、输出正确，空命令被拒。
 - 离屏截图确认用量浮层、脚本钩子区块、添加与试跑输出。
 - 顺手修掉重复注册的 `hall:copy-text`（旧 handler 与新调用签名不一致，会直接崩 IPC 注册）。
+
+## 2026-11-09 · 脚本钩子加预设
+
+第一版要求用户自己会写 shell，等于把这个功能藏起来了一半。补一层预设，但守住原来那条线。
+
+### 做法
+
+- 新增 `src/hall/hook-presets.js`：5 条候选命令 + 平台范围，纯常量，不进配置。
+- `hall:hooks-get` / `hooks-save` 带上 `presets`，按 `process.platform` 过滤。
+- 界面上是「常用预设」两列卡片，点一下才写进 `config.hooks`；已添加的同命令置灰显示「已添加」。
+- **默认配置仍然是空数组**。预设是候选清单，不是默认开启——「不预置命令」这条没破。
+
+### 5 条预设
+
+| 名字 | 事件 | 做什么 |
+|---|---|---|
+| 答完说一声 | done | `say "答完了"` |
+| 答完响一声 | done | `afplay /System/Library/Sounds/Glass.aiff` |
+| 记录提交时间 | submit | 追加时间 + 工作区到 `~/.prompt-pet/hook-log.txt` |
+| 专注结束提醒 | focus-end | `osascript` 弹系统通知 |
+| 记录场景切换 | state | 追加时间 + 场景到 `~/.prompt-pet/state-log.txt` |
+
+每条都在当前机器上实测过：`sh -n` 语法检查、日志类用临时 HOME 真实执行（含空格路径），
+`afplay` 的音频文件确认存在，试跑拿到退出码 0。
+
+### 顺手处理的两件事
+
+- **Windows 不开放钩子**：执行走 `$SHELL -lc`，Windows 上没有可信的登录 shell，
+  与其留一个点了就 `ENOENT` 的入口，不如整块隐藏（`supported: false`）。打包目标里有 win，
+  所以这个判断要留着。
+- 预设只暴露 `id/name/desc/event/command`，内部的 `platforms` 不下发到界面。
+
+### 测试
+
+- 新增 `test/hook-presets.test.js`（7）：事件与命令合法、id/命令不重复、平台过滤、能直接进 `normalize`、不漏内部字段。
+- `npm test` 89 项通过。
+- 真实主进程端到端：默认 0 条 → 界面 5 张卡 → 点一下写入并持久化 → 置灰「已添加」→ 重复点击不增加 → 试跑退出码 0。
