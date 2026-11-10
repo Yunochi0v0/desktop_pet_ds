@@ -2960,6 +2960,36 @@ let playsOpen = false;
 let playsDetailId = null;
 let recoSeq = 0;
 
+/** 面板比键盘面矮一截，底部对齐，上方留出一条键盘纹路 */
+const PLAYS_SHEET_GAP = 44;
+const PLAYS_SHEET_MIN = 200;
+const PLAYS_SHEET_MAX = 360;
+
+/**
+ * 把面板贴到键盘区上。
+ *
+ * 为什么用 getBoundingClientRect 而不是 CSS 写死：笔记本是居中 + 按窗口缩放的，
+ * 屏幕高度还会随窗口变。写死 left/top 在别的窗口尺寸下一定对不上。
+ */
+function placePlaysSheet() {
+  if (!playsEl) return;
+  const deck = document.querySelector('.laptop .deck');
+  if (!deck) return;
+  const rect = deck.getBoundingClientRect();
+  if (rect.width < 80) return;
+
+  const height = Math.max(
+    PLAYS_SHEET_MIN,
+    Math.min(PLAYS_SHEET_MAX, Math.round(rect.height - PLAYS_SHEET_GAP))
+  );
+
+  playsEl.style.left = Math.round(rect.left) + 'px';
+  playsEl.style.width = Math.round(rect.width) + 'px';
+  playsEl.style.height = height + 'px';
+  playsEl.style.top = Math.round(rect.bottom - height) + 'px';
+  playsEl.style.bottom = 'auto';
+}
+
 function renderPlayList() {
   const all = window.HALL_PLAYS || [];
   const stages = window.HALL_PLAY_STAGES || [];
@@ -3010,10 +3040,20 @@ function openPlays() {
   playsReco.hidden = true;
   playsReco.textContent = '';
   closePlayDetail();
+
+  // 先让屏幕缩矮、键盘面长高，再量键盘区的矩形 —— 顺序反了会量到旧位置
+  const laptop = document.querySelector('.laptop');
+  if (laptop) laptop.classList.add('is-plays');
+
   playsEl.hidden = false;
-  requestAnimationFrame(() => playsEl.classList.add('is-open'));
-  setDshVisible(false);
-  setTimeout(() => btnPlaysClose && btnPlaysClose.focus(), 90);
+  // 等一帧让 is-plays 的样式生效，量到的是最终矩形；量完再滑入
+  requestAnimationFrame(() => {
+    placePlaysSheet();
+    placePlaysSheet();
+    requestAnimationFrame(() => playsEl.classList.add('is-open'));
+  });
+
+  setTimeout(() => btnPlaysClose && btnPlaysClose.focus(), 120);
 }
 
 function closePlays() {
@@ -3022,10 +3062,17 @@ function closePlays() {
   playsEl.classList.remove('is-open');
   closePlayDetail();
   setTimeout(() => {
-    if (!playsOpen) playsEl.hidden = true;
-  }, 320);
-  setDshVisible(true);
+    if (playsOpen) return;
+    playsEl.hidden = true;
+    const laptop = document.querySelector('.laptop');
+    if (laptop) laptop.classList.remove('is-plays');
+  }, 300);
 }
+
+// 窗口尺寸变了，键盘区的位置也变；开着的时候跟着走
+window.addEventListener('resize', () => {
+  if (playsOpen) placePlaysSheet();
+});
 
 function togglePlays() {
   if (playsOpen) closePlays();
