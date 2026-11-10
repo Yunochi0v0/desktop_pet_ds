@@ -2938,11 +2938,11 @@ if (window.hallAPI && window.hallAPI.onHooksResult) {
 }
 
 // =============================================================================
-// 招式库：底部抽屉
+// 招式库：屏幕以下整条
 //
-// 为什么打开时要 setDshVisible(false)：DSH 是 WebContentsView，属于原生层，
-// 任何 DOM（包括这个抽屉）都盖不住它。不藏起来的话，抽屉滑上来只会被屏幕边缘
-// 切掉一截。关掉时恢复，DSH 本身没被销毁，滚动位置和输入内容都还在。
+// DSH 是 WebContentsView，属于原生层，任何 DOM 都盖不住它 —— 所以抽屉只能长在
+// 屏幕外面：打开时屏幕缩矮让出下面一整条，DSH 缩小但仍可见可用，不再隐藏。
+// 左边是按「卡在哪」分组的列表，右边推荐常驻：列表本身很长，推荐藏起来等于没有。
 // =============================================================================
 const playsEl = $('plays');
 const playsSub = $('plays-sub');
@@ -2960,33 +2960,28 @@ let playsOpen = false;
 let playsDetailId = null;
 let recoSeq = 0;
 
-/** 面板比键盘面矮一截，底部对齐，上方留出一条键盘纹路 */
-const PLAYS_SHEET_GAP = 44;
-const PLAYS_SHEET_MIN = 200;
-const PLAYS_SHEET_MAX = 360;
+/** 面板最少这么高：再矮列表就只剩一条半，翻了也没意义 */
+const PLAYS_SHEET_MIN = 220;
 
 /**
- * 把面板贴到键盘区上。
+ * 把面板贴到「屏幕以下」：上边贴屏幕底边（盖住转轴 6px，不露缝），下边到窗口底。
  *
  * 为什么用 getBoundingClientRect 而不是 CSS 写死：笔记本是居中 + 按窗口缩放的，
  * 屏幕高度还会随窗口变。写死 left/top 在别的窗口尺寸下一定对不上。
  */
 function placePlaysSheet() {
   if (!playsEl) return;
-  const deck = document.querySelector('.laptop .deck');
-  if (!deck) return;
-  const rect = deck.getBoundingClientRect();
+  const lid = document.querySelector('.laptop .lid');
+  if (!lid) return;
+  const rect = lid.getBoundingClientRect();
   if (rect.width < 80) return;
 
-  const height = Math.max(
-    PLAYS_SHEET_MIN,
-    Math.min(PLAYS_SHEET_MAX, Math.round(rect.height - PLAYS_SHEET_GAP))
-  );
+  const top = Math.max(0, Math.round(rect.bottom) - 6);
 
   playsEl.style.left = Math.round(rect.left) + 'px';
   playsEl.style.width = Math.round(rect.width) + 'px';
-  playsEl.style.height = height + 'px';
-  playsEl.style.top = Math.round(rect.bottom - height) + 'px';
+  playsEl.style.top = top + 'px';
+  playsEl.style.height = Math.max(PLAYS_SHEET_MIN, window.innerHeight - top) + 'px';
   playsEl.style.bottom = 'auto';
 }
 
@@ -3033,12 +3028,21 @@ function renderPlayList() {
   playsSub.textContent = count + ' 条 · 按卡住的地方分组';
 }
 
+/** 推荐栏的初始状态：给一句能立刻照做的提示，别留一块空的框 */
+function resetReco() {
+  playsReco.hidden = false;
+  playsReco.textContent = '';
+  const idle = document.createElement('div');
+  idle.className = 'plays-reco-err';
+  idle.textContent = '点上面的按钮，看看你现在卡在哪一步。';
+  playsReco.appendChild(idle);
+}
+
 function openPlays() {
   if (!playsEl || playsOpen) return;
   playsOpen = true;
   renderPlayList();
-  playsReco.hidden = true;
-  playsReco.textContent = '';
+  resetReco();
   closePlayDetail();
 
   // 先让屏幕缩矮、键盘面长高，再量键盘区的矩形 —— 顺序反了会量到旧位置

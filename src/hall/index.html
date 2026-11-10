@@ -40,7 +40,7 @@
           <path d="M4 20V11M10 20V5M16 20v-6M2 20h20" />
         </svg>
       </button>
-      <button class="icon-btn" id="btn-plays" title="招式库（⌘K）">
+      <button class="icon-btn" id="btn-plays" title="招式库（⌘J）">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
@@ -480,16 +480,28 @@
         <span class="plays-sub" id="plays-sub">按卡住的地方分组</span>
       </div>
       <div class="plays-tools">
-        <button type="button" class="plays-reco-btn" id="btn-plays-reco">
-          <span aria-hidden="true">✦</span> 推荐
-        </button>
         <button type="button" class="icon-btn" id="btn-plays-close" title="关闭（Esc）">✕</button>
       </div>
     </header>
 
-    <div class="plays-reco" id="plays-reco" hidden></div>
+    <div class="plays-cols">
+      <div class="plays-col-main">
+        <div class="plays-list" id="plays-list"></div>
+      </div>
 
-    <div class="plays-list" id="plays-list"></div>
+      <aside class="plays-col-side">
+        <div class="plays-side-head">
+          <b>推荐</b>
+          <button type="button" class="plays-reco-btn" id="btn-plays-reco">
+            <span aria-hidden="true">✦</span> 看看我在做什么
+          </button>
+        </div>
+        <div class="plays-reco" id="plays-reco"></div>
+        <p class="plays-side-foot">
+          看你最近在改什么，从这 24 条里挑三条。判断先在本地做，本地一个线索都没看出来才问模型。
+        </p>
+      </aside>
+    </div>
 
     <section class="plays-detail" id="plays-detail" hidden>
       <div class="plays-detail-bar">
