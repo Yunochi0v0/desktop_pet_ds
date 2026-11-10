@@ -1914,3 +1914,68 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - 只认常见表达；「每隔 20 分钟提醒我」「明天早上」这类复杂语序会退回聊天，
   由模型追问，不会硬猜。
 - 提醒只在本地，不跨设备；应用彻底退出后不会响（没有做常驻后台进程）。
+
+---
+
+## 2026-11-10 · 产品评审定稿，确定下一阶段为「产品化改造」
+
+### 改了什么
+- 新增 `PRODUCT_REVIEW.md`：从"能不能给陌生人用"的角度审了一遍，结论是
+  自用工具 85 分、对外产品 40—45 分；主要卡在 4 个结构性点
+  （无 Key 即死路、依赖外部安装、记忆在 localStorage、窗口位置不记忆）。
+- 新增 `ROADMAP.md`：P0 四条（离线人格 / 首启引导 / 多屏+位置 / 状态迁移），
+  以及明确的「不做」清单（Live2D、新玩法、账号、云同步、自动更新）。
+- `DECISIONS.md` 追加 D23—D26：离线兜底、状态迁移、不做 Live2D、工作台后端可替换。
+- 根 `AGENTS.md` 改为"主开发线"口径：个人版主开发、比赛版做快照；AI 开工前必读
+  上面三份文档。
+
+### 没改什么
+- 本轮**不动代码**，只落文档与决策；P0-1 从下一次会话开始。
+
+### 验证
+- 文档内引用的行号逐条用 `grep -n` 核对过（见 `PRODUCT_REVIEW.md` 附录）。
+- 确认现状：全仓无 `POSITION` / 位置持久化；`getPrimaryDisplay` 两处；
+  默认 `setIgnoreMouseEvents(true)` 两处；renderer 8769 行。
+
+---
+
+## 2026-11-10 · 工作台招式库（⌘J 抽屉 + 推荐）
+
+### 三个绕不开的架构事实（决定了实现方式）
+1. **DSH 是 `WebContentsView`**，属于原生层，任何 DOM（包括抽屉）都盖不住它。
+   所以打开抽屉时必须 `setVisible(false)`，关闭时恢复。样式表里早有这句注释：
+   「侧栏内提示：只占侧栏宽度，永远不会伸到 DSH 原生层上面」。
+2. **不能用 `transform` 移动含 DSH 的容器**：原生视图的位置靠
+   `getBoundingClientRect` 同步，而 `ResizeObserver` 只看尺寸。transform 让视觉动了、
+   视图留在原地。这也是为什么抽屉只能靠「藏起 DSH」而不是「把 DSH 顶上去」。
+3. **拿不到对话正文**：`session_projcache/sessions/*.json` 只有标题、cwd、token 元数据，
+   正文在 `.jsonl.zstd` 里，Node 没有内置解压。所以推荐只用标题 + 项目信息。
+
+### 完成事项
+- [AI-GEN] `src/hall/plays/catalog.js`：10 条招式的 id / 阶段 / 标题 / 摘要 / 触发词。
+- [AI-GEN] `src/hall/plays/*.md`：10 篇中文正文（英文原文仍在 `docs/prompts/` 对照上游）。
+- [AI-GEN] 抽屉：`top: 48px` 起、`translateY(102%) → 0`、300ms；标题栏留出，
+  其余全部让给抽屉。`⌘J` 开、`Esc` 关、点 ✕ 关。
+- [AI-GEN] 主进程：`hall:play-text`（id 走白名单正则，路径跳不出 plays 目录）、
+  `hall:play-signals`、`hall:recommend`；`hall:copy-text` 上限 4000 → 20000（正文比命令长）。
+- [AI-GEN] 推荐两层：
+  - 本地：会话标题 + 技术栈 + `git status` 文件名，按触发词打分，命中就立刻出，不花钱；
+  - 模型：只有本地一条都没命中才调，走 `hall → 主进程 → 桌宠渲染进程（key 只在那里）→ 回`，
+    15 秒超时、结果不落盘。
+- [AI-GEN] 选目录的逻辑修过一次：一开始直接用最近会话的 cwd，结果用户没选工作区时
+  会去看 `~/Documents/deepseek-harness/default-workspace`（不是 git 仓库），
+  推荐永远没信号。改成「工作台 workspace 优先，没有 .git 就退回最近会话的 cwd」。
+- [AI-GEN] `test/plays.test.js` 6 项：id 唯一、阶段合法、每阶段非空、正文存在且非空壳、
+  没有把英文原文章节直接塞进来。
+
+### 验证
+- 真实 Electron（`.deepworks/tmp/plays-e2e.js`，独立 userData + 临时 git 改动）7 项全绿：
+  抽屉打开 / 10 条 5 组 / 详情 520 字含标题 / 复制 621 字 / 推荐命中
+  「先写会失败的检查 · 提到「test」」/ 关闭复原 / 渲染进程无报错。
+- `npm test` 111 项通过（新增 6）；`node --check` 五个文件通过。
+
+### 已知边界
+- 目前 10 条，目标 20~24（每阶段 4~5 条）。补条目只改 `catalog.js` + 加一个 md，
+  抽屉和推荐都不用动。
+- 点招式只复制到剪贴板，不自动写进 DSH 输入框：跨 view 注入别人的页面在 DSH 更新时必坏。
+- 模型推荐需要桌宠在运行且有 API 密钥；没有就退回本地结果。

@@ -40,6 +40,12 @@
           <path d="M4 20V11M10 20V5M16 20v-6M2 20h20" />
         </svg>
       </button>
+      <button class="icon-btn" id="btn-plays" title="招式库（⌘K）">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
+        </svg>
+      </button>
       <button class="icon-btn" id="btn-settings" title="设置">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -466,6 +472,36 @@
   </div>
 </div>
 
+<aside class="plays" id="plays" hidden>
+  <div class="plays-panel" role="dialog" aria-label="招式库" aria-modal="true">
+    <header class="plays-head">
+      <div class="plays-heading">
+        <b>招式库</b>
+        <span class="plays-sub" id="plays-sub">按卡住的地方分组</span>
+      </div>
+      <div class="plays-tools">
+        <button type="button" class="plays-reco-btn" id="btn-plays-reco">
+          <span aria-hidden="true">✦</span> 推荐
+        </button>
+        <button type="button" class="icon-btn" id="btn-plays-close" title="关闭（Esc）">✕</button>
+      </div>
+    </header>
+
+    <div class="plays-reco" id="plays-reco" hidden></div>
+
+    <div class="plays-list" id="plays-list"></div>
+
+    <section class="plays-detail" id="plays-detail" hidden>
+      <div class="plays-detail-bar">
+        <button type="button" class="plays-back" id="btn-plays-back">← 返回</button>
+        <b id="plays-detail-title"></b>
+        <button type="button" class="plays-copy" id="btn-plays-copy">复制正文</button>
+      </div>
+      <div class="plays-detail-body" id="plays-detail-body"></div>
+    </section>
+  </div>
+</aside>
+
 <div class="cmdk" id="cmdk" hidden>
   <div class="cmdk-box" role="dialog" aria-label="命令面板">
     <input id="cmdk-input" type="text" spellcheck="false" autocomplete="off"
@@ -476,6 +512,7 @@
 </div>
 
 <script src="copy.js"></script>
+<script src="plays/catalog.js"></script>
 <script src="renderer.js"></script>
 </body>
 </html>

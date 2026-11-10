@@ -47,6 +47,7 @@ const notices = require('./notices');
 const personaPresets = require('./persona-presets');
 const lineDiff = require('./diff');
 const usage = require('./usage');
+const markdown = require('./markdown');
 const hooks = require('./hooks');
 const hookPresets = require('./hook-presets');
 
@@ -145,6 +146,9 @@ let dshMessage = '';
 let dshProc = null;
 let dshStarting = false;
 let dshViewHidden = false;
+
+// 招式库的模型精排：请求 id → resolve。桌宠那边算完再回来。
+const recommendWaiters = new Map();
 const manualStops = new WeakSet();
 
 // 自动重连
@@ -305,6 +309,31 @@ function defaultWorkspaceDir() {
 
 function resolveWorkspaceDir() {
   return config.workspaceDir || defaultWorkspaceDir();
+}
+
+/**
+ * 推荐该看哪个目录。
+ *
+ * 优先工作台自己的 workspace；但用户没选过工作区时，那个默认目录往往不是
+ * 代码仓库（推荐会永远没有信号），这时退回最近会话的 cwd —— 那通常才是
+ * 他真正在改的项目。有 .git 的目录优先。
+ */
+function pickSignalCwd(recent) {
+  const candidates = [resolveWorkspaceDir()]
+    .concat((recent || []).map((s) => s.cwd))
+    .filter(Boolean);
+
+  let fallback = '';
+  for (const dir of candidates) {
+    try {
+      if (!fs.statSync(dir).isDirectory()) continue;
+      if (!fallback) fallback = dir;
+      if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    } catch {
+      /* 目录不可读就跳过 */
+    }
+  }
+  return fallback;
 }
 
 /**
@@ -1750,7 +1779,7 @@ function registerIpc() {
   ipcMain.handle('hall:copy-text', (_event, payload) => {
     try {
       const raw = typeof payload === 'string' ? payload : (payload && payload.text);
-      const text = String(raw || '').slice(0, 4000);
+      const text = String(raw || '').slice(0, 20000);
       if (!text) return { ok: false, message: '没有可复制的内容' };
       clipboard.writeText(text);
       return { ok: true };
@@ -2038,6 +2067,97 @@ function registerIpc() {
       }, 200);
     }
     return { ok: true };
+  });
+
+  // ---- 招式库 ----
+  // 正文按需读：10 条加起来五百多行，全塞进页面只会让抽屉变卡。
+  // id 走白名单正则，路径拼接不可能跳出 plays 目录。
+  const PLAY_ID_RE = /^[a-z0-9-]{1,40}$/;
+
+  ipcMain.handle('hall:play-text', (_event, id) => {
+    const key = String(id || '');
+    if (!PLAY_ID_RE.test(key)) return { ok: false, message: '招式 id 不合法' };
+    try {
+      const raw = fs.readFileSync(path.join(__dirname, 'plays', key + '.md'), 'utf8');
+      return { ok: true, text: raw, html: markdown.toHtml(raw) };
+    } catch (err) {
+      return { ok: false, message: '读不到这条招式：' + err.message };
+    }
+  });
+
+  // 推荐用的「用户现在在干什么」。全部本地读取，不联网、不读对话正文
+  // （DSH 的正文在 .jsonl.zstd 里，Node 解不开；这里只用元数据和文件系统）。
+  ipcMain.handle('hall:play-signals', () => {
+    let recent = [];
+    try {
+      const data = usage.load(projcacheDir());
+      recent = (data.recent || []).slice(0, 5).map((s) => ({
+        title: s.title || '',
+        cwd: s.cwd || '',
+        turns: s.turns || 0,
+        lastPromptAt: s.lastPromptAt || 0,
+      }));
+    } catch {}
+
+    const cwd = pickSignalCwd(recent) || '';
+
+    let stack = [];
+    if (cwd) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8'));
+        stack = Object.keys({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) }).slice(0, 14);
+      } catch {}
+    }
+
+    let changed = [];
+    if (cwd) {
+      try {
+        const out = require('node:child_process').execFileSync(
+          'git', ['-C', cwd, 'status', '--porcelain'],
+          { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }
+        );
+        changed = out.split('\n').filter(Boolean).slice(0, 24).map((line) => line.slice(3).trim());
+      } catch {}
+    }
+
+    return { ok: true, recent, cwd, stack, changed };
+  });
+
+  // 模型精排：hall → 这里 → 桌宠渲染进程（key 只存在那边）→ 回来
+  ipcMain.handle('hall:recommend', (_event, payload) => {
+    const pet = getPetWindow();
+    if (!pet || pet.isDestroyed()) {
+      return { ok: false, message: '桌宠没在运行，这一步要用它的 API 密钥' };
+    }
+    const requestId = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        recommendWaiters.delete(requestId);
+        resolve({ ok: false, message: '模型 15 秒没回来，先看下面的本地推荐' });
+      }, 15000);
+      recommendWaiters.set(requestId, (result) => {
+        clearTimeout(timer);
+        recommendWaiters.delete(requestId);
+        resolve(result);
+      });
+      try {
+        pet.webContents.send('pet:recommend', { requestId, payload: payload || {} });
+      } catch (err) {
+        clearTimeout(timer);
+        recommendWaiters.delete(requestId);
+        resolve({ ok: false, message: '叫不动桌宠：' + err.message });
+      }
+    });
+  });
+
+  // 桌宠那边算完的结果。只认当前桌宠窗口，别的 webContents 伪造不了。
+  ipcMain.on('pet:recommend-result', (event, msg) => {
+    const pet = getPetWindow();
+    if (!pet || pet.isDestroyed() || event.sender !== pet.webContents) return;
+    const id = msg && msg.requestId;
+    const waiter = recommendWaiters.get(id);
+    if (!waiter) return;
+    waiter(msg.result || { ok: false, message: '模型没给出结果' });
   });
 
   ipcMain.on('hall:close', () => close());

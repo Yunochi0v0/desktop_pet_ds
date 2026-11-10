@@ -333,6 +333,23 @@ contextBridge.exposeInMainWorld('hallAPI', {
     ipcRenderer.send('hall:set-dsh-visible', Boolean(visible));
   },
 
+  // ---- 招式库 ----
+
+  /** 读一条招式的正文：返回 { ok, text, html }，html 已由主进程渲染好 */
+  playText(id) {
+    return ipcRenderer.invoke('hall:play-text', String(id || ''));
+  },
+
+  /** 推荐用的现场信号：最近会话标题、项目路径、技术栈、改动文件 */
+  playSignals() {
+    return ipcRenderer.invoke('hall:play-signals');
+  },
+
+  /** 让模型从招式里挑 3 个。走桌宠的密钥，15 秒超时 */
+  recommend(payload) {
+    return ipcRenderer.invoke('hall:recommend', payload || {});
+  },
+
   onState(listener) {
     const fn = (_event, payload) => listener(payload);
     ipcRenderer.on('hall:state', fn);

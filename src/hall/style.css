@@ -1735,3 +1735,153 @@ body.settings-open .focus-hud { display: none; }
   font-size: 8.5px; line-height: 1.55; color: #b6c6d8;
   white-space: pre-wrap; word-break: break-word;
 }
+
+/* =============================================================================
+   招式库：从底部推上来的抽屉
+   
+   为什么不是弹窗：弹窗会挡住工作区，而这里要的是「把工作台推上去、忙完再放回来」。
+   为什么打开时要隐藏 DSH 视图：DSH 是 WebContentsView（原生层），任何 DOM 都盖不住它，
+   不隐藏的话抽屉只会在屏幕外滑，或者被屏幕边缘切掉一截。主进程负责 setVisible。
+   ============================================================================= */
+.plays {
+  position: fixed; left: 0; right: 0; top: 48px; bottom: 0; z-index: 70;
+  pointer-events: none;
+}
+.plays[hidden] { display: none; }
+
+.plays-panel {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #0d131d 0%, #080b12 62%);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -30px 80px -30px rgba(0, 0, 0, 0.95);
+  transform: translateY(102%);
+  transition: transform 0.3s cubic-bezier(0.22, 0.61, 0.36, 1);
+  pointer-events: auto;
+}
+.plays.is-open .plays-panel { transform: translateY(0); }
+@media (prefers-reduced-motion: reduce) {
+  .plays-panel { transition: none; }
+}
+
+.plays-head {
+  display: flex; align-items: center; gap: 12px;
+  padding: 13px 18px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.plays-heading { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
+.plays-heading b { font-size: 13px; letter-spacing: 0.02em; color: #e8eef8; }
+.plays-sub { font-size: 10.5px; color: #5c7189; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plays-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+.plays-reco-btn {
+  height: 26px; padding: 0 11px; border-radius: 7px;
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid rgba(94, 234, 212, 0.28);
+  background: rgba(94, 234, 212, 0.08);
+  color: #7dd3c0; font-size: 11px; cursor: pointer;
+  transition: 0.18s;
+}
+.plays-reco-btn:hover { background: rgba(94, 234, 212, 0.16); color: #b9f2e6; }
+.plays-reco-btn[disabled] { opacity: 0.5; cursor: default; }
+.plays-reco-btn.is-busy { opacity: 0.6; }
+
+.plays-reco {
+  margin: 10px 14px 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(94, 234, 212, 0.18);
+  background: rgba(94, 234, 212, 0.05);
+}
+.plays-reco[hidden] { display: none; }
+.plays-reco-head { font-size: 10px; color: #5c7189; margin-bottom: 7px; letter-spacing: 0.04em; }
+.plays-reco-item {
+  display: flex; align-items: baseline; gap: 8px; width: 100%;
+  padding: 5px 6px; margin: 0 -6px; border: 0; border-radius: 6px;
+  background: transparent; color: #cfdaea; font-size: 12px; text-align: left; cursor: pointer;
+}
+.plays-reco-item:hover { background: rgba(255, 255, 255, 0.06); }
+.plays-reco-item .rank { color: #4a5c72; font-size: 10px; font-variant-numeric: tabular-nums; }
+.plays-reco-item .why { color: #6c829c; font-size: 10.5px; }
+.plays-reco-err { color: #b08080; font-size: 11px; line-height: 1.5; }
+
+.plays-list {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 6px 14px 28px;
+  scrollbar-width: thin;
+}
+
+.plays-stage { margin-top: 14px; }
+.plays-stage-head { display: flex; align-items: baseline; gap: 8px; padding: 0 4px 6px; }
+.plays-stage-head b { font-size: 11.5px; color: #9fb0c6; font-weight: 600; }
+.plays-stage-head span { font-size: 10px; color: #4a5c72; }
+
+.plays-item {
+  display: block; width: 100%; text-align: left;
+  padding: 9px 11px; margin-bottom: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.022);
+  color: #dbe5f2; cursor: pointer;
+  transition: 0.16s;
+}
+.plays-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  transform: translateX(2px);
+}
+.plays-item b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
+.plays-item span { display: block; font-size: 10.5px; color: #6c829c; line-height: 1.45; }
+
+.plays-detail {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #0d131d 0%, #080b12 70%);
+  border-radius: 18px 18px 0 0;
+}
+.plays-detail[hidden] { display: none; }
+.plays-detail-bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.plays-detail-bar b { font-size: 12.5px; color: #e8eef8; }
+.plays-back {
+  height: 24px; padding: 0 8px; border-radius: 6px; border: 0;
+  background: transparent; color: #7d90a8; font-size: 11px; cursor: pointer;
+}
+.plays-back:hover { background: rgba(255, 255, 255, 0.07); color: #dbe5f2; }
+.plays-copy {
+  margin-left: auto; height: 26px; padding: 0 12px; border-radius: 7px;
+  border: 1px solid rgba(94, 234, 212, 0.3); background: rgba(94, 234, 212, 0.1);
+  color: #9fe8d8; font-size: 11px; cursor: pointer;
+}
+.plays-copy:hover { background: rgba(94, 234, 212, 0.2); }
+.plays-copy.is-done { border-color: rgba(160, 220, 160, 0.4); color: #b6e6b6; }
+
+.plays-detail-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 4px 22px 36px;
+  font-size: 12.5px; line-height: 1.72; color: #c3cfdd;
+  scrollbar-width: thin;
+}
+.plays-detail-body h1 { font-size: 16px; color: #eef4fb; margin: 16px 0 10px; }
+.plays-detail-body h2 { font-size: 13px; color: #dbe5f2; margin: 18px 0 7px; }
+.plays-detail-body p { margin: 0 0 9px; }
+.plays-detail-body ul, .plays-detail-body ol { margin: 0 0 10px; padding-left: 20px; }
+.plays-detail-body li { margin-bottom: 4px; }
+.plays-detail-body strong { color: #e8eef8; }
+.plays-detail-body code {
+  padding: 1px 5px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08); font-size: 11.5px; color: #9fe8d8;
+}
+.plays-detail-body table { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 11.5px; }
+.plays-detail-body th, .plays-detail-body td {
+  padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); text-align: left;
+}
+.plays-detail-body th { color: #8fa3b8; font-weight: 500; }
+.plays-detail-body blockquote {
+  margin: 0 0 10px; padding: 6px 12px;
+  border-left: 2px solid rgba(94, 234, 212, 0.35); color: #93a6bc;
+}

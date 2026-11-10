@@ -307,6 +307,28 @@ contextBridge.exposeInMainWorld('petAPI', {
    * @param {(payload: {items: Array<{id: string, text: string, dueAt: number}>}) => void} handler
    * @returns {() => void} 取消订阅
    */
+  /**
+   * 工作台的招式库要挑 3 个招式，需要借用这里的 API 密钥。
+   * 请求由主进程转发过来，算完必须原路回一个结果。
+   * @param {(payload: {requestId: string, payload: object}) => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onRecommend(handler) {
+    const listener = (_event, payload) => {
+      if (typeof handler === 'function') handler(payload);
+    };
+    ipcRenderer.on('pet:recommend', listener);
+    return () => ipcRenderer.removeListener('pet:recommend', listener);
+  },
+
+  /** 把推荐结果交回主进程，再由它送到工作台 */
+  recommendReply(requestId, result) {
+    ipcRenderer.send('pet:recommend-result', {
+      requestId: String(requestId || ''),
+      result: result || { ok: false, message: '空结果' },
+    });
+  },
+
   onReminderFired(handler) {
     const listener = (_event, payload) => {
       if (typeof handler === 'function') handler(payload);

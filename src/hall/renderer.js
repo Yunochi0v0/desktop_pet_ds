@@ -1810,7 +1810,19 @@ document.addEventListener('keydown', (e) => {
     return;
   }
 
+  // ⌘J：招式库。用 J 而不是 K，因为 K 已经是命令面板。
+  if (meta && !e.shiftKey && (e.key === 'j' || e.key === 'J')) {
+    e.preventDefault();
+    togglePlays();
+    return;
+  }
+
   if (e.key !== 'Escape') return;
+  if (playsOpen) {
+    e.preventDefault();
+    closePlays();
+    return;
+  }
   if (!$('cmdk').hidden) return;                    // 面板自己处理
   if (guideModal && !guideModal.hidden) return;   // 上一条监听已经处理
   if (!onboardEl.hidden) return;                  // 首次引导必须走按钮
@@ -2923,4 +2935,301 @@ if (window.hallAPI && window.hallAPI.onHooksResult) {
         + '<pre>' + escapeHtml(result.output || '(没有输出)') + '</pre>';
     }
   });
+}
+
+// =============================================================================
+// 招式库：底部抽屉
+//
+// 为什么打开时要 setDshVisible(false)：DSH 是 WebContentsView，属于原生层，
+// 任何 DOM（包括这个抽屉）都盖不住它。不藏起来的话，抽屉滑上来只会被屏幕边缘
+// 切掉一截。关掉时恢复，DSH 本身没被销毁，滚动位置和输入内容都还在。
+// =============================================================================
+const playsEl = $('plays');
+const playsSub = $('plays-sub');
+const playsList = $('plays-list');
+const playsReco = $('plays-reco');
+const playsDetail = $('plays-detail');
+const playsDetailTitle = $('plays-detail-title');
+const playsDetailBody = $('plays-detail-body');
+const btnPlaysReco = $('btn-plays-reco');
+const btnPlaysClose = $('btn-plays-close');
+const btnPlaysBack = $('btn-plays-back');
+const btnPlaysCopy = $('btn-plays-copy');
+
+let playsOpen = false;
+let playsDetailId = null;
+let recoSeq = 0;
+
+function renderPlayList() {
+  const all = window.HALL_PLAYS || [];
+  const stages = window.HALL_PLAY_STAGES || [];
+  const frag = document.createDocumentFragment();
+  let count = 0;
+
+  for (const stage of stages) {
+    const items = all.filter((p) => p.stage === stage.id);
+    if (!items.length) continue;
+
+    const sec = document.createElement('div');
+    sec.className = 'plays-stage';
+
+    const head = document.createElement('div');
+    head.className = 'plays-stage-head';
+    const label = document.createElement('b');
+    label.textContent = stage.label;
+    const hint = document.createElement('span');
+    hint.textContent = stage.hint;
+    head.append(label, hint);
+    sec.appendChild(head);
+
+    for (const play of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'plays-item';
+      btn.dataset.id = play.id;
+      const title = document.createElement('b');
+      title.textContent = play.title;
+      const summary = document.createElement('span');
+      summary.textContent = play.summary;
+      btn.append(title, summary);
+      sec.appendChild(btn);
+      count += 1;
+    }
+    frag.appendChild(sec);
+  }
+
+  playsList.textContent = '';
+  playsList.appendChild(frag);
+  playsSub.textContent = count + ' 条 · 按卡住的地方分组';
+}
+
+function openPlays() {
+  if (!playsEl || playsOpen) return;
+  playsOpen = true;
+  renderPlayList();
+  playsReco.hidden = true;
+  playsReco.textContent = '';
+  closePlayDetail();
+  playsEl.hidden = false;
+  requestAnimationFrame(() => playsEl.classList.add('is-open'));
+  setDshVisible(false);
+  setTimeout(() => btnPlaysClose && btnPlaysClose.focus(), 90);
+}
+
+function closePlays() {
+  if (!playsEl || !playsOpen) return;
+  playsOpen = false;
+  playsEl.classList.remove('is-open');
+  closePlayDetail();
+  setTimeout(() => {
+    if (!playsOpen) playsEl.hidden = true;
+  }, 320);
+  setDshVisible(true);
+}
+
+function togglePlays() {
+  if (playsOpen) closePlays();
+  else openPlays();
+}
+
+async function openPlayDetail(id) {
+  const play = (window.HALL_PLAYS || []).find((p) => p.id === id);
+  if (!play) return;
+  playsDetailId = id;
+  playsDetailTitle.textContent = play.title;
+  playsDetailBody.textContent = '读取中…';
+  playsDetailBody.dataset.raw = '';
+  playsDetail.hidden = false;
+
+  const res = await window.hallAPI.playText(id);
+  if (playsDetailId !== id) return; // 期间换了别的招式
+  if (!res || !res.ok) {
+    playsDetailBody.textContent = (res && res.message) || '读不到这条招式。';
+    return;
+  }
+  // html 由主进程的迷你 Markdown 渲染，已经转义过
+  playsDetailBody.innerHTML = res.html;
+  playsDetailBody.dataset.raw = res.text || '';
+  playsDetailBody.scrollTop = 0;
+}
+
+function closePlayDetail() {
+  playsDetailId = null;
+  if (playsDetail) playsDetail.hidden = true;
+}
+
+async function copyCurrentPlay() {
+  const raw = (playsDetailBody && playsDetailBody.dataset.raw) || '';
+  if (!raw) return;
+  const res = await window.hallAPI.copyText(raw);
+  if (res && res.ok) {
+    btnPlaysCopy.textContent = '已复制 · 去粘贴';
+    btnPlaysCopy.classList.add('is-done');
+    setTimeout(() => {
+      btnPlaysCopy.textContent = '复制正文';
+      btnPlaysCopy.classList.remove('is-done');
+    }, 2200);
+  } else {
+    showToast('复制失败：' + ((res && res.message) || '未知原因'), 3200);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 推荐
+//
+// 先本地打分（0 成本、立刻出）；只有本地一个关键词都没命中，才去叫模型。
+// 模型那边是选择题，候选固定 10 个，不容易跑偏，但要多等一两秒。
+// -----------------------------------------------------------------------------
+function localRecommend(signals) {
+  const titles = ((signals && signals.recent) || []).map((s) => s.title || '').join(' ');
+  const files = ((signals && signals.changed) || []).join(' ');
+  const stack = ((signals && signals.stack) || []).join(' ');
+  const haystack = (titles + ' ' + files + ' ' + stack).toLowerCase();
+
+  const scored = (window.HALL_PLAYS || []).map((play) => {
+    let score = 0;
+    const why = [];
+    for (const trigger of play.triggers || []) {
+      const needle = String(trigger).toLowerCase();
+      if (needle && haystack.includes(needle)) {
+        score += 4;
+        why.push('提到「' + trigger + '」');
+      }
+    }
+    if (score > 0 && files) score += 0.5;
+    return { play, score, why: why.slice(0, 2) };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored.filter((item) => item.score > 0).slice(0, 3);
+  return { items: top, best: top.length ? top[0].score : 0 };
+}
+
+function renderReco(items, label) {
+  playsReco.hidden = false;
+  playsReco.textContent = '';
+
+  const head = document.createElement('div');
+  head.className = 'plays-reco-head';
+  head.textContent = label;
+  playsReco.appendChild(head);
+
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'plays-reco-err';
+    empty.textContent = '这次没看出你在做哪一步。直接按「卡在哪」往下找也行。';
+    playsReco.appendChild(empty);
+    return;
+  }
+
+  items.forEach((item, index) => {
+    const play = item.play;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'plays-reco-item';
+    btn.dataset.id = play.id;
+
+    const rank = document.createElement('span');
+    rank.className = 'rank';
+    rank.textContent = index + 1;
+
+    const title = document.createElement('span');
+    title.textContent = play.title;
+
+    const why = document.createElement('span');
+    why.className = 'why';
+    why.textContent = (item.why && item.why[0]) || '';
+
+    btn.append(rank, title, why);
+    playsReco.appendChild(btn);
+  });
+}
+
+function recoError(message) {
+  playsReco.hidden = false;
+  playsReco.textContent = '';
+  const head = document.createElement('div');
+  head.className = 'plays-reco-head';
+  head.textContent = '推荐';
+  const err = document.createElement('div');
+  err.className = 'plays-reco-err';
+  err.textContent = message;
+  playsReco.append(head, err);
+}
+
+async function runRecommend() {
+  const seq = ++recoSeq;
+  btnPlaysReco.disabled = true;
+  btnPlaysReco.classList.add('is-busy');
+  playsReco.hidden = false;
+  playsReco.textContent = '看看你在做什么…';
+
+  try {
+    const signals = await window.hallAPI.playSignals();
+    if (seq !== recoSeq) return;
+
+    const local = localRecommend(signals);
+    if (local.items.length) {
+      renderReco(local.items, '从你正在做的事推的（本地判断）');
+      return;
+    }
+
+    // 本地一个都没对上，才花钱问模型
+    playsReco.textContent = '本地没看出线索，让模型想想…';
+    const options = (window.HALL_PLAYS || []).map((p) => ({
+      id: p.id,
+      title: p.title,
+      stage: p.stage,
+      summary: p.summary,
+    }));
+    const res = await window.hallAPI.recommend({
+      sessions: (signals.recent || []).map((s) => s.title).filter(Boolean).slice(0, 5),
+      stack: (signals.stack || []).slice(0, 10),
+      changed: (signals.changed || []).slice(0, 12),
+      options,
+    });
+    if (seq !== recoSeq) return;
+
+    if (!res || !res.ok) {
+      recoError((res && res.message) || '模型没给出结果');
+      return;
+    }
+
+    const picked = (res.picks || [])
+      .map((pick) => {
+        const play = (window.HALL_PLAYS || []).find((p) => p.id === pick.id);
+        return play ? { play, why: [pick.why || ''] } : null;
+      })
+      .filter(Boolean);
+
+    renderReco(picked, '模型从你正在做的事里挑的');
+    if (!picked.length) recoError('模型也没给出可用的建议，往下自己挑一条吧。');
+  } catch (err) {
+    recoError('推荐失败：' + err.message);
+  } finally {
+    if (seq === recoSeq) {
+      btnPlaysReco.disabled = false;
+      btnPlaysReco.classList.remove('is-busy');
+    }
+  }
+}
+
+if (playsEl) {
+  if (btnPlaysClose) btnPlaysClose.addEventListener('click', closePlays);
+  if (btnPlaysBack) btnPlaysBack.addEventListener('click', closePlayDetail);
+  if (btnPlaysCopy) btnPlaysCopy.addEventListener('click', copyCurrentPlay);
+  if (btnPlaysReco) btnPlaysReco.addEventListener('click', runRecommend);
+
+  playsList.addEventListener('click', (e) => {
+    const btn = e.target.closest('.plays-item');
+    if (btn && btn.dataset.id) openPlayDetail(btn.dataset.id);
+  });
+
+  playsReco.addEventListener('click', (e) => {
+    const btn = e.target.closest('.plays-reco-item');
+    if (btn && btn.dataset.id) openPlayDetail(btn.dataset.id);
+  });
+
+  const btnPlays = $('btn-plays');
+  if (btnPlays) btnPlays.addEventListener('click', togglePlays);
 }
