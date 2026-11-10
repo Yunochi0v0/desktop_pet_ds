@@ -3046,11 +3046,18 @@ function openPlays() {
   resetReco();
   closePlayDetail();
 
+  // 笔记本整体上移贴顶，给抽屉腾地方；尺寸不变，屏幕比例还是原样。
+  // 类加在 .monitor-area 上：它的交叉轴对齐才决定屏幕位置
+  const area = document.querySelector('.monitor-area');
+  if (area) area.classList.add('is-plays');
+
   playsEl.hidden = false;
-  // 笔记本尺寸不动：面板直接贴屏幕底边，等一帧让 hidden 生效后量，量完再滑入
+  // 等一帧让上移生效后再量屏幕底边。尺寸没变，ResizeObserver 不会触发，
+  // 必须手动把新位置告诉主进程，否则 DSH 视图会留在原来的位置错开
   requestAnimationFrame(() => {
     placePlaysSheet();
     placePlaysSheet();
+    scheduleBounds();
     requestAnimationFrame(() => playsEl.classList.add('is-open'));
   });
 
@@ -3065,6 +3072,9 @@ function closePlays() {
   setTimeout(() => {
     if (playsOpen) return;
     playsEl.hidden = true;
+    const area = document.querySelector('.monitor-area');
+    if (area) area.classList.remove('is-plays');
+    scheduleBounds();
   }, 300);
 }
 
@@ -3096,7 +3106,10 @@ async function openPlayDetail(id) {
   // html 由主进程的迷你 Markdown 渲染，已经转义过
   playsDetailBody.innerHTML = res.html;
   playsDetailBody.dataset.raw = res.text || '';
+  // 正文里的第一个代码块是可粘贴的提示词模版，复制按钮只复制它
+  playsDetailBody.dataset.prompt = res.prompt || '';
   playsDetailBody.scrollTop = 0;
+  if (btnPlaysCopy) btnPlaysCopy.textContent = res.prompt ? '复制提示词' : '复制正文';
 }
 
 function closePlayDetail() {
@@ -3105,14 +3118,17 @@ function closePlayDetail() {
 }
 
 async function copyCurrentPlay() {
+  // 优先复制提示词模版：整篇正文是给人看的说明，粘给 AI 没有用
+  const prompt = (playsDetailBody && playsDetailBody.dataset.prompt) || '';
   const raw = (playsDetailBody && playsDetailBody.dataset.raw) || '';
-  if (!raw) return;
-  const res = await window.hallAPI.copyText(raw);
+  const payload = prompt || raw;
+  if (!payload) return;
+  const res = await window.hallAPI.copyText(payload);
   if (res && res.ok) {
     btnPlaysCopy.textContent = '已复制 · 去粘贴';
     btnPlaysCopy.classList.add('is-done');
     setTimeout(() => {
-      btnPlaysCopy.textContent = '复制正文';
+      btnPlaysCopy.textContent = prompt ? '复制提示词' : '复制正文';
       btnPlaysCopy.classList.remove('is-done');
     }, 2200);
   } else {

@@ -381,10 +381,20 @@ body[data-state="eat"] .screen-glow { opacity: 0.55; }
 }
 
 /* 键盘面：银色掌托 + 黑色键帽 */
-/* 招式库打开时笔记本完全不动：屏幕保持原尺寸，抽屉只占「屏幕以下」那块空白。
-   不缩屏幕：缩了 DSH 会跟着变矮，用户要的是「抽屉是抽屉，屏幕是屏幕」。
-   抽屉矩形由 JS 按屏幕底边算（见 hall/renderer.js 的 placePlaysSheet），
-   所以这里不需要任何打开状态下的规则。 */
+/* 招式库打开：笔记本整体上移贴住顶部，把下面的空间全让给抽屉。
+   只改位置不改尺寸：用 align-self + margin-top（flex 元素），不是缩高度，
+   屏幕仍是 1.505 原比例，DSH 视图只会被重启一次位置，不会逐帧重排。
+   尺寸不变时 ResizeObserver 不触发，所以位置同步靠 renderer 手动调 scheduleBounds()。
+   抽屉矩形由 JS 按屏幕底边算（见 hall/renderer.js 的 placePlaysSheet）。 */
+.monitor-area.is-plays {
+  align-items: flex-start;
+  padding-top: 6px;
+}
+/* 两层都要改：.monitor-unit 自己也是 flex 居中，只改外层只上移十来像素 */
+.monitor-area.is-plays .monitor-unit { align-items: flex-start; }
+/* 注意：不能写 .laptop.is-plays { align-self: flex-start } —— .monitor-unit 的高度
+   是内容自适应（height:100% 在 flex 里没解析），交叉轴上没有多余空间可分，
+   align-self 等于没写。上移必须作用在 .monitor-area 的交叉轴对齐上。 */
 
 .deck {
   position: absolute;
@@ -1930,6 +1940,18 @@ body.settings-open .focus-hud { display: none; }
   padding: 1px 5px; border-radius: 4px;
   background: rgba(255, 255, 255, 0.08); font-size: 11.5px; color: #9fe8d8;
 }
+/* 提示词模版：和普通引用块明显不同，一眼看出这段是要复制走的 */
+.plays-detail-body pre {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(94, 234, 212, 0.22);
+  background: rgba(94, 234, 212, 0.06);
+  font-size: 11.5px; line-height: 1.66;
+  white-space: pre-wrap; word-break: break-word;
+  overflow-x: auto;
+}
+.plays-detail-body pre code { padding: 0; background: transparent; color: #cfe6e0; font-size: inherit; }
 .plays-detail-body table { width: 100%; border-collapse: collapse; margin: 0 0 12px; font-size: 11.5px; }
 .plays-detail-body th, .plays-detail-body td {
   padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); text-align: left;

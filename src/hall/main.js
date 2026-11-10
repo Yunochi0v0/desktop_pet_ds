@@ -2070,7 +2070,7 @@ function registerIpc() {
   });
 
   // ---- 招式库 ----
-  // 正文按需读：10 条加起来五百多行，全塞进页面只会让抽屉变卡。
+  // 正文按需读：24 条全塞进页面只会让抽屉变卡。
   // id 走白名单正则，路径拼接不可能跳出 plays 目录。
   const PLAY_ID_RE = /^[a-z0-9-]{1,40}$/;
 
@@ -2079,7 +2079,11 @@ function registerIpc() {
     if (!PLAY_ID_RE.test(key)) return { ok: false, message: '招式 id 不合法' };
     try {
       const raw = fs.readFileSync(path.join(__dirname, 'plays', key + '.md'), 'utf8');
-      return { ok: true, text: raw, html: markdown.toHtml(raw) };
+      // 正文里第一个代码块就是可粘贴的提示词模版，复制按钮只复制它。
+      // 没有代码块时 prompt 为空，渲染层退回复制全文。
+      const fence = raw.match(/```[a-zA-Z0-9-]*\r?\n([\s\S]*?)```/);
+      const prompt = fence ? fence[1].trim() : '';
+      return { ok: true, text: raw, html: markdown.toHtml(raw), prompt };
     } catch (err) {
       return { ok: false, message: '读不到这条招式：' + err.message };
     }

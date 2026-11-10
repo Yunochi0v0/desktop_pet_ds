@@ -71,3 +71,14 @@ test('正文里没有残留英文原文的大段抄袭痕迹', () => {
     }
   }
 });
+
+test('每条正文都有可复制的提示词模版', () => {
+  // 详情页是给人看的说明，复制按钮只复制第一个代码块。
+  // 少一条模版，用户复制到的就是一整段解释，粘给 AI 完全没用。
+  for (const play of catalog.HALL_PLAYS) {
+    const body = fs.readFileSync(path.join(PLAYS_DIR, play.id + '.md'), 'utf8');
+    const m = body.match(/```[a-zA-Z0-9-]*\r?\n([\s\S]*?)```/);
+    assert.ok(m, play.id + ' 没有提示词模版代码块');
+    assert.ok(m[1].trim().length > 80, play.id + ' 的提示词模版太短，可能没写完');
+  }
+});
