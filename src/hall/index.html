@@ -474,34 +474,29 @@
 
 <aside class="plays" id="plays" hidden>
   <div class="plays-panel" role="dialog" aria-label="招式库" aria-modal="true">
-    <header class="plays-head">
-      <div class="plays-heading">
-        <b>招式库</b>
-        <span class="plays-sub" id="plays-sub">按卡住的地方分组</span>
-      </div>
-      <div class="plays-tools">
-        <button type="button" class="icon-btn" id="btn-plays-close" title="关闭（Esc）">✕</button>
-      </div>
-    </header>
+    <!-- 左：竖排标题轨 | 中：招式 | 右：推荐 -->
+    <aside class="plays-rail">
+      <div class="plays-rail-title">招式库</div>
+      <span class="plays-rail-count" id="plays-sub">24 条</span>
+      <button type="button" class="icon-btn plays-rail-close" id="btn-plays-close" title="关闭（Esc）">✕</button>
+    </aside>
 
-    <div class="plays-cols">
-      <div class="plays-col-main">
-        <div class="plays-list" id="plays-list"></div>
-      </div>
-
-      <aside class="plays-col-side">
-        <div class="plays-side-head">
-          <b>推荐</b>
-          <button type="button" class="plays-reco-btn" id="btn-plays-reco">
-            <span aria-hidden="true">✦</span> 看看我在做什么
-          </button>
-        </div>
-        <div class="plays-reco" id="plays-reco"></div>
-        <p class="plays-side-foot">
-          看你最近在改什么，从这 24 条里挑三条。判断先在本地做，本地一个线索都没看出来才问模型。
-        </p>
-      </aside>
+    <div class="plays-col-main">
+      <div class="plays-list" id="plays-list"></div>
     </div>
+
+    <aside class="plays-col-side">
+      <div class="plays-side-head">
+        <b>推荐</b>
+        <button type="button" class="plays-reco-btn" id="btn-plays-reco">
+          <span aria-hidden="true">✦</span> 看看我在做什么
+        </button>
+      </div>
+      <div class="plays-reco" id="plays-reco"></div>
+      <p class="plays-side-foot">
+        看你最近在改什么，从这 24 条里挑三条。判断先在本地做，本地一个线索都没看出来才问模型。
+      </p>
+    </aside>
 
     <section class="plays-detail" id="plays-detail" hidden>
       <div class="plays-detail-bar">

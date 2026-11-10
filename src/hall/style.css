@@ -1762,7 +1762,8 @@ body.settings-open .focus-hud { display: none; }
 
 .plays-panel {
   position: absolute; inset: 0;
-  display: flex; flex-direction: column;
+  /* 左中右三栏：标题轨（最窄）/ 招式 / 推荐 */
+  display: flex; flex-direction: row;
   background: linear-gradient(180deg, #0d131d 0%, #080b12 62%);
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 18px 18px 0 0;
@@ -1776,18 +1777,27 @@ body.settings-open .focus-hud { display: none; }
   .plays-panel { transition: none; }
 }
 
-.plays-head {
-  display: flex; align-items: center; gap: 12px;
-  padding: 13px 18px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+/* 左轨：竖排标题，三栏里最窄的一栏，只占 56px */
+.plays-rail {
+  flex: 0 0 56px;
+  display: flex; flex-direction: column; align-items: center;
+  gap: 12px;
+  padding: 14px 0 12px;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, rgba(94, 234, 212, 0.05), transparent 42%);
 }
-.plays-heading { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
-.plays-heading b { font-size: 13px; letter-spacing: 0.02em; color: #e8eef8; }
-.plays-sub { font-size: 10.5px; color: #5c7189; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plays-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+/* vertical-rl + upright：中文和数字都正立，从上往下读 */
+.plays-rail-title {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 0.3em;
+  font-size: 15px; font-weight: 600; color: #e8eef8;
+  margin-bottom: auto;              /* 标题贴顶，条数和关闭按钮贴底 */
+}
+.plays-rail-count { font-size: 10px; color: #5c7189; letter-spacing: 0.02em; }
+.plays-rail-close { flex: 0 0 auto; }
 
-/* 左右两栏：左列表可滚，右推荐常驻 */
-.plays-cols { flex: 1; min-height: 0; display: flex; }
+/* 中：招式列表，唯一可纵向滚动的一栏 */
 .plays-col-main { flex: 1; min-width: 0; display: flex; }
 .plays-col-side {
   flex: 0 0 262px;
@@ -1807,14 +1817,7 @@ body.settings-open .focus-hud { display: none; }
 /* margin-top: auto 把它推到栏底：推荐结果多少都不影响这句落点 */
 .plays-side-foot { margin: auto 2px 0; padding-top: 12px; font-size: 10.5px; line-height: 1.6; color: #4a5c72; }
 
-/* 窗口窄的时候上下排：右栏挪到下面，别把列表挤成一条缝 */
-@media (max-width: 900px) {
-  .plays-cols { flex-direction: column; }
-  .plays-col-side {
-    flex: 0 0 auto; max-height: 46%;
-    border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.07);
-  }
-}
+/* 面板宽度上限 750，三栏比例已经固定；窗口再窄也保持左中右，不改成上下排 */
 
 .plays-reco-btn {
   height: 26px; padding: 0 11px; border-radius: 7px;
@@ -1854,7 +1857,7 @@ body.settings-open .focus-hud { display: none; }
 
 .plays-list {
   flex: 1; min-height: 0; overflow-y: auto;
-  padding: 8px 16px 24px;
+  padding: 12px 16px 24px;
   scrollbar-width: thin;
   /* 底部渐隐：面板矮，列表超出时不加这个会被一刀切断，看着像渲染坏了 */
   -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 22px), transparent);

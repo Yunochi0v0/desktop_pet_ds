@@ -3026,7 +3026,7 @@ function renderPlayList() {
 
   playsList.textContent = '';
   playsList.appendChild(frag);
-  playsSub.textContent = count + ' 条 · 按卡住的地方分组';
+  playsSub.textContent = count + ' 条';
 }
 
 /** 推荐栏的初始状态：给一句能立刻照做的提示，别留一块空的框 */
