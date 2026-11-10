@@ -74,6 +74,26 @@ body[data-state="sleep"] .face-glow { opacity: 0.12; }
 body[data-state="eat"] .state-pill i { background: #fbbf24; box-shadow: 0 0 8px #fbbf24; }
 body[data-state="sleep"] .state-pill i { background: #a78bfa; box-shadow: 0 0 8px #a78bfa; }
 
+/* 标题栏最右：把大厅收起来，回到桌面那只球 */
+.back-btn {
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: #9fb0c6;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.back-btn:hover {
+  border-color: rgba(94, 234, 212, 0.45);
+  background: rgba(94, 234, 212, 0.08);
+  color: #d7f7f0;
+}
+
 .icon-btn {
   width: 28px; height: 28px; border-radius: 8px;
   border: 1px solid transparent; background: transparent;
@@ -245,14 +265,15 @@ body[data-state="eat"] .meta .dot { background: #fbbf24; box-shadow: 0 0 7px #fb
 }
 body[data-state="sleep"] .meta .dot { background: #a78bfa; box-shadow: 0 0 7px #a78bfa; }
 
-.back-btn {
+/* 侧栏底部这一颗比标题栏那颗大一点：它是主要出口，不只是快捷方式 */
+.side-actions .back-btn {
   align-self: flex-start;
   font: inherit; font-size: 10.5px; color: #a8b8cc;
   border: 1px solid var(--line); background: rgba(255, 255, 255, 0.035);
   padding: 7px 12px; border-radius: 8px; cursor: pointer;
   transition: 0.2s;
 }
-.back-btn:hover { background: rgba(255, 255, 255, 0.08); color: #e8eef8; }
+.side-actions .back-btn:hover { background: rgba(255, 255, 255, 0.08); color: #e8eef8; }
 
 /* ---------- 显示器 ---------- */
 .monitor-area {

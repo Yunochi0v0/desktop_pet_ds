@@ -136,6 +136,10 @@ const clipSelect = document.getElementById('clip-select');
 const pomoChip = document.getElementById('pomo-chip');
 const pomoChipText = document.getElementById('pomo-chip-text');
 
+// Phase 4 新增：工作台状态条（工作台在忙时才出现）
+const hallChip = document.getElementById('hall-chip');
+const hallChipText = document.getElementById('hall-chip-text');
+
 // Phase 3.27 新增：天气页（#bubble 的第六个视图，不再是独立卡片）
 const weatherPage = document.getElementById('weather-page');
 const weatherFx = document.getElementById('weather-fx');
@@ -1446,6 +1450,11 @@ const state = {
   // 所以这里的时间**只会跳变到主进程说的值**，自己绝不会多走一秒。
   pomodoro: { phase: POMO_IDLE, remainingMs: 0, totalMs: 0 },
   pomoChipSize: { w: 0, h: 0 }, // 胶囊实测尺寸（定位用）
+
+  // —— 工作台联动（Phase 4）——
+  // 只读快照：工作台推什么就画什么，不反向影响桌宠自己的状态机。
+  hallInfo: null,
+  hallChipH: 0, // 状态条实测高度（定位用）
   // Phase 3.23：「好耶」窗口。用时间戳而不是布尔 —— 布尔要靠定时器复位，
   // 定时器被节流的常驻窗口里一旦漏掉一次，她就会永远举着手。
   cheerUntil: 0,
@@ -1757,6 +1766,7 @@ async function init() {
   // 7.7) Phase 3.18：订阅番茄钟推送 + 拉一次当前状态。
   //      放在 updateBaseState 之后：状态回来时才知道该不该换成「敲代码 / 睡姿」。
   bindPomodoroEvents();
+  bindHallEvents();
 
   // 7.8) Phase 3.21：语音 / 剪贴板吐槽。
   //      两个开关都从 localStorage 恢复；剪贴板监听由这里「按需开启」，
@@ -4919,7 +4929,127 @@ function renderPomoChip() {
  * 所以气泡一打开，胶囊就自动躲到角色脚下；气泡翻到下方时再回到头顶。
  * 最后统一钳制进屏幕，避免贴边被裁。
  */
+// -----------------------------------------------------------------------------
+// 工作台联动：把大厅那边的状态画成桌面上的一条小胶囊
+//
+// 只做展示，不参与命中检测，也不改桌宠自己的 face / mood / pomodoro。
+// 目的很单纯：你回到桌面后，仍然知道工作台在干什么。
+// -----------------------------------------------------------------------------
+
+function formatHallMs(ms) {
+  const secs = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  const m = Math.floor(secs / 60);
+  const s2 = secs % 60;
+  return m + ':' + String(s2).padStart(2, '0');
+}
+
+/** 什么情况下值得占一条屏幕空间；不值得就返回 null（直接不显示） */
+function hallChipContent(info) {
+  if (!info) return null;
+  const focus = info.focus || {};
+  if (focus.phase === 'work') {
+    return { text: '工作台 · 专注 ' + formatHallMs(focus.remainingMs), tone: 'busy' };
+  }
+  if (focus.phase === 'break') {
+    return { text: '工作台 · 休息 ' + formatHallMs(focus.remainingMs), tone: 'busy' };
+  }
+  if (focus.phase === 'paused') return { text: '工作台 · 专注已暂停', tone: 'quiet' };
+
+  if (info.dsh === 'loading') return { text: '工作台 · DSH 启动中', tone: 'quiet' };
+  if (info.dsh === 'error') return { text: '工作台 · DSH 没连上', tone: 'quiet' };
+  if (info.dsh === 'ready') return { text: '工作台 · 待命中', tone: 'quiet' };
+  return null;
+}
+
+function renderHallState(info) {
+  if (!hallChip) return;
+  state.hallInfo = info || null;
+
+  const content = hallChipContent(info);
+  if (!content) {
+    hallChip.classList.remove('is-on');
+    hallChip.setAttribute('aria-hidden', 'true');
+    return;
+  }
+
+  if (hallChipText) hallChipText.textContent = content.text;
+  hallChip.dataset.tone = content.tone;
+  hallChip.setAttribute('aria-hidden', 'false');
+  hallChip.classList.add('is-on');
+
+  // 文字长度会变（「专注 24:59」→「待命中」），每次显示重新量一次
+  if (hallChip.offsetHeight) state.hallChipH = hallChip.offsetHeight;
+  positionHallChip();
+}
+
+/**
+ * 状态条定位：默认贴脚下（头顶留给 pomo-chip）。
+ * 脚下放不下就翻到头顶；和 pomo-chip 真的撞上了再让开一格。
+ */
+function positionHallChip() {
+  if (!hallChip || !state.hallInfo) return;
+
+  const box = state.box;
+  const bounds = state.bounds;
+  if (!box || !bounds) return;
+
+  const h = state.hallChipH || hallChip.offsetHeight || 22;
+  // 立绘画出来比画框上下各高约 5%，见 positionPomoChip 的说明
+  const bleed = Math.round((box.h * 0.1) / 2);
+  const x = state.pos.x + box.w / 2;
+
+  let y = state.pos.y + box.h + bleed + POMO_CHIP_GAP;
+  if (y + h > bounds.height) {
+    y = state.pos.y - bleed - h - POMO_CHIP_GAP;
+  }
+
+  // 两个胶囊都在脚下时会叠在一起：让 hall-chip 再往下 / 往上让一格
+  if (pomoChip && pomoChip.classList.contains('is-on') && state.pomodoro.phase !== POMO_IDLE) {
+    const rect = pomoChip.getBoundingClientRect();
+    if (Math.abs(rect.top - y) < h + 4) {
+      y = rect.top > y ? y - (h + 6) : y + (h + 6);
+    }
+  }
+
+  y = Math.max(0, Math.min(y, bounds.height - h));
+  hallChip.style.left = x + 'px';
+  hallChip.style.top = y + 'px';
+}
+
+/** 订阅工作台状态 + 交接动画 */
+function bindHallEvents() {
+  if (!api) return;
+
+  if (typeof api.onHallState === 'function') {
+    api.onHallState((info) => renderHallState(info));
+  }
+
+  if (typeof api.onDepart === 'function') {
+    api.onDepart(() => {
+      if (pet && pet.classList) pet.classList.add('is-departing');
+    });
+  }
+
+  if (typeof api.onArrive === 'function') {
+    api.onArrive(() => {
+      if (!pet || !pet.classList) return;
+      pet.classList.remove('is-departing');
+      pet.classList.remove('is-arriving');
+      // 强制重排，让连续两次回来也能重播动画
+      void pet.offsetWidth;
+      pet.classList.add('is-arriving');
+      setTimeout(() => {
+        if (pet && pet.classList) pet.classList.remove('is-arriving');
+      }, 360);
+    });
+  }
+}
+
 function positionPomoChip() {
+  // 工作台状态条跟着球一起移动（所有定位调用点都会走到这里）。
+  // 放在早退之前：pomo 空闲时这个函数也会被调，状态条照样要跟。
+  positionHallChip();
+
   if (!pomoChip || state.pomodoro.phase === POMO_IDLE) return;
 
   const { w, h } = state.pomoChipSize;

@@ -3596,3 +3596,76 @@ body[data-mood="excited"] .pet-core::before {
     animation: none;
   }
 }
+
+/* =============================================================================
+   工作台联动（Phase 4）
+   ============================================================================= */
+
+/* 桌子上的小状态条：工作台在干什么。
+   默认贴脚下，和头顶的 pomo-chip 分开，避免两个胶囊叠在一起。 */
+.hall-chip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  transform: translateX(-50%);
+
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(18, 24, 36, 0.84);
+  border: 1px solid rgba(94, 234, 212, 0.26);
+  color: #9fe9dc;
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 12px rgba(10, 20, 30, 0.28);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.hall-chip.is-on {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* 专注计时用亮色，只是「DSH 在线」用灰一档，别一直抢眼 */
+.hall-chip[data-tone="busy"] {
+  border-color: rgba(94, 234, 212, 0.55);
+  color: #c4f7ee;
+}
+
+.hall-chip[data-tone="quiet"] {
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #8fa3b8;
+}
+
+/* 交接动画：去工作台时缩下去，回来时弹一下。
+   #pet 的 transform 归 JS 定位用（translate3d），所以这里用独立的 scale 属性，
+   不去抢 transform，拖拽和呼吸动画都不受影响。 */
+#pet.is-departing {
+  opacity: 0;
+  scale: 0.88;
+  transition: opacity 0.16s ease, scale 0.18s ease, width 0.18s ease, height 0.18s ease;
+}
+
+#pet.is-arriving {
+  animation: pet-arrive 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes pet-arrive {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}

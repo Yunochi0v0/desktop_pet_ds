@@ -394,9 +394,42 @@ function send(channel, payload) {
 
 function pushState() {
   send('hall:state', { state, at: Date.now() });
+  pushPetState();
+}
+
+// -----------------------------------------------------------------------------
+// 把「工作台正在发生什么」同步给桌面上的那只球。
+//
+// 这是两边不割裂的关键：桌宠不只是个入口，它要能看见你在这边干什么。
+// 只推粗粒度状态，不推会话内容、不推提问正文。
+// -----------------------------------------------------------------------------
+function petSnapshot() {
+  const snap = focusSnapshot();
+  return {
+    state, // work / eat / sleep
+    dsh: dshStatus,
+    dshMessage,
+    focus: {
+      phase: snap.phase,
+      remainingMs: snap.remainingMs,
+      durationMs: snap.durationMs,
+    },
+    at: Date.now(),
+  };
+}
+
+function pushPetState() {
+  const pet = getPetWindow();
+  if (!pet || pet.isDestroyed()) return;
+  try {
+    pet.webContents.send('pet:hall-state', petSnapshot());
+  } catch (err) {
+    // 球正在销毁 / 还没加载完，丢掉这一次就够了
+  }
 }
 
 function pushDshStatus() {
+  pushPetState();
   send('hall:dsh-status', {
     status: dshStatus,
     message: dshMessage,
@@ -1023,6 +1056,7 @@ function pushFocus(force = false) {
   if (!force && Date.now() - lastFocusPushAt < 900) return;
   lastFocusPushAt = Date.now();
   send('hall:focus', focusSnapshot());
+  pushPetState();
 }
 
 function stopFocusTimer() {
@@ -1420,9 +1454,15 @@ function initSystemEvents() {
 // -----------------------------------------------------------------------------
 function showPet() {
   const pet = getPetWindow();
-  if (pet && !pet.isDestroyed()) {
-    pet.show();
+  if (!pet || pet.isDestroyed()) return;
+  pet.show();
+  try {
+    pet.webContents.send('pet:arrive');
+  } catch (err) {
+    // 窗口还没加载完，首次启动时会走到这里，忽略即可
   }
+  // 回到桌面时先把当下状态补一发，别让球显示着关窗前的旧状态
+  pushPetState();
 }
 
 function defaultHallBounds() {
@@ -1459,6 +1499,28 @@ function schedulePersistBounds() {
   }, 400);
 }
 
+function fadeInHallWindow() {
+  let step = 0;
+  const total = 10;
+  const timer = setInterval(() => {
+    if (!hallWindow || hallWindow.isDestroyed()) {
+      clearInterval(timer);
+      return;
+    }
+    step += 1;
+    try {
+      hallWindow.setOpacity(step >= total ? 1 : step / total);
+    } catch (err) {
+      // 中途才发现不支持：直接给到不透明，然后收手
+      try { hallWindow.setOpacity(1); } catch (err2) { /* 认了 */ }
+      clearInterval(timer);
+      return;
+    }
+    if (step >= total) clearInterval(timer);
+  }, 22);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
 function createHallWindow() {
   const bounds = lifecycle.resolveWindowBounds(
     config.windowBounds,
@@ -1486,6 +1548,15 @@ function createHallWindow() {
     },
   });
 
+  // 从透明浮出来：窗口本身不透明，靠 setOpacity 做 220ms 淡入。
+  // 有平台不支持，禁用了就跳过 —— 绝不能把窗口永久留在 opacity 0。
+  let hallOpacityOk = true;
+  try {
+    hallWindow.setOpacity(0);
+  } catch (err) {
+    hallOpacityOk = false;
+  }
+
   // 大厅页面不允许被导航走，新窗口一律拒绝
   lockNavigation(hallWindow.webContents);
 
@@ -1510,6 +1581,7 @@ function createHallWindow() {
     hallWindow.show();
     hallWindow.focus();
     hallWindow.moveTop();
+    if (hallOpacityOk) fadeInHallWindow();
     pushState();
     pushDshStatus();
     if (config.autoStart) {
@@ -1597,8 +1669,23 @@ function open() {
   }
 
   const pet = getPetWindow();
-  if (pet && !pet.isDestroyed()) pet.hide();
-  createHallWindow();
+  const handOff = () => {
+    if (pet && !pet.isDestroyed()) pet.hide();
+    createHallWindow();
+  };
+
+  // 先给球 170ms 缩下去，和窗口淡入叠在一起。
+  // 直接 hide() 会让球「凭空消失」，这是割裂感最明显的一处。
+  if (pet && !pet.isDestroyed() && pet.isVisible()) {
+    try {
+      pet.webContents.send('pet:depart');
+    } catch (err) {
+      // 发不出去就退化成原来的硬切
+    }
+    setTimeout(handOff, 170);
+  } else {
+    handOff();
+  }
 }
 
 function close() {

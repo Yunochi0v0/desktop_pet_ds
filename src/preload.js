@@ -198,6 +198,54 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   // ---------------------------------------------------------------------------
+  // 工作台联动（Phase 4）
+  //   桌宠只知道「工作台此时此刻在做什么」这一层粗粒度状态，
+  //   拿不到会话内容、拿不到提问正文。
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 工作台状态推送：场景（work/eat/sleep）、DSH 连接状态、专注剩余时间。
+   * 每秒最多一次，只用来画桌面上的小状态条。
+   * @param {(info: {state: string, dsh: string, dshMessage: string,
+   *                 focus: {phase: string, remainingMs: number, durationMs: number}}) => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onHallState(handler) {
+    const listener = (_event, info) => {
+      if (typeof handler === 'function') handler(info);
+    };
+    ipcRenderer.on('pet:hall-state', listener);
+    return () => ipcRenderer.removeListener('pet:hall-state', listener);
+  },
+
+  /**
+   * 要进工作台了：球先缩下去再被隐藏（主进程 170ms 后才 hide）。
+   * 收到就加一个离场动画，别等窗口自己消失。
+   * @param {() => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onDepart(handler) {
+    const listener = () => {
+      if (typeof handler === 'function') handler();
+    };
+    ipcRenderer.on('pet:depart', listener);
+    return () => ipcRenderer.removeListener('pet:depart', listener);
+  },
+
+  /**
+   * 从工作台回来了：球弹一下再定格，接住窗口关闭后的空档。
+   * @param {() => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onArrive(handler) {
+    const listener = () => {
+      if (typeof handler === 'function') handler();
+    };
+    ipcRenderer.on('pet:arrive', listener);
+    return () => ipcRenderer.removeListener('pet:arrive', listener);
+  },
+
+  // ---------------------------------------------------------------------------
   // Phase 3.21：剪贴板监听
   //   开关在主进程（它才拿得到系统剪贴板），渲染进程只说「开 / 关」。
   //   命中时主进程推一条 { kind, text, at }，渲染进程决定说什么。

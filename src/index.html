@@ -803,6 +803,16 @@
       <span id="pomo-chip-text" class="pomo-chip-text">⏳ 专注中 25:00</span>
     </div>
 
+    <!--
+      工作台状态条：工作台在忙（专注计时 / DSH 在跑）时才出现。
+      和 pomo-chip 分开画，因为那是桌宠自己的番茄钟，这是大厅那边的状态，
+      两件事可以同时发生，位置也各自独立（这个默认贴脚下）。
+      纯展示，不参与命中检测，鼠标点上去照样穿透到桌面。
+    -->
+    <div id="hall-chip" class="hall-chip" role="status" aria-live="off" aria-hidden="true">
+      <span id="hall-chip-text" class="hall-chip-text">工作台 · 专注 25:00</span>
+    </div>
+
     <script src="renderer.js"></script>
   </body>
 </html>
