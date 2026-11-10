@@ -351,6 +351,23 @@ function showKeyCleanup() {
   setOnboardCopy('账号已连接', '', CLEANUP_FOOT);
 }
 
+// 遮罩能叠着开（设置 → 指南、设置 → 使用说明），所以用计数：
+// 只有最后一个遮罩关掉时才把 DSH 放回来，否则关掉上层会把下层一起露穿。
+let dshSuppressCount = 0;
+
+function suppressDsh() {
+  dshSuppressCount += 1;
+  if (dshSuppressCount === 1) setDshVisible(false);
+}
+
+function restoreDsh() {
+  if (dshSuppressCount <= 0) return;
+  dshSuppressCount -= 1;
+  if (dshSuppressCount === 0) setDshVisible(true);
+}
+
+let onboardDshSuppressed = false;
+
 function showOnboard() {
   onboardEl.hidden = false;
   onboardMsg.textContent = '';
@@ -358,7 +375,10 @@ function showOnboard() {
   apiKeyInput.value = '';
   showOnboardPanels();
   resetLoginUi();
-  if (window.hallAPI) window.hallAPI.setDshVisible(false);
+  if (!onboardDshSuppressed) {
+    onboardDshSuppressed = true;
+    suppressDsh();
+  }
   setTimeout(() => apiKeyInput.focus(), 60);
 }
 
@@ -367,7 +387,10 @@ function hideOnboard() {
   apiKeyInput.value = '';
   showOnboardPanels();
   resetLoginUi();
-  if (window.hallAPI) window.hallAPI.setDshVisible(true);
+  if (onboardDshSuppressed) {
+    onboardDshSuppressed = false;
+    restoreDsh();
+  }
 }
 
 async function startAccountLogin() {
@@ -465,7 +488,9 @@ apiKeyInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') saveApiKey();
 });
 $('btn-open-key').addEventListener('click', () => {
-  settings.hidden = true;
+  // 走 closeSettings 而不是直接 hidden：要把它那一层 DSH 抑制一起还回去，
+  // 顺手清掉 body 上的 settings-open。
+  closeSettings();
   showOnboard();
 });
 
@@ -581,6 +606,7 @@ function setDshVisible(visible) {
   if (window.hallAPI) window.hallAPI.setDshVisible(Boolean(visible));
 }
 
+
 function openSettings() {
   urlInput.value = currentUrl;
   autoStartEl.checked = autoStart;
@@ -589,7 +615,7 @@ function openSettings() {
   settings.hidden = false;
   document.body.classList.add('settings-open');
   loadHooks();
-  setDshVisible(false);
+  suppressDsh();
   refreshPersona();
   refreshDiagnostics();
   setTimeout(() => urlInput.focus(), 30);
@@ -604,7 +630,7 @@ function closeSettings() {
   if (settings.hidden) return;
   settings.hidden = true;
   document.body.classList.remove('settings-open');
-  setDshVisible(true);
+  restoreDsh();
 }
 
 async function reconnectNow() {
@@ -645,7 +671,6 @@ async function saveUrl() {
   } else {
     settingsMsg.textContent = (res && res.message) || '保存失败';
     settings.hidden = false;
-    setDshVisible(false);
   }
 }
 
@@ -1520,9 +1545,11 @@ let guideBusy = false;
 
 async function openGuide() {
   if (!guideModal || !guideBody || guideBusy) return;
+  if (!guideModal.hidden) return; // 已经开着，别重复计数
   if (!window.hallAPI || !window.hallAPI.guide) return;
 
   guideModal.hidden = false;
+  suppressDsh();
   guideBody.scrollTop = 0;
   if (!guideBody.childElementCount) {
     guideBody.innerHTML = '<p class="guide-loading">正在读取说明…</p>';
@@ -1550,6 +1577,7 @@ async function openGuide() {
 function closeGuide() {
   if (!guideModal || guideModal.hidden) return;
   guideModal.hidden = true;
+  restoreDsh();
   if (guideBody) guideBody.innerHTML = '';
   $('btn-open-guide')?.focus({ preventScroll: true });
 }
@@ -1563,8 +1591,9 @@ $('btn-guide-close')?.addEventListener('click', closeGuide);
 // 入口是顶栏问号，Esc / 点遮罩 / ✕ 都能关。
 // -----------------------------------------------------------------------------
 function openHelp() {
-  if (!helpModal) return;
+  if (!helpModal || !helpModal.hidden) return;
   helpModal.hidden = false;
+  suppressDsh();
   if (helpBody) {
     helpBody.scrollTop = 0;
     helpBody.focus({ preventScroll: true });
@@ -1574,6 +1603,7 @@ function openHelp() {
 function closeHelp() {
   if (!helpModal || helpModal.hidden) return;
   helpModal.hidden = true;
+  restoreDsh();
   $('btn-help')?.focus({ preventScroll: true });
 }
 

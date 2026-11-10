@@ -1661,6 +1661,9 @@ function createHallWindow() {
     boundsSaveTimer = null;
 
     destroyDshView();
+    // 窗口关掉时可能正开着遮罩（DSH 被藏起来了）。这里复位，
+    // 否则下次开窗新视图一起手就是不可见，看起来像白屏。
+    dshViewHidden = false;
     hallWindow = null;
     lastBounds = null;
 

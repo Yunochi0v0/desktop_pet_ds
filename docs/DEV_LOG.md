@@ -2055,3 +2055,21 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - 自检 `help-e2e.js` 8 项：入口在顶栏且顶栏共 5 个按钮、弹窗尺寸在窗口内 / 可滚 / 8 表 47 行、
   37 个按钮名和 7 个快捷键全部覆盖、全文不出现「人格 / 记忆 / 人格包」、
   Esc 先关指南且设置仍开着、再按一次才关设置、✕ 与遮罩都能关、无渲染错误。
+
+### 修：DSH 原生层压住弹窗（同日）
+- 现象：打开工作台指南，右半边被 DSH 的白色页面盖住，弹窗只剩左半截能看。
+- 原因：DSH 是 `WebContentsView` 原生视图，永远绘制在窗口自身 webContents 之上，
+  DOM 的 `z-index` 再大也压不住它。之前招式库能显示，是因为它长在屏幕之外，不是靠覆盖。
+- 修法：接上已有的 `hall:set-dsh-visible`，遮罩打开时 `setVisible(false)`，关闭时恢复。
+- 遮罩会叠（设置 → 指南、设置 → 使用说明 → 指南），直接调绝对开关会互相踩：
+  关掉上层时把 DSH 放回来，正好盖住下层的设置。改成引用计数 `suppressDsh/restoreDsh`，
+  只有最后一个遮罩关掉才恢复；设置、使用说明、工作台指南、引导层四处都接进这套计数。
+- 顺手补了两处漏账：`btn-open-key` 原来直接 `settings.hidden = true`，不走 `closeSettings`，
+  设置那层抑制永远不还（之后再关设置 DSH 就不回来了）；现在改走 `closeSettings`。
+  设置里保存地址失败时多余的那次 `setDshVisible(false)` 也删掉了。
+- 兜底：窗口关闭时复位 `dshViewHidden`。否则「弹窗开着直接关工作台」再打开，
+  新视图一起手就是不可见的，看起来像白屏。
+- 验证：help-e2e 11 项通过，其中新增/加强的是
+  `dshHiddenOk`（开指南时 `getVisible()` 为 false）、`dshBackOk`（Esc 后回到 true）、
+  `stackOk`（设置+指南叠着时关指南，DSH 仍藏着、设置还在）、`unwoundOk`（再关设置才恢复）、
+  `reopenOk`（弹窗开着关窗口再开，DSH 正常可见）。
