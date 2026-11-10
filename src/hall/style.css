@@ -537,16 +537,31 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
   height: 1px; margin: 18px 0 16px;
   background: linear-gradient(90deg, rgba(255,255,255,0.12), rgba(255,255,255,0.02));
 }
+/* 折叠头：整块内容默认收起，只留标题 + 状态 + 箭头。
+   设置面板里东西太多，人格这一块展开后能占满一屏。 */
 .persona-head {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 6px;
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; margin: 0 0 6px; padding: 0;
+  border: 0; background: none; font: inherit;
+  text-align: left; color: inherit; cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 .persona-title {
   font-size: 9.5px; letter-spacing: 2.4px; font-weight: 620;
   text-transform: uppercase; color: var(--a1); opacity: 0.85;
 }
-.persona-state { font-size: 10px; color: #6d8199; }
+.persona-state { margin-left: auto; font-size: 10px; color: #6d8199; }
 .persona-state.on { color: var(--a1); }
+.persona-caret {
+  font-size: 10px; line-height: 1; color: #8fa3b8;
+  transition: transform 0.18s ease, color 0.18s ease;
+}
+.persona-head:hover .persona-caret { color: var(--a1); }
+.persona-head:hover .persona-title { opacity: 1; }
+.persona-panel:not(.is-collapsed) .persona-caret { transform: rotate(180deg); }
+.persona-panel.is-collapsed .persona-body { display: none; }
+/* 收起时只有一个标题行，给它足够的点击高度，别像个死标签 */
+.persona-panel.is-collapsed .persona-head { padding: 7px 0; margin-bottom: 0; }
 
 .persona-ws-row {
   display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
@@ -1438,7 +1453,13 @@ body.settings-open .focus-hud { display: none; }
   padding: 9px 10px; outline: none;
 }
 .persona-editor textarea:focus { border-color: rgba(94, 234, 212, 0.5); }
-.editor-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.editor-presets-label {
+  margin-top: 10px; font-size: 8.5px; letter-spacing: 0.06em; color: #6f819a;
+}
+.editor-presets {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px; margin-top: 5px;
+}
 .preset-btn {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
   font: inherit; font-size: 9.5px; color: #c8d6e8; text-align: left;

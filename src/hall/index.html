@@ -277,11 +277,15 @@
 
       <div class="settings-divider"></div>
 
-      <div class="persona-panel" id="persona-panel">
-        <div class="persona-head">
+      <div class="persona-panel is-collapsed" id="persona-panel">
+        <button class="persona-head" id="btn-persona-toggle" type="button"
+                aria-expanded="false" aria-controls="persona-body"
+                title="展开 / 收起人格设置">
           <span class="persona-title">人格</span>
           <span class="persona-state" id="persona-state">未启用</span>
-        </div>
+          <span class="persona-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="persona-body" id="persona-body">
 
         <div class="persona-ws-row">
           <button class="persona-workspace" id="btn-persona-workspace" type="button"
@@ -350,6 +354,7 @@
           </div>
           <textarea id="persona-text" spellcheck="false"
                     placeholder="写一段你希望模型怎么说话的话，例如：先给结论，再给理由。"></textarea>
+          <p class="editor-presets-label" id="preset-label">内置预设</p>
           <div class="editor-presets" id="persona-presets"></div>
           <div class="editor-actions">
             <button type="button" class="ghost" id="btn-persona-preview">预览写入效果</button>
@@ -386,6 +391,7 @@
         </div>
 
         <p class="persona-msg" id="persona-msg"></p>
+        </div>
       </div>
 
       <div class="settings-divider"></div>

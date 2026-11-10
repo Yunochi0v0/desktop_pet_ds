@@ -43,11 +43,23 @@ test('超过行数上限时退化为整体替换', () => {
   assert.equal(rows.filter((r) => r.type === 'add').length, 1);
 });
 
-test('人格预设：id 唯一、文案非空', () => {
+test('人格预设：八套，原有三套保留、新增五套齐全，id 唯一', () => {
   const list = presets.list();
-  assert.ok(list.length >= 3);
+  assert.equal(list.length, 8);
   const ids = new Set(list.map((p) => p.id));
   assert.equal(ids.size, list.length);
+
+  // 原有三套相处型人格不能因为扩列被挤掉
+  for (const id of ['night', 'day', 'sharp']) {
+    assert.ok(list.some((p) => p.id === id), '缺原有预设 ' + id);
+  }
+  // 新增的五套能力型
+  for (const id of ['code', 'math', 'teach', 'writer', 'research']) {
+    assert.ok(list.some((p) => p.id === id), '缺新增预设 ' + id);
+  }
+
+  // 原有三套排前面，新增的接在后面：界面上不把老面孔埋掉
+  assert.deepEqual(list.slice(0, 3).map((p) => p.id), ['night', 'day', 'sharp']);
 
   for (const item of list) {
     const full = presets.get(item.id);

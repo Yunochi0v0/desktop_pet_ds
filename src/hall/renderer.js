@@ -2423,6 +2423,21 @@ const personaBytesEl = $('persona-bytes');
 const personaDiffEl = $('persona-diff');
 const personaEditMsg = $('persona-edit-msg');
 let personaBlock = '';
+const personaPanel = $('persona-panel');
+const personaToggle = $('btn-persona-toggle');
+
+/** 人格区块默认是收起的：设置面板一屏塞不下这么多东西 */
+function setPersonaCollapsed(collapsed) {
+  if (!personaPanel) return;
+  personaPanel.classList.toggle('is-collapsed', !!collapsed);
+  if (personaToggle) personaToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+}
+
+personaToggle?.addEventListener('click', () => {
+  if (!personaPanel) return;
+  setPersonaCollapsed(!personaPanel.classList.contains('is-collapsed'));
+});
+
 let personaPresetsLoaded = false;
 
 function updatePersonaBytes() {
@@ -2441,13 +2456,16 @@ async function loadPersonaPresets() {
     if (!res || !res.ok) return;
     const box = $('persona-presets');
     if (!box) return;
-    box.innerHTML = (res.presets || []).map((p) =>
+    const presetList = res.presets || [];
+    const label = $('preset-label');
+    if (label) label.textContent = '内置预设 · 共 ' + presetList.length + ' 套，点一下填入';
+    box.innerHTML = presetList.map((p) =>
       '<button type="button" class="preset-btn" data-preset="' + escapeHtml(p.id) + '">'
       + '<b>' + escapeHtml(p.name) + '</b><small>' + escapeHtml(p.desc) + '</small></button>'
     ).join('');
     box.querySelectorAll('.preset-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const preset = (res.presets || []).find((p) => p.id === btn.dataset.preset);
+        const preset = presetList.find((p) => p.id === btn.dataset.preset);
         if (!preset || !personaTextEl) return;
         personaTextEl.value = preset.text;
         updatePersonaBytes();
@@ -2474,6 +2492,7 @@ async function openPersonaEditor() {
     ? '保存后会替换 AGENTS.md 里托管块的内容，块外一个字不动。'
     : '保存后写进 .pet/persona.md；开启人格时同步到 AGENTS.md。';
   personaEditor.hidden = false;
+  setPersonaCollapsed(false);
   updatePersonaBytes();
   loadPersonaPresets();
   personaTextEl.focus();
