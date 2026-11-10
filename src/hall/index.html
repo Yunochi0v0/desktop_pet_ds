@@ -33,6 +33,12 @@
       </svg>
       <i class="notice-dot" id="notice-dot" hidden></i>
     </button>
+    <button class="icon-btn" id="btn-usage" title="本地用量">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 20V11M10 20V5M16 20v-6M2 20h20" />
+      </svg>
+    </button>
     <button class="icon-btn" id="btn-settings" title="连接 DSH">⚙</button>
     <button class="icon-btn" id="btn-close" title="回到桌宠">✕</button>
   </header>
@@ -139,6 +145,32 @@
     <p class="notice-empty" id="notice-empty">还没有记录。</p>
   </div>
 
+  <div class="usage-pop" id="usage-pop" hidden>
+    <div class="usage-head">
+      <span>本地用量</span>
+      <button type="button" class="link-btn" id="btn-usage-refresh">刷新</button>
+    </div>
+    <div class="usage-body" id="usage-body">
+      <div class="usage-cards">
+        <div class="usage-card">
+          <small>今日</small>
+          <b id="usage-today">—</b>
+          <span id="usage-today-sub">0 轮</span>
+        </div>
+        <div class="usage-card">
+          <small>累计</small>
+          <b id="usage-total">—</b>
+          <span id="usage-total-sub">0 个会话</span>
+        </div>
+      </div>
+      <div class="usage-week" id="usage-week"></div>
+      <div class="usage-models" id="usage-models"></div>
+      <div class="usage-recent-head">最近会话<span>点击复制续接命令</span></div>
+      <ul class="usage-recent" id="usage-recent"></ul>
+      <p class="usage-note" id="usage-note"></p>
+    </div>
+  </div>
+
   <div class="settings" id="settings" hidden>
     <div class="settings-card" role="dialog" aria-label="工作台设置">
       <h2>工作台连接</h2>
@@ -182,6 +214,20 @@
           <b id="sound-volume-text">40</b>
         </label>
         <p class="setting-note">全部用 Web Audio 本地合成，不加载音频文件，也不联网。</p>
+      </div>
+
+      <div class="setting-block">
+        <div class="setting-label">脚本钩子</div>
+        <p class="hook-warn">命令用你的登录 shell 执行，拥有你的全部权限。只添加自己看得懂的命令；回答内容不会传给命令。</p>
+        <div class="hook-list" id="hook-list"></div>
+        <p class="hook-empty" id="hook-empty">还没有钩子。</p>
+        <div class="hook-add">
+          <select id="hook-event"></select>
+          <input id="hook-command" type="text" spellcheck="false" placeholder="例如：say 答完了" />
+          <button type="button" class="ghost" id="btn-hook-add">添加</button>
+        </div>
+        <p class="hook-msg" id="hook-msg"></p>
+        <div class="hook-result" id="hook-result" hidden></div>
       </div>
 
       <div class="setting-block">

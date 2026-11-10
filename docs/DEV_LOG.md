@@ -1640,3 +1640,53 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - 新增 `test/focus.test.js`（8）、`test/notices.test.js`（11）、`test/presets.test.js`（6）、工作区巡检（3）、统计 `poms`（1）；`npm test` 69 项通过。
 - 真实主进程端到端：专注 start / pause / resume / stop、通知读写、主题落盘、人格 apply → 编辑器保存 → AGENTS.md 实际写入、diff、工作区列表，全部通过。
 - `PET_HALL_AUTO=1` 冒烟启动、拉起 DSH、截图，无报错。
+
+## 2026-11-09 · 第三梯队（先实测，再决定）
+
+按方案第三章第三梯队处理。先花了半天实测 DSH 存储，结论：
+
+- `~/.dsh/storages/session_projcache/sessions/session-*.json` 是**明文**快照，含
+  `identity.createdAt/cwd`、`rows.title`、`rows.sessionListMetadata.lastPromptAt`、
+  `rows.tokenUsage.totals`（输入 / 输出 / 缓存读写）、`rows.sessionStats`（turns / steps / llmMs）、
+  `rows.modelSelection.lastUsed`。稳定、可读，够做用量与最近会话。
+- 正文在 `session.v4.jsonl.zstd`，zstd 压缩、内容就是聊天记录。**不读**。
+- `dsh web` 没有 `--resume` 参数（只有 `dsh tui --resume <session>`），
+  所以在 Hall 里无法可靠跳回某个会话。
+
+### 13. 本地用量面板
+
+- 新增 `src/hall/usage.js`：只读 projcache 的快照，坏文件跳过，结构不认识返回空。
+- 标题栏柱状图按钮打开浮层：今日 / 累计 token、7 日柱状图、模型分布、最近 8 个会话。
+- 口径写在面板底部：只统计还能读到缓存的会话，按最后一次活跃时间归日；
+  DSH 缓存没有单价，所以不估费用（方案里「费用」一栏明确留空）。
+- 真实数据验证：本机 28 个会话、2 个模型，聚合正常。
+
+### 14. 最近会话（降级版）
+
+- 不尝试注入 DSH、不抓 DOM。最近会话按 `lastPromptAt` 排序，显示标题、工作区、时间、token。
+- 点击复制 `dsh tui --resume <session-id>`，粘到终端就能接着聊；
+  面板上写明「点击复制续接命令」，没有假装能一键跳转。
+
+### 15. 脚本钩子
+
+- 新增 `src/hall/hooks.js`（校验 + 事件）与主进程执行器：
+  - 事件：答完 / 提交 / 切场景 / 专注结束；接在 `notifyDone`、`onSubmit`、`setState`、专注到点上。
+  - 参数只走 `PET_EVENT` / `PET_STATE` / `PET_WORKSPACE`，不把会话内容拼进命令行。
+  - 20 秒超时（SIGKILL，退出码记 124）、输出截断 4KB、同一钩子不并发、最多 10 条。
+  - 失败或超时写进通知中心，成功不打扰。
+- 设置面板里管理：添加 / 启停 / 试跑 / 删除，黄色提示写明「以你的身份运行」。
+- 默认 `hooks: []`，不预置任何命令——这就是「白名单」的落地方式。
+
+### 16. 多窗口 / 多工作区并行（未做）
+
+- 方案本身建议个人版不做，成本 L。实际卡点：DSH 是单实例服务，工作区与会话由它自己管理，
+  再开一个 Hall 只能共享同一个 DSH，切工作区仍然要回到 DSH 界面；多开只会多一份视频解码和内存。
+- 没有做半成品。想推进需要先定语义（是不是允许两个 DSH 实例、端口怎么分），再单独设计。
+
+### 测试
+
+- 新增 `test/usage.test.js`（6）、`test/hooks.test.js`（6）；`npm test` 82 项通过。
+- 真实主进程端到端：`usage` 读到 28 个会话 / 2 个模型，`copyText` 成功，
+  `hooksSave` → `hooksTest` 真实执行 `echo hook-ok` 退出码 0、输出正确，空命令被拒。
+- 离屏截图确认用量浮层、脚本钩子区块、添加与试跑输出。
+- 顺手修掉重复注册的 `hall:copy-text`（旧 handler 与新调用签名不一致，会直接崩 IPC 注册）。

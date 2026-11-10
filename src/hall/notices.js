@@ -19,6 +19,7 @@ const KINDS = {
   error: '连接异常',
   memory: '记忆',
   focus: '专注',
+  hook: '脚本',
 };
 
 function blank() {

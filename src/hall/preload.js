@@ -181,10 +181,6 @@ contextBridge.exposeInMainWorld('hallAPI', {
   },
 
   /** 通过主进程写系统剪贴板（file:// 下 navigator.clipboard 不一定可用） */
-  copyText(text) {
-    return ipcRenderer.invoke('hall:copy-text', String(text || ''));
-  },
-
   // ---- 统计 / 场景 / 提醒 / 台词 ----
 
   /** 今日陪伴、对话次数、最长专注与最近 7 天 */
@@ -257,6 +253,30 @@ contextBridge.exposeInMainWorld('hallAPI', {
 
   focusState() {
     return ipcRenderer.invoke('hall:focus-state');
+  },
+
+  // ---- 本地用量 / 最近会话 ----
+
+  usage() {
+    return ipcRenderer.invoke('hall:usage');
+  },
+
+  copyText(text) {
+    return ipcRenderer.invoke('hall:copy-text', { text: String(text || '') });
+  },
+
+  // ---- 脚本钩子 ----
+
+  hooksGet() {
+    return ipcRenderer.invoke('hall:hooks-get');
+  },
+
+  hooksSave(hooks) {
+    return ipcRenderer.invoke('hall:hooks-save', { hooks: Array.isArray(hooks) ? hooks : [] });
+  },
+
+  hooksTest(id) {
+    return ipcRenderer.invoke('hall:hooks-test', { id: String(id || '') });
   },
 
   /** 当前工作区 .pet/quotes.json 里的自定义台词 */
@@ -344,6 +364,13 @@ contextBridge.exposeInMainWorld('hallAPI', {
     const fn = (_event, payload) => listener(payload);
     ipcRenderer.on('hall:focus', fn);
     return () => ipcRenderer.removeListener('hall:focus', fn);
+  },
+
+  /** 脚本钩子跑完一条 */
+  onHooksResult(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:hooks-result', fn);
+    return () => ipcRenderer.removeListener('hall:hooks-result', fn);
   },
 
   /** 主题切换（主进程是唯一真源，命令面板也会改） */

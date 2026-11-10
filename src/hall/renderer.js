@@ -588,6 +588,7 @@ function openSettings() {
   settingsMsg.textContent = '';
   settings.hidden = false;
   document.body.classList.add('settings-open');
+  loadHooks();
   setDshVisible(false);
   refreshPersona();
   refreshDiagnostics();
@@ -2175,6 +2176,8 @@ $('btn-notices')?.addEventListener('click', async (e) => {
   const open = noticePop.hidden;
   noticePop.hidden = !open;
   if (open) {
+    const up = $('usage-pop');
+    if (up) up.hidden = true;
     await refreshNotices(true);
   }
 });
@@ -2560,4 +2563,291 @@ function wsBoardText(w) {
   }
   if (!w.exists) bits.unshift('目录不在了');
   return bits.join(' · ');
+}
+
+// =============================================================================
+// 第三梯队：本地用量 / 最近会话 / 脚本钩子
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// 本地用量
+// -----------------------------------------------------------------------------
+const usagePop = $('usage-pop');
+let usageData = null;
+
+function fmtTokens(value) {
+  const n = Math.max(0, Number(value) || 0);
+  if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+  return String(n);
+}
+
+function fmtMinutes(ms) {
+  const min = Math.round((Number(ms) || 0) / 60000);
+  if (min < 1) return '不到 1 分钟';
+  if (min < 60) return min + ' 分钟';
+  return Math.floor(min / 60) + ' 小时 ' + (min % 60) + ' 分';
+}
+
+function baseName(p) {
+  const parts = String(p || '').split(/[\\/]+/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
+
+function renderUsage(data) {
+  if (!data) return;
+  const today = data.today || { tokens: 0, turns: 0, sessions: 0 };
+  const totals = data.totals || { sessions: 0, turns: 0, llmMs: 0, tokens: { total: 0 } };
+
+  const todayEl = $('usage-today');
+  if (todayEl) todayEl.textContent = fmtTokens(today.tokens);
+  const todaySub = $('usage-today-sub');
+  if (todaySub) todaySub.textContent = today.turns + ' 轮 · ' + today.sessions + ' 个会话';
+
+  const totalEl = $('usage-total');
+  if (totalEl) totalEl.textContent = fmtTokens(totals.tokens ? totals.tokens.total : 0);
+  const totalSub = $('usage-total-sub');
+  if (totalSub) totalSub.textContent = totals.sessions + ' 个会话 · ' + fmtMinutes(totals.llmMs);
+
+  const week = $('usage-week');
+  if (week) {
+    const max = Math.max(1, ...(data.week || []).map((d) => d.tokens));
+    week.innerHTML = (data.week || []).map((d) => {
+      const h = Math.max(3, Math.round((d.tokens / max) * 100));
+      const cls = d.isToday ? ' usage-day today' : ' usage-day';
+      return '<div class="' + cls + '" title="' + escapeHtml(d.key + ' · ' + fmtTokens(d.tokens)) + '">'
+        + '<i style="height:' + h + '%"></i>'
+        + '<small>' + escapeHtml(d.label) + '</small>'
+        + '</div>';
+    }).join('');
+  }
+
+  const models = $('usage-models');
+  if (models) {
+    const list = data.models || [];
+    const max = Math.max(1, ...list.map((m) => m.tokens));
+    models.innerHTML = list.length
+      ? list.map((m) => '<div class="usage-model">'
+        + '<span class="um-name">' + escapeHtml(m.model) + '</span>'
+        + '<i style="width:' + Math.max(2, Math.round((m.tokens / max) * 100)) + '%"></i>'
+        + '<b>' + fmtTokens(m.tokens) + '</b>'
+        + '<small>' + m.sessions + ' 个会话</small>'
+        + '</div>').join('')
+      : '<p class="usage-empty">还没有可统计的模型调用。</p>';
+  }
+
+  const recent = $('usage-recent');
+  if (recent) {
+    recent.innerHTML = (data.recent || []).map((s) => (
+      '<li class="usage-session" data-session="' + escapeHtml(s.id) + '" title="点击复制续接命令">'
+      + '<b>' + escapeHtml(s.title) + '</b>'
+      + '<small>' + escapeHtml(baseName(s.cwd) || '未知目录')
+      + ' · ' + shortAgo(s.lastPromptAt) + ' · ' + fmtTokens(s.tokens) + '</small>'
+      + '</li>'
+    )).join('') || '<li class="usage-empty">最近没有会话。</li>';
+  }
+
+  const note = $('usage-note');
+  if (note) note.textContent = data.note || '';
+}
+
+async function refreshUsage() {
+  if (!window.hallAPI || !window.hallAPI.usage) return;
+  try {
+    const res = await window.hallAPI.usage();
+    if (res && res.ok) {
+      usageData = res;
+      renderUsage(res);
+    } else {
+      const note = $('usage-note');
+      if (note) note.textContent = (res && res.message) || '读不到用量数据。';
+    }
+  } catch {
+    /* 用量面板打不开不影响主流程 */
+  }
+}
+
+$('btn-usage')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!usagePop) return;
+  const open = usagePop.hidden;
+  usagePop.hidden = !open;
+  if (open) {
+    const np = $('notice-pop');
+    if (np) np.hidden = true;
+    refreshUsage();
+  }
+});
+
+$('btn-usage-refresh')?.addEventListener('click', () => refreshUsage());
+
+document.addEventListener('click', (e) => {
+  if (!usagePop || usagePop.hidden) return;
+  if (e.target.closest('#usage-pop') || e.target.closest('#btn-usage')) return;
+  usagePop.hidden = true;
+});
+
+$('usage-recent')?.addEventListener('click', async (e) => {
+  const item = e.target.closest('.usage-session');
+  if (!item) return;
+  const id = item.dataset.session;
+  if (!id || !window.hallAPI || !window.hallAPI.copyText) return;
+  const res = await window.hallAPI.copyText('dsh tui --resume ' + id);
+  showToast(res && res.ok ? '已复制续接命令，粘到终端就能接着聊' : '复制失败', 2400);
+});
+
+// -----------------------------------------------------------------------------
+// 脚本钩子
+// -----------------------------------------------------------------------------
+let hookState = { hooks: [], events: [], runs: [], max: 10, timeoutMs: 20000 };
+let hooksLoaded = false;
+
+function hookRunFor(id) {
+  return (hookState.runs || []).find((r) => r.id === id) || null;
+}
+
+function renderHookRun(result) {
+  if (!result) return '';
+  const status = result.timedOut ? '超时' : result.code === 0 ? '成功' : '退出码 ' + result.code;
+  const cls = result.timedOut || result.code !== 0 ? 'run-bad' : 'run-ok';
+  return '<span class="' + cls + '">' + status + '</span> · ' + result.ms + 'ms';
+}
+
+function renderHooks() {
+  const list = $('hook-list');
+  const empty = $('hook-empty');
+  if (!list) return;
+
+  list.innerHTML = (hookState.hooks || []).map((h) => {
+    const run = hookRunFor(h.id);
+    return '<div class="hook-item" data-id="' + escapeHtml(h.id) + '">'
+      + '<div class="hook-line">'
+      + '<span class="hook-event">' + escapeHtml(hookEventLabel(h.event)) + '</span>'
+      + '<code>' + escapeHtml(h.command) + '</code>'
+      + '</div>'
+      + '<div class="hook-actions">'
+      + '<label class="hook-toggle"><input type="checkbox" data-act="toggle"'
+      + (h.enabled ? ' checked' : '') + ' /><span>启用</span></label>'
+      + '<button type="button" class="ghost" data-act="test">试跑</button>'
+      + '<button type="button" class="ghost danger" data-act="remove">删除</button>'
+      + '</div>'
+      + '<p class="hook-run" data-run>' + renderHookRun(run) + '</p>'
+      + '</div>';
+  }).join('');
+
+  if (empty) empty.hidden = (hookState.hooks || []).length > 0;
+}
+
+function hookEventLabel(id) {
+  const hit = (hookState.events || []).find((e) => e.id === id);
+  return hit ? hit.label : id;
+}
+
+async function loadHooks(force = false) {
+  if (!window.hallAPI || !window.hallAPI.hooksGet) return;
+  if (hooksLoaded && !force) return;
+  try {
+    const res = await window.hallAPI.hooksGet();
+    if (!res || !res.ok) return;
+    hookState = res;
+    hooksLoaded = true;
+    const select = $('hook-event');
+    if (select) {
+      select.innerHTML = (res.events || []).map((ev) =>
+        '<option value="' + escapeHtml(ev.id) + '" title="' + escapeHtml(ev.hint) + '">'
+        + escapeHtml(ev.label) + '</option>'
+      ).join('');
+    }
+    renderHooks();
+  } catch {
+    /* 钩子只是附加功能 */
+  }
+}
+
+async function saveHooks(next, message) {
+  if (!window.hallAPI || !window.hallAPI.hooksSave) return;
+  const res = await window.hallAPI.hooksSave(next);
+  const msg = $('hook-msg');
+  if (!res || !res.ok) {
+    if (msg) msg.textContent = (res && res.message) || '保存失败';
+    return;
+  }
+  hookState = { ...hookState, hooks: res.hooks, events: res.events || hookState.events, max: res.max || hookState.max };
+  renderHooks();
+  if (msg) msg.textContent = message || '';
+}
+
+$('btn-hook-add')?.addEventListener('click', () => {
+  const select = $('hook-event');
+  const input = $('hook-command');
+  const command = input ? input.value.trim() : '';
+  const msg = $('hook-msg');
+  if (!command) {
+    if (msg) msg.textContent = '先写一条命令。';
+    return;
+  }
+  if ((hookState.hooks || []).length >= (hookState.max || 10)) {
+    if (msg) msg.textContent = '最多 ' + (hookState.max || 10) + ' 条，先删一条。';
+    return;
+  }
+  const event = select ? select.value : 'done';
+  saveHooks([...(hookState.hooks || []), { event, command, enabled: true }], '已添加，事件触发时会运行。');
+  if (input) input.value = '';
+});
+
+$('hook-list')?.addEventListener('click', async (e) => {
+  const item = e.target.closest('.hook-item');
+  if (!item) return;
+  const id = item.dataset.id;
+  const act = e.target.closest('[data-act]');
+  if (!act) return;
+  const kind = act.dataset.act;
+  const hook = (hookState.hooks || []).find((h) => h.id === id);
+  if (!hook) return;
+
+  if (kind === 'remove') {
+    saveHooks(hookState.hooks.filter((h) => h.id !== id), '已删除。');
+    return;
+  }
+  if (kind === 'toggle') {
+    // change 事件在 input 上，这里由下面的 change 监听处理
+    return;
+  }
+  if (kind === 'test') {
+    const msg = $('hook-msg');
+    if (msg) msg.textContent = '正在试跑…';
+    const res = await window.hallAPI.hooksTest(id);
+    if (msg) msg.textContent = res && res.ok ? '试跑完成。' : ((res && res.message) || '试跑失败');
+  }
+});
+
+$('hook-list')?.addEventListener('change', (e) => {
+  const toggle = e.target.closest('[data-act="toggle"]');
+  if (!toggle) return;
+  const item = toggle.closest('.hook-item');
+  if (!item) return;
+  const id = item.dataset.id;
+  const next = (hookState.hooks || []).map((h) => (h.id === id ? { ...h, enabled: toggle.checked } : h));
+  saveHooks(next, toggle.checked ? '已启用。' : '已停用。');
+});
+
+if (window.hallAPI && window.hallAPI.onHooksResult) {
+  window.hallAPI.onHooksResult((result) => {
+    if (!result) return;
+    hookState.runs = [result, ...(hookState.runs || []).filter((r) => r.id !== result.id)];
+    const item = document.querySelector('.hook-item[data-id="' + result.id + '"]');
+    if (item) {
+      const run = item.querySelector('[data-run]');
+      if (run) run.innerHTML = renderHookRun(result);
+    }
+    const box = $('hook-result');
+    if (box) {
+      box.hidden = false;
+      const status = result.timedOut ? '超时' : '退出码 ' + result.code;
+      box.innerHTML = '<div class="hook-result-head">' + escapeHtml(result.command)
+        + ' · ' + status + ' · ' + result.ms + 'ms</div>'
+        + '<pre>' + escapeHtml(result.output || '(没有输出)') + '</pre>';
+    }
+  });
 }

@@ -46,6 +46,8 @@ const focus = require('./focus');
 const notices = require('./notices');
 const personaPresets = require('./persona-presets');
 const lineDiff = require('./diff');
+const usage = require('./usage');
+const hooks = require('./hooks');
 
 const HALL_HTML = path.join(__dirname, 'index.html');
 const HALL_PRELOAD = path.join(__dirname, 'preload.js');
@@ -134,6 +136,7 @@ let config = {
   sound: { kind: 'rain', volume: 40, enabled: false },
   dnd: { on: false, start: '23:30', end: '08:00' },
   pomodoroMinutes: 25,
+  hooks: [],
 };
 let dshStatus = 'unconfigured'; // unconfigured | loading | ready | error
 let dshMessage = '';
@@ -176,6 +179,11 @@ let manualStateUntil = 0;
 let focusSession = focus.blank();
 let focusTimer = null;
 let lastFocusPushAt = 0;
+
+// 脚本钩子：最近一次运行结果只放内存，退出就没了
+const hookBusy = new Set();
+const hookRuns = new Map();
+let activeHooks = new Set();
 
 // 通知中心
 let noticesFile = '';
@@ -244,6 +252,9 @@ function loadConfig() {
       if (Number.isFinite(Number(c.pomodoroMinutes))) {
         config.pomodoroMinutes = focus.clampMinutes(c.pomodoroMinutes);
       }
+      if (Array.isArray(c.hooks)) {
+        config.hooks = hooks.normalize(c.hooks);
+      }
       if (c.windowBounds && typeof c.windowBounds === 'object') {
         const b = c.windowBounds;
         const nums = [b.x, b.y, b.width, b.height];
@@ -273,6 +284,7 @@ function saveConfig() {
       sound: config.sound,
       dnd: config.dnd,
       pomodoroMinutes: config.pomodoroMinutes,
+      hooks: config.hooks,
     };
     fs.writeFileSync(configPath(), JSON.stringify(out, null, 2), 'utf8');
   } catch (err) {
@@ -834,6 +846,7 @@ function enterWork() {
 
 function onSubmit() {
   lastSubmitAt = Date.now();
+  runHooks('submit');
   manualStateUntil = 0;
   hallStats = stats.addSubmit(hallStats, new Date());
   scheduleStatsSave();
@@ -910,6 +923,7 @@ function notifyDone(busyFor) {
   // 窗口内提示始终发：用户可能只是把工作台放在另一块屏幕上
   send('hall:notify', { text, ms: 5000, focus: true });
   pushNotice('done', text);
+  runHooks('done');
 
   // 只留气泡 / 勿扰时段：不再走系统通知
   if (!canSystemNotify()) return;
@@ -1042,6 +1056,7 @@ function tickFocus() {
     scheduleStatsSave();
 
     const text = `完成一轮 ${workMinutes} 分钟专注，起来走两步。`;
+    runHooks('focus-end', { minutes: workMinutes });
     pushNotice('focus', text);
     send('hall:notify', { text, ms: 6000, focus: true });
     if (canSystemNotify()) showSystemNotice(text);
@@ -1073,6 +1088,123 @@ function startFocus(minutes) {
   ensureFocusTimer();
   pushFocus(true);
   return { ok: true, focus: focusSnapshot() };
+}
+
+// -----------------------------------------------------------------------------
+// 脚本钩子
+//
+// 用户在设置里自己加的 shell 命令，在答完 / 提交 / 切场景 / 专注结束时跑。
+// 没有预置命令；环境变量只带事件名、场景和工作区，不带会话内容。
+// 单次 20 秒，输出截断 4KB，同一个钩子不并发。
+// -----------------------------------------------------------------------------
+function projcacheDir() {
+  return path.join(os.homedir(), '.dsh', 'storages', 'session_projcache', 'sessions');
+}
+
+function hookRunList() {
+  return [...hookRuns.values()];
+}
+
+function runHook(hook, ctx) {
+  return new Promise((resolve) => {
+    if (!hook || !hook.command) {
+      resolve(null);
+      return;
+    }
+    if (hookBusy.has(hook.id)) {
+      resolve(null);
+      return;
+    }
+    hookBusy.add(hook.id);
+
+    const startedAt = Date.now();
+    const cwd = ctx.cwd && fs.existsSync(ctx.cwd) ? ctx.cwd : os.homedir();
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    let killTimer = null;
+
+    let child;
+    try {
+      child = spawn(process.env.SHELL || '/bin/sh', ['-lc', hook.command], {
+        cwd,
+        env: hooks.buildEnv(process.env, ctx),
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+    } catch (err) {
+      hookBusy.delete(hook.id);
+      const result = {
+        id: hook.id, event: hook.event, command: hook.command,
+        code: 1, timedOut: false, ms: 0, output: String(err.message),
+        at: Date.now(),
+      };
+      hookRuns.set(hook.id, result);
+      send('hall:hooks-result', result);
+      resolve(result);
+      return;
+    }
+
+    activeHooks.add(child);
+
+    killTimer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* 已经退了 */
+      }
+    }, hooks.TIMEOUT_MS);
+    if (typeof killTimer.unref === 'function') killTimer.unref();
+
+    const finish = (code, extra) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      hookBusy.delete(hook.id);
+      activeHooks.delete(child);
+
+      const combined = [stdout, stderr, extra].filter(Boolean).join('\n').trim();
+      const result = {
+        id: hook.id,
+        event: hook.event,
+        command: hook.command,
+        code: timedOut ? 124 : (Number.isFinite(code) ? code : 1),
+        timedOut,
+        ms: Date.now() - startedAt,
+        output: combined.slice(0, hooks.MAX_OUTPUT),
+        at: Date.now(),
+      };
+      hookRuns.set(hook.id, result);
+      send('hall:hooks-result', result);
+
+      if (result.timedOut) {
+        pushNotice('hook', `脚本超时（${Math.round(hooks.TIMEOUT_MS / 1000)} 秒）：${hook.command}`);
+      } else if (result.code !== 0) {
+        pushNotice('hook', `脚本退出码 ${result.code}：${hook.command}`);
+      }
+      resolve(result);
+    };
+
+    child.stdout.on('data', (chunk) => {
+      if (stdout.length < hooks.MAX_OUTPUT) stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk) => {
+      if (stderr.length < hooks.MAX_OUTPUT) stderr += chunk.toString();
+    });
+    child.on('error', (err) => finish(1, String(err.message)));
+    child.on('close', (code) => finish(code, ''));
+  });
+}
+
+async function runHooks(event, extra = {}) {
+  const list = hooks.forEvent(config.hooks, event);
+  if (!list.length) return;
+  const ctx = { event, state, workspace: resolveWorkspaceDir(), cwd: resolveWorkspaceDir(), ...extra };
+  for (const hook of list) {
+    await runHook(hook, ctx);
+  }
 }
 
 function stopFocus({ silent = false } = {}) {
@@ -1212,6 +1344,7 @@ function setState(next) {
   clearTimeout(idleTimer);
   console.log('[Hall] 状态切换 → ' + state);
   pushState();
+  runHooks('state', { state });
 }
 
 // ---- 锁屏 / 休眠 ----
@@ -1516,6 +1649,62 @@ function registerIpc() {
     }
   });
 
+  // ---- 本地用量 / 最近会话 ----
+
+  ipcMain.handle('hall:usage', () => {
+    try {
+      return usage.load(projcacheDir());
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:copy-text', (_event, payload) => {
+    try {
+      const raw = typeof payload === 'string' ? payload : (payload && payload.text);
+      const text = String(raw || '').slice(0, 4000);
+      if (!text) return { ok: false, message: '没有可复制的内容' };
+      clipboard.writeText(text);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // ---- 脚本钩子 ----
+
+  ipcMain.handle('hall:hooks-get', () => ({
+    ok: true,
+    hooks: config.hooks,
+    events: hooks.EVENTS,
+    max: hooks.MAX_HOOKS,
+    timeoutMs: hooks.TIMEOUT_MS,
+    runs: hookRunList(),
+  }));
+
+  ipcMain.handle('hall:hooks-save', (_event, payload) => {
+    try {
+      config.hooks = hooks.normalize(payload && payload.hooks);
+      saveConfig();
+      return { ok: true, hooks: config.hooks, events: hooks.EVENTS, max: hooks.MAX_HOOKS };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:hooks-test', async (_event, payload) => {
+    try {
+      const id = payload && payload.id;
+      const hook = config.hooks.find((h) => h.id === id);
+      if (!hook) return { ok: false, message: '找不到这条钩子' };
+      if (hookBusy.has(hook.id)) return { ok: false, message: '这条钩子正在运行' };
+      const result = await runHook(hook, { event: hook.event, state, workspace: resolveWorkspaceDir() });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
   ipcMain.handle('hall:get-config', () => ({
     dshUrl: config.dshUrl,
     autoStart: config.autoStart,
@@ -1749,15 +1938,6 @@ function registerIpc() {
       }, 200);
     }
     return { ok: true };
-  });
-
-  ipcMain.handle('hall:copy-text', (_event, text) => {
-    try {
-      clipboard.writeText(String(text || ''));
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, message: err.message };
-    }
   });
 
   ipcMain.on('hall:close', () => close());
@@ -2460,6 +2640,14 @@ function init(opts) {
 }
 
 function dispose() {
+  for (const child of activeHooks) {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* 已经退了 */
+    }
+  }
+  activeHooks = new Set();
   stopFocusTimer();
   clearTimeout(noticesSaveTimer);
   noticesSaveTimer = null;
