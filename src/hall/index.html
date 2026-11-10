@@ -46,6 +46,14 @@
           <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" />
         </svg>
       </button>
+      <button class="icon-btn" id="btn-help" title="使用指南">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.2c-.8.4-1 1-1 1.7v.3" />
+          <path d="M12 17h.01" />
+        </svg>
+      </button>
       <button class="icon-btn" id="btn-settings" title="设置">
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
              stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -430,6 +438,165 @@
         <button class="icon-btn guide-close" id="btn-guide-close" title="关闭">✕</button>
       </div>
       <div class="guide-body" id="guide-body" tabindex="-1"></div>
+    </div>
+  </div>
+
+  <div class="guide-modal help-modal" id="help-modal" hidden>
+    <div class="guide-card help-card" role="dialog" aria-modal="true" aria-label="工作台使用指南">
+      <div class="guide-head">
+        <span class="guide-eyebrow">工作台指南</span>
+        <button class="icon-btn guide-close" id="btn-help-close" title="关闭（Esc）">✕</button>
+      </div>
+      <div class="guide-body help-body" id="help-body" tabindex="-1">
+
+        <h1>工作台使用指南</h1>
+        <p>上面是桌宠和顶栏，中间那块屏幕就是 DSH 本体，下面是操作按钮。这份指南按位置把每个按钮讲一遍，遇到不知道点哪的时候回来查。</p>
+
+        <h2>顶栏</h2>
+        <table>
+          <tr><th>按钮</th><th>位置</th><th>作用</th></tr>
+          <tr>
+            <td>状态牌</td><td>顶栏中间</td>
+            <td>显示桌宠现在在做什么（工作中 / 进食 / 睡眠）和本地时间。只是显示，点不了。</td>
+          </tr>
+          <tr>
+            <td>通知中心（铃铛）</td><td>右上 1</td>
+            <td>打开提醒历史：长任务答完、专注结束都在这里。有新通知时铃铛右上角有个小亮点。</td>
+          </tr>
+          <tr>
+            <td>本地用量（柱状图）</td><td>右上 2</td>
+            <td>看今天和累计的会话数、本周分布、常用模型，以及最近会话。点最近会话里的任意一条，会把「续接这个会话」的命令复制到剪贴板。</td>
+          </tr>
+          <tr>
+            <td>招式库（星芒）</td><td>右上 3</td>
+            <td>打开从屏幕下方升起的招式面板：24 条现成提示词，按「想清楚 / 动手 / 卡住 / 检查 / 留痕」分组。快捷键 <kbd>⌘J</kbd>。</td>
+          </tr>
+          <tr>
+            <td>使用指南（问号）</td><td>右上 4</td>
+            <td>就是现在这个弹窗，<kbd>Esc</kbd> 关闭。</td>
+          </tr>
+          <tr>
+            <td>设置（滑杆）</td><td>右上 5</td>
+            <td>打开设置抽屉：提醒方式、主题、环境音、脚本钩子、勿扰时段、DSH 连接。快捷键 <kbd>⌘,</kbd></td>
+          </tr>
+        </table>
+
+        <h2>中间屏幕</h2>
+        <p>屏幕里跑的就是 DSH 的网页版，登录态和命令跟你终端里完全一致，所以在这儿做的操作会真的落到你的项目上。</p>
+        <p>还没配地址、或者连不上的时候，屏幕中间会出现一个 <strong>配置地址</strong> 按钮，点它直接打开设置里的 DSH 地址输入框。右侧那排小点在连上后会变成会话列表。</p>
+
+        <h2>底部两个大按钮</h2>
+        <table>
+          <tr><th>按钮</th><th>位置</th><th>作用</th></tr>
+          <tr>
+            <td>专注</td><td>左下</td>
+            <td>展开专注面板（时长选择、开始、暂停、结束都在里面）。再点一次收起。</td>
+          </tr>
+          <tr>
+            <td>回桌面</td><td>右下</td>
+            <td>收起整个工作台窗口回到桌面，桌宠留在原地继续待着。随时可以从菜单栏或快捷键再叫回来。</td>
+          </tr>
+        </table>
+
+        <h2>专注面板里的按钮</h2>
+        <table>
+          <tr><th>按钮</th><th>出现时机</th><th>作用</th></tr>
+          <tr><td>25 / 50 分钟</td><td>常驻</td><td>选这一轮的长度，选中的那个会高亮。</td></tr>
+          <tr><td>开始</td><td>未开始</td><td>按当前选的时长开始一轮专注，结束后自动进入 5 分钟休息。</td></tr>
+          <tr><td>暂停</td><td>进行中</td><td>暂停计时，再点一次变「继续」。</td></tr>
+          <tr><td>结束</td><td>进行中</td><td>提前结束这一轮，不留记录。</td></tr>
+          <tr><td>跳过休息</td><td>休息中</td><td>不等这 5 分钟，直接进入下一轮专注。</td></tr>
+        </table>
+        <p>专注开始时，侧栏和外壳会收起来只留工作台，屏幕上还会浮一条计时条，上面的 <strong>结束</strong> 按钮可以随时终止。想手动切换这个布局，按 <kbd>⌘⇧F</kbd>。</p>
+
+        <h2>通知中心里的小按钮</h2>
+        <table>
+          <tr><th>按钮</th><th>作用</th></tr>
+          <tr><td>全部清空</td><td>把通知历史一次性清掉，铃铛上的亮点也会消失。</td></tr>
+        </table>
+
+        <h2>用量面板里的小按钮</h2>
+        <table>
+          <tr><th>按钮</th><th>作用</th></tr>
+          <tr><td>刷新</td><td>重新扫描本地会话记录并重算统计，刚跑完的会话会立刻出现。</td></tr>
+        </table>
+
+        <h2>招式面板（⌘J）</h2>
+        <p>它从屏幕下沿升起来，占满屏幕以下的整条区域，左边标题轨、中间招式、右边推荐，三块同时可见。</p>
+        <table>
+          <tr><th>按钮 / 区域</th><th>位置</th><th>作用</th></tr>
+          <tr><td>招式库标题</td><td>左轨顶部</td><td>只是标识，下面一行写着总条数（现在是 24 条）。</td></tr>
+          <tr><td>✕</td><td>左轨底部</td><td>收起面板，跟 <kbd>Esc</kbd> 一样。</td></tr>
+          <tr><td>招式列表</td><td>中间栏</td><td>按五个阶段分组，每条下面一行小字是它适合的场景。点一条进入正文。</td></tr>
+          <tr><td>推荐</td><td>右栏顶部</td><td>根据当前工作区的动静（最近改了哪些文件、有没有报错）挑三条最该用的。<br>本机能直接判断的就在本地挑，判断不了的才问一次模型。</td></tr>
+          <tr><td>← 返回</td><td>正文左上</td><td>退回到招式列表。</td></tr>
+          <tr><td>复制提示词</td><td>正文右上</td><td>只复制正文最上面那段模版（不是整篇说明），复制完直接粘给 AI 就能用。</td></tr>
+        </table>
+
+        <h2>设置抽屉里的按钮</h2>
+        <table>
+          <tr><th>按钮</th><th>作用</th></tr>
+          <tr>
+            <td>答完提醒：通知 + 气泡 / 仅气泡 / 关闭</td>
+            <td>长任务答完、窗口又不在前台时怎么提醒你。同一个回答 30 秒内只提醒一次。</td>
+          </tr>
+          <tr>
+            <td>主题：深夜 / 清晨 / 雨天 / 咖啡馆</td>
+            <td>切换工作台的配色，立刻生效，不用保存。</td>
+          </tr>
+          <tr>
+            <td>环境音：雨声 / 海浪 / 白噪音 / 壁炉</td>
+            <td>选一种背景音，全部由 Web Audio 本地合成，不联网、不加载音频文件。</td>
+          </tr>
+          <tr>
+            <td>开启（环境音开关）</td>
+            <td>打开或关掉背景音。关掉时颜色和当前选的那种会保留，下次打开还是它。</td>
+          </tr>
+          <tr>
+            <td>音量滑块</td>
+            <td>0~100，拖动即生效。</td>
+          </tr>
+          <tr>
+            <td>脚本钩子：事件下拉 + 命令 + 添加</td>
+            <td>挑一个时机（比如「答完」）、填一条 shell 命令，点「添加」。命令用你的登录 shell 执行，拥有你的全部权限，回答内容不会传给它。不懂命令可以直接点下面的预设。</td>
+          </tr>
+          <tr>
+            <td>勿扰时段开关 + 起止时间</td>
+            <td>这个时间段内只冒气泡、不弹系统通知。答完提醒和专注提醒都会遵守，历史记录照常保留。</td>
+          </tr>
+          <tr>
+            <td>自动启动 DSH</td>
+            <td>打开时由桌宠自己跑 <code>dsh web</code>，直接复用你的登录态。关掉就得手动跑 <code>dsh web --no-open</code>，把带 token 的地址填到下面。</td>
+          </tr>
+          <tr>
+            <td>取消 / 保存并连接</td>
+            <td>取消是不保存直接关；保存并连接会把新地址存下来并立刻重连一次。</td>
+          </tr>
+          <tr>
+            <td>更换 DeepSeek API 密钥</td>
+            <td>重新填一个密钥，替换现在用的那个。密钥只存在本机，不上传。</td>
+          </tr>
+          <tr>
+            <td>连接诊断：重新连接 / 重启服务 / 保存路径 / 复制诊断</td>
+            <td>连不上时用这一组。「重新连接」只重连不重启；「重启服务」杀掉 dsh 再拉起；「保存路径」记下你手填的 dsh 可执行文件位置；「复制诊断」把状态和日志整段复制出来，方便贴给别人看。</td>
+          </tr>
+        </table>
+
+        <h2>键盘</h2>
+        <table>
+          <tr><th>快捷键</th><th>作用</th></tr>
+          <tr><td><kbd>⌘J</kbd></td><td>打开 / 收起招式库</td></tr>
+          <tr><td><kbd>⌘K</kbd></td><td>命令面板：场景、重连、工作区、日志、导出，打字就能找</td></tr>
+          <tr><td><kbd>⌘,</kbd></td><td>打开设置</td></tr>
+          <tr><td><kbd>⌘R</kbd></td><td>重连 DSH（不会刷新页面）</td></tr>
+          <tr><td><kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘3</kbd></td><td>切到工作 / 进食 / 睡眠</td></tr>
+          <tr><td><kbd>⌘⇧F</kbd></td><td>切换专注布局（收起或展开侧栏和外壳）</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>逐层关闭：先关招式库，再关弹窗，最后关设置</td></tr>
+        </table>
+
+        <p>记不住也没关系，随时点右上角的问号回来。</p>
+
+      </div>
     </div>
   </div>
 

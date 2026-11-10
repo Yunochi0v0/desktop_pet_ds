@@ -1031,6 +1031,30 @@ body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; 
 }
 .guide-close { width: 26px; height: 26px; font-size: 11px; }
 
+/* 工作台指南：跟「使用说明」共用一套外观，只是更宽一点、压在设置之上 */
+.help-modal { z-index: 130; }
+.help-card { width: min(780px, 100%); }
+.help-body { padding: 4px 26px 32px; }
+.help-body h2 { margin-top: 26px; }
+.help-body table { table-layout: auto; }
+.help-body td:first-child { color: #d3e2f1; }
+.help-body td:nth-child(2) { color: #7f93a8; }
+/* 三列表（按钮 / 位置 / 作用）给前两列留固定宽度，名字就不会被挤成两行 */
+.help-body table:has(tr > th:nth-child(3)) td:first-child { width: 132px; }
+.help-body table:has(tr > th:nth-child(3)) td:nth-child(2) {
+  width: 84px; white-space: nowrap;
+}
+.guide-body kbd {
+  display: inline-block; min-width: 16px;
+  padding: 1px 5px; margin: 0 1px;
+  font-family: inherit; font-size: 10.5px; line-height: 1.55;
+  color: #cfe0f0; text-align: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom-color: rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+}
+
 .guide-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 4px 30px 34px;

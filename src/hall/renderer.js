@@ -1514,6 +1514,8 @@ $('btn-pack-export')?.addEventListener('click', async () => {
 // -----------------------------------------------------------------------------
 const guideModal = $('guide-modal');
 const guideBody = $('guide-body');
+const helpModal = $('help-modal');
+const helpBody = $('help-body');
 let guideBusy = false;
 
 async function openGuide() {
@@ -1554,10 +1556,42 @@ function closeGuide() {
 
 $('btn-open-guide')?.addEventListener('click', openGuide);
 $('btn-guide-close')?.addEventListener('click', closeGuide);
+
+// -----------------------------------------------------------------------------
+// 工作台指南弹窗
+// 内容是 index.html 里写死的静态说明，不读文件——打包漏了 docs/ 也不会打不开。
+// 入口是顶栏问号，Esc / 点遮罩 / ✕ 都能关。
+// -----------------------------------------------------------------------------
+function openHelp() {
+  if (!helpModal) return;
+  helpModal.hidden = false;
+  if (helpBody) {
+    helpBody.scrollTop = 0;
+    helpBody.focus({ preventScroll: true });
+  }
+}
+
+function closeHelp() {
+  if (!helpModal || helpModal.hidden) return;
+  helpModal.hidden = true;
+  $('btn-help')?.focus({ preventScroll: true });
+}
+
+$('btn-help')?.addEventListener('click', openHelp);
+$('btn-help-close')?.addEventListener('click', closeHelp);
+helpModal?.addEventListener('click', (e) => {
+  if (e.target === helpModal) closeHelp();
+});
 guideModal?.addEventListener('click', (e) => {
   if (e.target === guideModal) closeGuide();
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && helpModal && !helpModal.hidden) {
+    // 指南压在所有面板上面：这一下只关它，别顺手把设置也关了
+    e.stopImmediatePropagation();
+    closeHelp();
+    return;
+  }
   if (e.key === 'Escape' && guideModal && !guideModal.hidden) {
     // 说明弹窗通常叠在设置抽屉上：这一下只关最上层，不要连抽屉一起关
     e.stopImmediatePropagation();
