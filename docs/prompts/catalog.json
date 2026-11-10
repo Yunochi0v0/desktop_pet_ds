@@ -1,0 +1,229 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-10",
+  "note": "招式库分类清单。原文不改，分类信息集中在这里；改分类只动这个文件。",
+  "sources": [
+    {
+      "id": "agent-skills",
+      "repo": "addyosmani/agent-skills",
+      "url": "https://github.com/addyosmani/agent-skills",
+      "license": "MIT",
+      "licenseFile": "licenses/agent-skills-MIT.txt"
+    },
+    {
+      "id": "agent-rules-books",
+      "repo": "ciembor/agent-rules-books",
+      "url": "https://github.com/ciembor/agent-rules-books",
+      "license": "MIT",
+      "licenseFile": "licenses/agent-rules-books-MIT.txt"
+    }
+  ],
+  "stages": [
+    { "id": "define", "label": "想清楚", "question": "到底要做什么" },
+    { "id": "build", "label": "动手", "question": "怎么一小步一小步改" },
+    { "id": "debug", "label": "卡住", "question": "为什么不对" },
+    { "id": "review", "label": "检查", "question": "这样写行不行" },
+    { "id": "ship", "label": "留痕", "question": "怎么记住这一版" }
+  ],
+  "rules": [
+    {
+      "id": "clean-code",
+      "title": "命名与函数大小",
+      "file": "rules/clean-code.md",
+      "source": "agent-rules-books",
+      "upstream": "https://github.com/ciembor/agent-rules-books/blob/main/_rule-workbench/clean-code/nano.md",
+      "license": "MIT",
+      "stage": "build",
+      "tier": "primary",
+      "load": "always",
+      "useWhen": "任何写代码的时候",
+      "value": "命名说清意图、函数只做一件事；1.2KB，单位体积价值最高"
+    },
+    {
+      "id": "refactoring",
+      "title": "什么时候该重构",
+      "file": "rules/refactoring.md",
+      "source": "agent-rules-books",
+      "upstream": "https://github.com/ciembor/agent-rules-books/blob/main/_rule-workbench/refactoring/nano.md",
+      "license": "MIT",
+      "stage": "review",
+      "tier": "primary",
+      "load": "always",
+      "useWhen": "代码能跑但开始难改时",
+      "value": "重构只在有测试保护时做，且一次只动一种变化"
+    },
+    {
+      "id": "legacy-code",
+      "title": "改旧代码先立测试",
+      "file": "rules/working-effectively-with-legacy-code.md",
+      "source": "agent-rules-books",
+      "upstream": "https://github.com/ciembor/agent-rules-books/blob/main/_rule-workbench/working-effectively-with-legacy-code/nano.md",
+      "license": "MIT",
+      "stage": "build",
+      "tier": "primary",
+      "load": "always",
+      "useWhen": "接手别人写的或很久没动的代码",
+      "value": "先给它加一层能被观测的测试，再改；避免越改越烂"
+    },
+    {
+      "id": "software-design",
+      "title": "模块怎么切",
+      "file": "rules/a-philosophy-of-software-design.md",
+      "source": "agent-rules-books",
+      "upstream": "https://github.com/ciembor/agent-rules-books/blob/main/_rule-workbench/a-philosophy-of-software-design/nano.md",
+      "license": "MIT",
+      "stage": "define",
+      "tier": "optional",
+      "load": "on-demand",
+      "useWhen": "项目开始变大、文件不知道怎么分",
+      "value": "深模块、少暴露、复杂度往下压"
+    },
+    {
+      "id": "pragmatic",
+      "title": "务实原则",
+      "file": "rules/the-pragmatic-programmer.md",
+      "source": "agent-rules-books",
+      "upstream": "https://github.com/ciembor/agent-rules-books/blob/main/_rule-workbench/the-pragmatic-programmer/nano.md",
+      "license": "MIT",
+      "stage": "build",
+      "tier": "optional",
+      "load": "on-demand",
+      "useWhen": "拿不准要不要现在就完美",
+      "value": "够用就好、别重复自己、早点让用户看到"
+    },
+    {
+      "id": "code-complete",
+      "title": "写代码的自查项",
+      "file": "rules/code-complete.md",
+      "source": "agent-rules-books",
+      "upstream": "https://github.com/ciembor/agent-rules-books/blob/main/_rule-workbench/code-complete/nano.md",
+      "license": "MIT",
+      "stage": "review",
+      "tier": "optional",
+      "load": "on-demand",
+      "useWhen": "想系统性过一遍质量",
+      "value": "变量作用域、防御式编程、边界条件清单"
+    }
+  ],
+  "plays": [
+    {
+      "id": "spec",
+      "title": "先把需求写成一句话",
+      "file": "plays/define/spec-driven-development.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/spec-driven-development/SKILL.md",
+      "license": "MIT",
+      "stage": "define",
+      "load": "on-demand",
+      "priority": 1,
+      "triggers": ["我想做个…", "帮我写个…", "需求还很模糊"],
+      "useWhen": "刚有想法、还没开始写代码",
+      "value": "动手前把输入输出和完成标准写死，减少边做边改"
+    },
+    {
+      "id": "plan",
+      "title": "把大需求拆成小任务",
+      "file": "plays/define/planning-and-task-breakdown.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/planning-and-task-breakdown/SKILL.md",
+      "license": "MIT",
+      "stage": "define",
+      "load": "on-demand",
+      "priority": 2,
+      "triggers": ["这个太大了", "从哪开始", "先做哪部分"],
+      "useWhen": "需求清楚了，但一次做不完",
+      "value": "拆到每件都能独立验证，避免一口气写出半成品"
+    },
+    {
+      "id": "incremental",
+      "title": "一次只改一小片",
+      "file": "plays/build/incremental-implementation.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/incremental-implementation/SKILL.md",
+      "license": "MIT",
+      "stage": "build",
+      "load": "on-demand",
+      "priority": 3,
+      "triggers": ["开始写", "继续改", "还没跑起来"],
+      "useWhen": "真正开始改文件时",
+      "value": "每片改完立刻能运行，出错范围可控"
+    },
+    {
+      "id": "context",
+      "title": "该给 AI 看什么",
+      "file": "plays/build/context-engineering.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/context-engineering/SKILL.md",
+      "license": "MIT",
+      "stage": "build",
+      "load": "on-demand",
+      "priority": 4,
+      "triggers": ["项目太大", "要把整个仓库丢进去吗", "它老改错文件"],
+      "useWhen": "信息太多、AI 开始乱猜",
+      "value": "只喂相关文件 + 说清约束，比全量塞进去准得多"
+    },
+    {
+      "id": "debug",
+      "title": "报错时先停手",
+      "file": "plays/debug/debugging-and-error-recovery.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/debugging-and-error-recovery/SKILL.md",
+      "license": "MIT",
+      "stage": "debug",
+      "load": "on-demand",
+      "priority": 5,
+      "triggers": ["贴了报错", "改完还是不对", "页面白屏"],
+      "useWhen": "出现红字、行为不对、跑不起来",
+      "value": "保留证据 → 定位根因 → 只修一处，禁止猜着改"
+    },
+    {
+      "id": "review",
+      "title": "改完自己先看一遍",
+      "file": "plays/review/code-review-and-quality.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/code-review-and-quality/SKILL.md",
+      "license": "MIT",
+      "stage": "review",
+      "load": "on-demand",
+      "priority": 6,
+      "triggers": ["改完了", "帮我看看", "能提交吗"],
+      "useWhen": "一批改动刚完成",
+      "value": "按清单自查，重点在边界和错误路径"
+    },
+    {
+      "id": "tdd",
+      "title": "先写一个会失败的检查",
+      "file": "plays/review/test-driven-development.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/test-driven-development/SKILL.md",
+      "license": "MIT",
+      "stage": "review",
+      "load": "on-demand",
+      "priority": 7,
+      "triggers": ["以后还要改", "别改坏了", "加测试"],
+      "useWhen": "这段逻辑以后会反复改动",
+      "value": "先红后绿，把「对不对」变成一条命令"
+    },
+    {
+      "id": "git",
+      "title": "什么时候提交、怎么回滚",
+      "file": "plays/ship/git-workflow-and-versioning.md",
+      "source": "agent-skills",
+      "upstream": "https://github.com/addyosmani/agent-skills/blob/main/skills/git-workflow-and-versioning/SKILL.md",
+      "license": "MIT",
+      "stage": "ship",
+      "load": "on-demand",
+      "priority": 8,
+      "triggers": ["先存一下", "怎么退回去", "改崩了"],
+      "useWhen": "到一个能跑的状态，或者想撤回",
+      "value": "原子提交 + 提交信息说清为什么，回滚才有意义"
+    }
+  ],
+  "reference": [
+    {
+      "file": "reference/opencode-setup.md",
+      "what": "上游自带的安装说明：.opencode/skills/<name>/SKILL.md 结构",
+      "caution": "它仓库根目录的 AGENTS.md 是自用的，不要复制到别的项目"
+    }
+  ]
+}
