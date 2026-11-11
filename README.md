@@ -65,12 +65,7 @@ Windows 包只有 `x64` 构建，ARM 版 Windows 未做测试。
 
 ### Windows（x64）
 
-两个文件任选其一：
-
 - `Prompt-Pet-0.2.1-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
-- `Prompt-Pet-0.2.1-portable-x64.exe`：免安装版，双击直接运行
-
-> 免安装版每次运行会解压到临时目录，**开机自启不稳定**（路径每次不同）。想让它开机就在，用安装版。
 
 首次运行 Windows SmartScreen 可能提示「Windows 已保护你的电脑」（未做代码签名），点「更多信息」→「仍要运行」即可。
 
