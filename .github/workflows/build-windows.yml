@@ -5,6 +5,10 @@ name: build-windows
 on:
   workflow_dispatch:
 
+# GITHUB_TOKEN 默认没有释放权限，不写这行 --publish always 会 403
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
