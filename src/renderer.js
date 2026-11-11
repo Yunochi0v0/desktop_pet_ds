@@ -7412,30 +7412,23 @@ function setPanel(name) {
 }
 
 /**
- * Phase 3.21：给设置页封顶。
+ * 设置页的高度上限交给气泡统一管，不再单独给视图写 max-height。
  *
- * 加了「声音与提醒」之后设置页高到 ≈600px，而角色上方通常只有 ≈490px ——
- * 气泡会翻到角色下面，把整只鲸鱼盖住（positionBubble 的 clamp 也救不了）。
- * 所以进设置页时按「角色头顶到屏幕顶」算一次可用高度，超出就在视图内部滚动。
- * 只在设置页生效：聊天页的高度本来就是靠 .bubble-log 自己滚的。
+ * 历史：Phase 3.21 时设置页内容 ≈600px、角色上方只有 ≈490px，于是在这里按
+ * 「角色头顶到屏幕顶」算 available 写进 viewSettings.style.maxHeight。
+ *
+ * 问题是它只压视图、不压气泡：气泡在放大态有固定高度（--bubble-h = 86vh ≈ 745px），
+ * 视图被压到 230～280px 之后，剩下四百多像素全是气泡的白底，
+ * 看起来就像「下面一大块白把设置盖住了」（放大态 + 角色在屏幕中部时必现）。
+ *
+ * 现在改成：视图用 flex 撑满气泡（见 style.css 的 #view-settings.settings），
+ * 气泡本身由 reflowBubble() 的 --bubble-fit-h 压到「角色这一侧真正放得下的高度」，
+ * 于是气泡多高、设置区就多高，不会再有白底空档。
+ * 函数保留是因为 setPanel() 里按旧顺序调用它，清掉可能残留的内联 max-height。
  */
 function fitSettingsHeight() {
   if (!viewSettings) return;
-  if (state.panel !== 'settings') {
-    viewSettings.style.maxHeight = '';
-    return;
-  }
-  // 气泡总高 = 标题栏 + 内边距 + 视图高度。封顶要作用在「视图」上，
-  // 所以先把外壳（标题栏 + 上下 padding）扣掉，否则气泡还是会比可用空间高几十像素，
-  // 照样压到角色身上。外壳高度与内容无关，量一次即可。
-  const bubbleH = bubble ? bubble.offsetHeight || 0 : 0;
-  const viewH = viewSettings.offsetHeight || 0;
-  // 量不到布局时（隐藏中、测试环境）按 72px 兜底：标题栏 + 上下 padding 的实测值
-  const chrome = bubbleH > viewH ? bubbleH - viewH : 72;
-  // 留 16px 给气泡下沿的间距，避免贴着角色头顶（那 14px 是箭头的位置）
-  const available = Math.round(state.pos.y - BUBBLE_GAP - 2 - chrome);
-  // 下限 280：屏幕实在太小的时候宁可溢出，也不要把设置页压成一条缝
-  viewSettings.style.maxHeight = `${Math.max(280, available)}px`;
+  viewSettings.style.maxHeight = '';
 }
 
 /**

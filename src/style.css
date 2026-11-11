@@ -2893,6 +2893,11 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
       露出半截下拉框（Phase 3.21 踩过）。 */
 #view-settings.settings {
   overflow: hidden;
+  /* 撑满气泡剩下的空间：设置页的高度以前靠 renderer 写 max-height 压，
+     放大态下气泡更高，多出来的部分就露出整块白底（用户报的「白色区域遮挡设置」）。
+     现在气泡压到多高，设置区就多高，底部不再有空档。 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 #view-settings.settings .settings-scroll {
