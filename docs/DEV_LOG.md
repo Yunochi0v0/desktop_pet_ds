@@ -2497,3 +2497,14 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
   关闭后 DSH 视图完整恢复；`npm test` 166 pass。
 - 待 Windows 真机确认：透明 + `parent` 子窗口 + `skipTaskbar` 的表现
   （Windows 上 `roundedCorners` 与透明窗口阴影无效，视觉会略糙，功能不受影响）。
+
+### 2026-11-11 补：设置 / 指南打开时收起招式库
+
+招式库是独立窗口（系统层级），会盖在设置抽屉和使用指南上面。改成：
+
+- `openSettings` / `openGuide` / `openHelp` 开头先 `closePlays()`；
+- 反过来也堵上：`openPlays` 开头先关掉已打开的遮罩（⌘J 能绕过遮罩直接开抽屉）。
+
+实测（CDP 驱动，macOS）：抽屉开着点顶栏问号 → 抽屉窗口消失、指南完整；抽屉开着点设置 →
+窗口消失、设置表单完整；设置开着按 ⌘J → 设置关闭、抽屉打开（`settingsHidden:true`）。
+`npm test` 166 pass。

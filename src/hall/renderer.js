@@ -389,6 +389,10 @@ function showKeyCleanup() {
 // 只有最后一个遮罩关掉时才把 DSH 放回来，否则关掉上层会把下层一起露穿。
 let dshSuppressCount = 0;
 
+// 招式库是独立窗口（系统层级），会盖在设置/使用指南这些页内遮罩上面。
+// 状态提前声明，让下面的 openSettings/openGuide 能在定义处直接关掉它。
+let playsOpen = false;
+
 function suppressDsh() {
   dshSuppressCount += 1;
   if (dshSuppressCount === 1) setDshVisible(false);
@@ -642,6 +646,8 @@ function setDshVisible(visible) {
 
 
 function openSettings() {
+  // 招式库是独立窗口，压在设置上面会挡住半个表单 —— 先收掉
+  closePlays();
   urlInput.value = currentUrl;
   autoStartEl.checked = autoStart;
   urlInput.disabled = autoStart;
@@ -1630,6 +1636,9 @@ async function openGuide() {
   if (!guideModal.hidden) return; // 已经开着，别重复计数
   if (!window.hallAPI || !window.hallAPI.guide) return;
 
+  // 招式库独立窗口会盖在指南上面，先收掉
+  closePlays();
+
   guideModal.hidden = false;
   suppressDsh();
   guideBody.scrollTop = 0;
@@ -1674,6 +1683,8 @@ $('btn-guide-close')?.addEventListener('click', closeGuide);
 // -----------------------------------------------------------------------------
 function openHelp() {
   if (!helpModal || !helpModal.hidden) return;
+  // 顶栏问号的指南同样会被招式库窗口盖住
+  closePlays();
   helpModal.hidden = false;
   suppressDsh();
   if (helpBody) {
@@ -3098,7 +3109,6 @@ const btnPlaysClose = $('btn-plays-close');
 const btnPlaysBack = $('btn-plays-back');
 const btnPlaysCopy = $('btn-plays-copy');
 
-let playsOpen = false;
 let playsDetailId = null;
 let recoSeq = 0;
 
@@ -3170,6 +3180,10 @@ function resetReco() {
 // 笔记本不再上移，DSH 上半屏照常可见，也不会有原生视图压住抽屉。
 function openPlays() {
   if (!playsEl || playsOpen) return;
+  // 遮罩开着时先收掉（⌘J 能绕过遮罩），不然抽屉会盖在设置/指南上面
+  if (settings && !settings.hidden) closeSettings();
+  if (guideModal && !guideModal.hidden) closeGuide();
+  if (helpModal && !helpModal.hidden) closeHelp();
   playsOpen = true;
   if (window.hallAPI && window.hallAPI.openPanel) {
     const r = slot ? slot.getBoundingClientRect() : null;
@@ -3181,7 +3195,7 @@ function openPlays() {
 }
 
 function closePlays() {
-  if (!playsEl || !playsOpen) return;
+  if (!playsOpen) return;
   playsOpen = false;
   if (window.hallAPI && window.hallAPI.closePanel) {
     window.hallAPI.closePanel('plays');
