@@ -2388,3 +2388,33 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 
 **局限**：没有 Windows 机器，exe 只验证了「CI 构建成功 + 产物解出」，
 没实际双击运行过。首次真机测试要重点看：托盘图标、点击穿透、工作台能否拉起 `dsh`。
+
+## 2026-11-11 · 修「装了 DSH 也连不上」（0.2.1）
+
+**报障**：Windows 用户截图 —— 诊断里「dsh 路径：未找到」「服务状态：missing」，
+但「凭证文件：已就绪」，路径框里填着 `C:\Users\lenovo\Documents\deepseek-harness`。
+他的结论是「登录了也连不上」，实际是桌宠根本没找到 dsh。
+
+**两个根因**
+1. `hall:set-dsh-bin` 要求 `isFile()`，用户填目录 → 被拒 → 配置没保存。
+2. `resolveDshBinary` 只查几条硬编码路径 + PATH，没有 `where dsh` 兜底。
+   目录里有什么也不管 —— 而 dsh 恰好藏在 `resources\runtime\cli\bin\` 这种深处。
+
+**改法**
+- 新增 `src/hall/dsh-locate.js`：四级兜底（手填 → 已知安装位 → PATH → 系统命令），
+  目录递归深度 3 / 最多 300 个目录，跳过 `node_modules`、`dist`、`.git` 等。
+- `main.js` 的 `resolveDshBinary` 变薄，只做 60 秒缓存 + 日志；
+  `reconnect` / `restart-dsh` / `recheck-backend` / `set-dsh-bin` 都会清缓存。
+- `set-dsh-bin` 接受目录；Windows 上拒绝 `.ps1`（spawn 起不来）；保存后立刻解析并回报。
+- 诊断新增「dsh 来源」，`diagnostics.SOURCE_LABEL` 给中文说明。
+- 前端 placeholder 从 `/usr/local/bin/dsh` 改成「dsh 可执行文件，或 DSH 的安装目录」，
+  目录命中时 toast 说「已在这个目录里找到 dsh」。
+
+**mac 版同样问题**：Finder 启动的 Electron 不继承终端 PATH，nvm/pnpm 装的 dsh 找不到。
+第 4 级用 `zsh -lc 'command -v dsh'` 兜底。
+
+**怎么验的**
+- `npm test` → 162 pass（新增 10 条，含 Windows 目录结构、PATH 命中、兜底落空）
+- 本机实测：自动查找命中 app 内的 dsh；填 `/Applications/DeepSeek Harness.app` 命中 `configured-dir`
+- `npm start` 起一次，托盘 / 快捷键 / 渲染进程就绪，无异常
+- 局限：Windows 端只有 CI 构建，运行时行为仍需真机确认

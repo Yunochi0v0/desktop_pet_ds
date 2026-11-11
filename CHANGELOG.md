@@ -2,6 +2,22 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.1] - 2026-11-11
+
+### Fixed
+
+- **装了 DSH 也连不上（Windows）**：「dsh 路径」以前只接受可执行文件，
+  用户填的是安装目录（`C:\Users\…\deepseek-harness`）就会被直接拒绝，
+  之后没有任何兜底能定位到 dsh，界面一直停在「未找到」，看起来像登录失败。
+  - 路径框现在接受目录，自动在 `bin/`、`cli/bin/`、`runtime/cli/bin/`、
+    `resources/runtime/cli/bin/`、`node_modules/.bin/` 里找
+  - 新增四级兜底：手填路径 → 已知安装位置 → PATH → 系统命令（`where dsh`）
+- **macOS 同一处问题**：从 Finder 启动的桌宠拿不到终端 PATH，
+  用 nvm / pnpm / volta 装的 dsh 明明能跑却找不到。
+  现在会跑一次登录 shell 的 `command -v dsh` 兜底。
+- 诊断面板新增「dsh 来源」，直接说明是在哪一级找到的；
+  保存路径时立刻解析并回报，目录里没有 dsh 会明确说「已记住这个路径，但里面没找到」。
+
 ## [Unreleased]
 
 ### Fixed

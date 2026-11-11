@@ -38,6 +38,7 @@ const pack = require('./pack');
 const lifecycle = require('./lifecycle');
 const workspaces = require('./workspaces');
 const guide = require('./guide');
+const dshLocate = require('./dsh-locate');
 const { BACKEND } = require('./backend-meta');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
@@ -78,47 +79,6 @@ const DSH_IDLE_STOP_MS = 10 * 60 * 1000;
 // 系统级空闲（键鼠无输入）超过这个值，就当人不在电脑前
 const SYSTEM_IDLE_SLEEP_MS = 5 * 60 * 1000;
 const SYSTEM_IDLE_POLL_MS = 30 * 1000;
-
-// 桌面版自带的 CLI 优先；其余是常见安装位置（按平台分别列举）
-const DSH_BIN_CANDIDATES = (() => {
-  if (process.platform !== 'win32') {
-    return [
-      '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh',
-      '/usr/local/bin/dsh',
-      '/opt/homebrew/bin/dsh',
-    ];
-  }
-  const out = [];
-  if (process.env.LOCALAPPDATA) {
-    out.push(
-      path.join(
-        process.env.LOCALAPPDATA,
-        'Programs',
-        'DeepSeek Harness',
-        'runtime',
-        'cli',
-        'bin',
-        'dsh.cmd'
-      )
-    );
-  }
-  if (process.env.ProgramFiles) {
-    out.push(
-      path.join(
-        process.env.ProgramFiles,
-        'DeepSeek Harness',
-        'runtime',
-        'cli',
-        'bin',
-        'dsh.cmd'
-      )
-    );
-  }
-  if (process.env.APPDATA) {
-    out.push(path.join(process.env.APPDATA, 'npm', 'dsh.cmd'));
-  }
-  return out;
-})();
 
 let appRef = null;
 let getPetWindow = () => null;
@@ -492,29 +452,37 @@ function credentialsPath() {
 //   · --port 0 让系统挑空闲端口，避免和已有实例冲突
 //   · 从 stdout 里解析带 token 的地址，填进 WebContentsView
 // -----------------------------------------------------------------------------
+// 找 dsh：四级兜底都封在 dsh-locate 里（手动路径 → 已知安装位 → PATH → 系统命令）。
+// 这里只负责缓存，因为诊断面板会被连点，PATH 扫描和 shell 探测不该每次重来。
+let dshBinCache = null;
+
 function resolveDshBinary() {
-  if (config.dshBin && fs.existsSync(config.dshBin)) return config.dshBin;
-  for (const p of DSH_BIN_CANDIDATES) {
-    if (fs.existsSync(p)) return p;
+  const now = Date.now();
+  if (
+    dshBinCache &&
+    now - dshBinCache.at < 60 * 1000 &&
+    dshBinCache.configured === config.dshBin
+  ) {
+    return dshBinCache.bin;
   }
+  const res = dshLocate.resolveDshBinary({ configured: config.dshBin });
+  dshBinCache = {
+    at: now,
+    bin: res.bin,
+    source: res.source,
+    configured: config.dshBin,
+  };
+  if (res.bin) console.log('[Hall] dsh 路径（' + res.source + '）：' + res.bin);
+  return res.bin;
+}
 
-  // Windows 上 npm 全局装的是 dsh.cmd / dsh.ps1 垫片，不能只找无后缀的 dsh
-  const names =
-    process.platform === 'win32'
-      ? ['dsh.cmd', 'dsh.exe', 'dsh.ps1', 'dsh']
-      : ['dsh'];
+function dshBinSource() {
+  resolveDshBinary();
+  return dshBinCache ? dshBinCache.source : 'none';
+}
 
-  const pathEnv = process.env.PATH || '';
-  for (const dir of pathEnv.split(path.delimiter)) {
-    if (!dir) continue;
-    for (const name of names) {
-      const p = path.join(dir, name);
-      try {
-        if (fs.existsSync(p)) return p;
-      } catch {}
-    }
-  }
-  return '';
+function clearDshBinCache() {
+  dshBinCache = null;
 }
 
 function stopDshServer() {
@@ -1898,6 +1866,7 @@ function registerIpc() {
   ipcMain.handle('hall:recheck-backend', () => {
     restartAttempt = 0;
     cancelRestart();
+    clearDshBinCache();
     config.dshUrl = (config.manualDshUrl || '').trim();
     if (config.autoStart) ensureDshServer();
     else if (config.manualDshUrl) createDshView();
@@ -2028,6 +1997,8 @@ function registerIpc() {
     // 手动点重连等于重置退避计数，否则之前失败几次就再也不试了
     restartAttempt = 0;
     cancelRestart();
+    // 用户可能刚把 dsh 装上，重新找一次
+    clearDshBinCache();
     if (config.autoStart) {
       ensureDshServer();
     } else {
@@ -2059,6 +2030,7 @@ function registerIpc() {
 
       return diagnostics.build({
         dshBin: bin,
+        dshBinSource: dshBinSource(),
         configuredDshBin: config.dshBin,
         dshVersion: dshVersionCache.version,
         status: dshStatus,
@@ -2083,19 +2055,44 @@ function registerIpc() {
 
   ipcMain.handle('hall:set-dsh-bin', (_event, raw) => {
     const value = String(raw || '').trim();
+
     if (value) {
+      let st;
       try {
-        if (!fs.existsSync(value) || !fs.statSync(value).isFile()) {
-          return { ok: false, message: '这个路径不是一个可执行文件' };
-        }
-      } catch (err) {
-        return { ok: false, message: err.message };
+        st = fs.statSync(value);
+      } catch {
+        return { ok: false, message: '这个路径不存在：' + value };
       }
+
+      if (st.isFile()) {
+        // .ps1 是 PowerShell 脚本，spawn 起不来，别收
+        if (process.platform === 'win32' && !/\.(exe|cmd|bat)$/i.test(value)) {
+          return {
+            ok: false,
+            message: 'Windows 上要选 dsh.exe 或 dsh.cmd（.ps1 脚本不能直接启动）',
+          };
+        }
+      } else if (!st.isDirectory()) {
+        return { ok: false, message: '这个路径既不是文件也不是文件夹' };
+      }
+      // 是目录也收：用户只知道「DSH 装在这个文件夹」，
+      // 里面 dsh 藏在 resources\runtime\cli\bin\ 这种事没道理让他去翻。
     }
 
     config.dshBin = value;
     saveConfig();
     dshVersionCache = null;
+    clearDshBinCache();
+
+    // 立刻解析一次：填目录可以，但里面得真有 dsh，不然又回到「未找到」
+    const located = dshLocate.resolveDshBinary({ configured: value, systemProbe: false });
+    if (value && !located.bin) {
+      return {
+        ok: false,
+        dshBin: value,
+        message: '已记住这个路径，但里面没找到 dsh（找过 bin、cli/bin、runtime/cli/bin）',
+      };
+    }
 
     if (config.autoStart) {
       stopDshServer();
@@ -2103,12 +2100,14 @@ function registerIpc() {
       pushDshStatus();
       setTimeout(() => ensureDshServer(), 300);
     }
-    return { ok: true, dshBin: value };
+    return { ok: true, dshBin: value, resolved: located.bin, source: located.source };
   });
 
   ipcMain.handle('hall:restart-dsh', () => {
     restartAttempt = 0;
     cancelRestart();
+    // 重启服务 = 重新找一遍，装完 dsh 的用户不用重开桌宠
+    clearDshBinCache();
     dshVersionCache = null;
     stopDshServer();
     config.dshUrl = '';

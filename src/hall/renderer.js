@@ -822,7 +822,15 @@ $('btn-diag-save-bin')?.addEventListener('click', async () => {
     showToast((res && res.message) || '这个路径用不了');
     return;
   }
-  showToast(value ? '已切换 dsh 路径，正在重启' : '已恢复自动查找');
+  // 填的是目录时，告诉用户「我在里面找到了」，不然他不知道自己填对没有
+  const foundViaDir = Boolean(res && res.resolved && res.source === 'configured-dir');
+  showToast(
+    foundViaDir
+      ? '已在这个目录里找到 dsh，正在重启'
+      : value
+        ? '已切换 dsh 路径，正在重启'
+        : '已恢复自动查找'
+  );
   applyDshStatus({ status: 'loading', starting: autoStart, autoStart });
   setTimeout(refreshDiagnostics, 900);
 });

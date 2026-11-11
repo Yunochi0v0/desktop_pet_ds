@@ -669,3 +669,33 @@
     点「我已安装，重试」后 `body.dataset.dsh` 从 `missing` 变回 `ready`，占位页收起。
 - **不选：应用内下载**。269 MB 在 Electron 里下容易断，用户也看不到进度，交给浏览器。
 - **已知局限**：桌宠自己只打 `arm64`，Intel Mac 能装 DSH 但跑不了桌宠 —— 机型要求写进仓库简介，不做 universal 包（用户决定）。
+
+## D42 · 「dsh 路径」接受目录，查找改成四级兜底
+
+**问题**（Windows 用户实测，2026-11-11）：他在路径框里填 `C:\Users\lenovo\Documents\deepseek-harness`
+—— 一个目录，因为那是他记忆里「DSH 装在这儿」。旧逻辑 `statSync(value).isFile() === false`
+直接回「这个路径不是一个可执行文件」，保存失败；而自动查找只查几条硬编码路径和 PATH，
+也找不到。结果：诊断里「dsh 路径：未找到 / 服务状态：missing」，他却刚在 DSH 里登录过，
+所以他的判断是「桌宠登录有问题」。凭证文件一直显示「已就绪」，证明登录其实没问题。
+
+**决定**：`hall:set-dsh-bin` 接受文件或目录；查找抽到 `src/hall/dsh-locate.js`，四级兜底：
+1. 手填路径（文件直接用；目录则展开）
+2. 已知安装位置（官方安装包、`%APPDATA%\npm`、pnpm、volta、Yarn、`~/.local/bin`、nvm 最新三个版本）
+3. PATH
+4. 系统命令：Windows `where dsh`，macOS `zsh -lc 'command -v dsh'`
+
+**为什么第 4 级必须有**：从 Finder / 开始菜单启动的 Electron 不继承终端 PATH。
+macOS 上用 nvm 装 dsh 的人，终端里 `dsh` 能用，桌宠看不见 —— 这是同一类 bug 的 mac 版本，
+不是 Windows 独有。本机实测 `zsh -lc 'command -v dsh'` 无输出（dsh 只装在 .app 里），
+所以第 1/2 级仍是主力。
+
+**为什么不内置「帮你装 dsh」**：沿 D41 的结论，269 MB 安装包交给浏览器，不做应用内下载/安装。
+
+**实测**（macOS，2026-11-11）：
+- `resolveDshBinary({})` → `candidate`，命中 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`
+- `resolveDshBinary({configured:'/Applications/DeepSeek Harness.app'})` → `configured-dir`，同一路径
+  （为此在 posix 子路径表里补了 `Contents/Resources/runtime/cli/bin/dsh`）
+- 单元测试 10 条：目录展开、PATH 命中、兜底全落空、候选位内容，全部通过（总计 162）
+
+**已知局限**：目录递归只到 3 层、最多 300 个目录，超出范围的大目录里 dsh 可能仍然找不到；
+此时让用户在诊断里看「dsh 来源」，会显示「未找到」，他可以直接填到具体文件。

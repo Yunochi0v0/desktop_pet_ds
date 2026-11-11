@@ -12,6 +12,16 @@ const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const logger = require('./logger');
 
+// 找到 dsh 的途径。用户排查「连不上」时，这一行能直接指出卡在哪一级。
+const SOURCE_LABEL = {
+  configured: '手动指定的文件',
+  'configured-dir': '手动指定的目录里找到',
+  candidate: '已知安装位置',
+  path: 'PATH',
+  system: '系统命令探测',
+  none: '未找到',
+};
+
 /**
  * 跑一次 `dsh --version`。
  * 超时、没有可执行文件、输出奇怪都只是「未知」，不能让诊断本身失败。
@@ -86,6 +96,7 @@ function build(input) {
     'dsh 路径: ' + (bin || '(未找到)'),
     'dsh 存在: ' + (exists ? '是' : '否'),
     'dsh 版本: ' + (data.dshVersion || '未知'),
+    'dsh 来源: ' + (SOURCE_LABEL[data.dshBinSource] || '—'),
     '服务进程: ' + (data.dshProc ? '运行中' : '未运行') + (data.dshStarting ? '（启动中）' : ''),
     '端口: ' + (port || '—'),
     '自动启动: ' + (data.autoStart ? '开' : '关'),
@@ -107,6 +118,7 @@ function build(input) {
     dshBin: bin,
     configuredDshBin: String(data.configuredDshBin || ''),
     dshBinExists: exists,
+    dshBinSource: data.dshBinSource || '',
     dshVersion: data.dshVersion || '',
     status: data.status || 'unconfigured',
     port,

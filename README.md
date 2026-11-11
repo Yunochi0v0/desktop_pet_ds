@@ -55,7 +55,7 @@ Windows 包只有 `x64` 构建，ARM 版 Windows 未做测试。
 
 ### macOS（Apple Silicon）
 
-下载 `Prompt-Pet-0.2.0-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
+下载 `Prompt-Pet-0.2.1-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
 
 本版本**未做 Apple 公证**，首次打开会被 Gatekeeper 拦下：
 
@@ -67,8 +67,8 @@ Windows 包只有 `x64` 构建，ARM 版 Windows 未做测试。
 
 两个文件任选其一：
 
-- `Prompt-Pet-0.2.0-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
-- `Prompt-Pet-0.2.0-portable-x64.exe`：免安装版，双击直接运行
+- `Prompt-Pet-0.2.1-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
+- `Prompt-Pet-0.2.1-portable-x64.exe`：免安装版，双击直接运行
 
 > 免安装版每次运行会解压到临时目录，**开机自启不稳定**（路径每次不同）。想让它开机就在，用安装版。
 
