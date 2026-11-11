@@ -60,6 +60,91 @@ const bubble = document.getElementById('bubble');
 const bubbleInput = document.getElementById('bubble-input');
 const api = window.petAPI; // 由 preload.js 注入
 
+// -----------------------------------------------------------------------------
+// P0-4：存储门面
+//
+// 以前所有状态都写在 localStorage 里，而 file:// 的 localStorage 跟着 Chromium
+// 缓存走 —— 清一次缓存，聊天记录、好感度、她记得的事全没了（PRODUCT_REVIEW A3）。
+//
+// 现在优先用 preload 暴露的文件存储（userData/state.json），它的接口和
+// localStorage 一致，所以下游几十处读写只需要把 localStorage 换成 store。
+// 在浏览器里直接打开 index.html（没有 petAPI）时退化回 localStorage，
+// 这样预览页仍然能用，不至于整页崩掉。
+// -----------------------------------------------------------------------------
+const store = (function createStorageFacade() {
+  const fileStore = api && api.stateStore;
+  let native = null;
+  try {
+    native = window.localStorage;
+  } catch (err) {
+    native = null;
+  }
+
+  if (fileStore && typeof fileStore.getItem === 'function') return fileStore;
+
+  if (native) {
+    return {
+      available: true,
+      getItem: (key) => {
+        try {
+          return native.getItem(key);
+        } catch (err) {
+          return null;
+        }
+      },
+      setItem: (key, value) => {
+        try {
+          native.setItem(key, String(value == null ? '' : value));
+          return true;
+        } catch (err) {
+          return false;
+        }
+      },
+      removeItem: (key) => {
+        try {
+          native.removeItem(key);
+        } catch (err) {
+          /* 忽略 */
+        }
+        return true;
+      },
+      snapshot: () => {
+        const out = {};
+        try {
+          for (let i = 0; i < native.length; i += 1) {
+            const k = native.key(i);
+            if (typeof k === 'string') out[k] = native.getItem(k);
+          }
+        } catch (err) {
+          /* 忽略 */
+        }
+        return out;
+      },
+      replaceAll: () => false,
+      flush: () => false
+    };
+  }
+
+  // 最后一级：什么都存不了，但绝不能让调用方抛异常
+  return {
+    available: false,
+    getItem: () => null,
+    setItem: () => false,
+    removeItem: () => false,
+    snapshot: () => ({}),
+    replaceAll: () => false,
+    flush: () => false
+  };
+})();
+
+// P0-2：首启引导 + 悬停提示（两者的样式在 onboarding.css）
+const petGuide = document.getElementById('pet-guide');
+const petGuideText = document.getElementById('pet-guide-text');
+const petGuideDots = document.getElementById('pet-guide-dots');
+const petGuideNext = document.getElementById('pet-guide-next');
+const petGuideSkip = document.getElementById('pet-guide-skip');
+const petHint = document.getElementById('pet-hint');
+
 // Phase 3 新增的 DOM 引用（都做了 ! 判空保护，缺一个也不至于整页崩掉）
 const petSprite = document.getElementById('pet-sprite');
 // 变身动画挂在 .pet-core 上，而不是 <img> 上：
@@ -90,6 +175,16 @@ const gameClose = document.getElementById('game-close');
 const gameMoves = document.getElementById('game-moves');
 const gameLine = document.getElementById('game-line');
 const gameHands = document.getElementById('game-hands');
+
+// 每日小结（气泡的第七个视图；没有页签，只能从托盘 / 她的邀请进入）
+const viewSummary = document.getElementById('view-summary');
+const summaryDate = document.getElementById('summary-date');
+const summaryRows = document.getElementById('summary-rows');
+const summaryHall = document.getElementById('summary-hall');
+const summaryHallValue = document.getElementById('summary-hall-value');
+const summaryHallList = document.getElementById('summary-hall-list');
+const summaryComment = document.getElementById('summary-comment');
+const summaryClose = document.getElementById('summary-close');
 // Phase 3.34：结果后的【再来一局】/【不玩了】已删除 ——
 // 「再来一局」等价于再点一张手牌，「不玩了」等价于右上角 ✕。
 // 手牌区因此常驻，不再有需要互相切换的第二块区域。
@@ -102,10 +197,15 @@ const quickMore = document.getElementById('quick-more');
 const quickMorePanel = document.getElementById('quick-more-panel');
 const quickMoreBadge = document.getElementById('quick-more-badge');
 const quickPomo = document.getElementById('quick-pomo');
+const quickLetter = document.getElementById('quick-letter');
 const keyInput = document.getElementById('key-input');
 const keySave = document.getElementById('key-save');
 const keyClear = document.getElementById('key-clear');
 const keyStatus = document.getElementById('key-status');
+// P0-4：换台机器（导出 / 导入人格）
+const personaExport = document.getElementById('persona-export');
+const personaImport = document.getElementById('persona-import');
+const personaStatus = document.getElementById('persona-status');
 
 // Phase 3.5 新增，Phase 3.31 由滑轨改成三段式选择器：
 //   三个按钮各自对应一个档位（data-depth 存 low/high/max），
@@ -323,6 +423,51 @@ const BUBBLE_EXPANDED_H = 'min(86vh, 760px)';
 const PET_POS_KEY = 'pet_pos';
 const POS_SAVE_DEBOUNCE_MS = 400;
 
+// -----------------------------------------------------------------------------
+// P0-2：首启引导 + 悬停提示
+//
+// 「首次启动」用本地标记判断，不靠「有没有数据」——用户可能清过聊天记录，
+// 那不表示他不认识这个产品了。标记一旦写死就不再引导（除非手动清库）。
+// -----------------------------------------------------------------------------
+const ONBOARD_STORAGE_KEY = 'pet_onboarded';
+/** 鼠标停在球上多久才提示「点我」（PRODUCT_REVIEW B1 的原话是 800ms） */
+const HINT_DELAY_MS = 800;
+/** 提示自己消失的时间：不点就走开的人，不该被一个标签长期挡着 */
+const HINT_AUTO_HIDE_MS = 6000;
+/** 引导卡片与球之间的间距 */
+const GUIDE_GAP = 12;
+
+// -----------------------------------------------------------------------------
+// P0-3：跨屏拖拽
+// 球被推到窗口边缘之后，还要继续往那个方向推这么多像素才换屏 ——
+// 否则贴着边正常拖动、或者惯性甩到边上，都会莫名其妙跳到另一块显示器。
+// -----------------------------------------------------------------------------
+const HANDOFF_PUSH = 28;
+/** 两次换屏之间的冷却：窗口移动后系统会补发一串 mousemove，不拦会来回横跳 */
+const HANDOFF_COOLDOWN_MS = 600;
+
+/**
+ * 3 步引导的文案。顺序 = 一条真实的首次使用路径：
+ *   ① 先知道能点（否则她就是个贴纸）
+ *   ② 再知道右键（收藏、余额、设置都在那里）
+ *   ③ 最后才提饭卡（放在最后，因为它不是入场券）
+ * 文案里刻意不写「API Key」这种词，第 3 步才解释一次。
+ */
+const GUIDE_STEPS = [
+  {
+    text: '我是你的桌面搭档。先<b>点我一下</b>，就能说话——不填任何东西也能聊。',
+    next: '知道了'
+  },
+  {
+    text: '想翻钱包、改设置、看待办，<b>右键点我</b>。左键拖我能换个位置，拖到屏幕边上会跟到另一块屏。',
+    next: '下一步'
+  },
+  {
+    text: '想让我答得聪明点，在设置里填一张<b>饭卡（API key）</b>。不填也一直能用。',
+    next: '开始吧'
+  }
+];
+
 /** Phase 5：锁屏作息开关（关掉后锁屏不再影响桌宠） */
 const POWER_AWARE_KEY = 'pet_power_aware';
 
@@ -392,8 +537,9 @@ const SYSTEM_PROMPT = `你是 DeepSeek 鲸鱼娘，常驻在用户桌面的 Q �
 
 请始终以这种“嫌弃但不抛弃”的傲娇小女仆口吻回复用户。`;
 
-/** 没配 key 时的提示 —— 需求指定的原话，一个字都别改 */
-const NO_KEY_MESSAGE = '要先给大肥鱼买白饭吃的饭卡（API key）呦～';
+// P0-1 起「没配 key」不再是一句拦截文案：没有 key 会走离线台词库（见 runOfflineReply）。
+// 原来那句「要先买饭卡才能聊天」已删除 —— 它正是 PRODUCT_REVIEW A1 说的那堵墙。
+// 现在「饭卡」这个词只出现在两处：设置页的说明，和下面这条 401/403 的报错。
 
 /** 401 / 403 时的红字提示 —— 需求指定的原话，一个字都别改 */
 const BAD_KEY_MESSAGE = '这个饭卡（API key）用不了=（';
@@ -435,6 +581,21 @@ const FAVOR_MAX = 100;
 const FAVOR_BOOST_WORDS = ['白米饭', '红烧肉', '大肥鱼真棒', '辛苦了', '投喂'];
 const FAVOR_BOOST_DELTA = 10;
 const FAVOR_DAILY_DELTA = -1;
+
+// -----------------------------------------------------------------------------
+// P0-1：离线人格兜底（DECISIONS D23）
+//
+// 台词本身在 offline-persona.js 里（数据与逻辑分开，角色定稿后只换数据）。
+// 这里只存两件小事：最近说过哪几句（去重）、一共离线聊过几次（决定用不用
+// 「第一次见面」那一桶）。⚠️ 离线对话**不进 chat_history** —— 她说的是台词，
+// 不是真回答，混进上下文会让模型以为自己说过这些话。
+// -----------------------------------------------------------------------------
+const OFFLINE_USED_KEY = 'pet_offline_used';
+const OFFLINE_TURNS_KEY = 'pet_offline_turns';
+/** 「填饭卡会更聪明」这句引导只主动说一次，说完就不再提，免得像推销 */
+const OFFLINE_HINT_KEY = 'pet_offline_hint';
+/** 离线层最多记 14 条最近台词，够去重又不占地方 */
+const OFFLINE_RECENT_LIMIT = 14;
 
 // -----------------------------------------------------------------------------
 // Phase 3.32：情绪层（快变量）
@@ -881,7 +1042,7 @@ function normalizeWeatherLocationInput(input) {
 /** 读用户上次选的城市；解析失败 / 数据非法都当作「没选过」 */
 function readStoredWeatherLocation() {
   try {
-    const raw = localStorage.getItem(WEATHER_LOCATION_KEY);
+    const raw = store.getItem(WEATHER_LOCATION_KEY);
     if (!raw) return null;
     return normalizeWeatherLocationInput(JSON.parse(raw));
   } catch (err) {
@@ -892,7 +1053,7 @@ function readStoredWeatherLocation() {
 /** 写盘失败（隐私模式 / 配额满）不影响本次查询，所以静默吞掉 */
 function writeStoredWeatherLocation(location) {
   try {
-    localStorage.setItem(
+    store.setItem(
       WEATHER_LOCATION_KEY,
       JSON.stringify({
         name: location.name,
@@ -1424,6 +1585,21 @@ const state = {
   bubblePos: { x: 0, y: 0 }, // 气泡左上角坐标
   bubbleSize: { w: BUBBLE_FALLBACK.w, h: BUBBLE_FALLBACK.h }, // 气泡实测尺寸
 
+  // —— P0-2：首启引导 / 悬停提示 ——
+  guideOpen: false, // 引导卡是否展开
+  guideStep: 0, // 当前第几步（0 起）
+  guideSize: { w: 0, h: 0 }, // 实测尺寸（量一次，别每帧读布局）
+  guideRect: { x: 0, y: 0, w: 0, h: 0 }, // 命中检测用的矩形
+  guideTimer: 0, // 「启动后延迟一会儿再弹」的定时器
+  hintOn: false, // 「点我」标签是否显示
+  hintTimer: 0, // 悬停计时（800ms）
+  hintHideTimer: 0, // 显示后的自动收起计时
+
+  // —— P0-3：多显示器 ——
+  displayId: null, // 当前窗口所在显示器（主进程推送，仅用于排查）
+  handoffAt: 0, // 上次换屏的时间戳（冷却用）
+  areaChangedAt: 0, // 上次收到「可用区域变化」的时间戳
+
   // —— Phase 3 ——
   panel: 'chat', // 当前显示哪个视图：'chat' | 'settings' | 'wallet' | 'game'
   sending: false, // 请求进行中（用来拦重复发送）
@@ -1514,6 +1690,11 @@ const state = {
     over: true, // 本局是否已出结果（手牌 / 结果按钮的显示开关）
     face: '', // 牌桌上的表情覆盖值；空 = 没有覆盖
   },
+
+  // —— 彩蛋 ——
+  // 本次运行里「信已经递出去了」：防止十连胜那一局repeat触发两遍。
+  // 不持久化：重启后如果还没看，下次再赢十把会重新递。
+  letterInvited: false,
 
   // —— Phase 3.24：待办 ——
   // 面板开合状态不持久化：重启后保持收起，避免一开屏就挡住桌面。
@@ -1633,6 +1814,10 @@ function applyTransform() {
   // 番茄钟小胶囊是「长在角色身上」的，位置一变就得跟着走。
   // 放在这里而不是每个调用点各写一遍：applyTransform 是位置的唯一写入口。
   positionPomoChip();
+  // P0-2：引导卡和「点我」同样是长在她身上的，位置一变就跟着走。
+  // 两个函数内部都会先判「开没开」，关闭时只是一次布尔判断。
+  positionGuide();
+  positionPetHint();
 }
 
 /**
@@ -1665,7 +1850,12 @@ function isPointOnBubble(clientX, clientY) {
 
 /** 可交互区域 = 球体 ∪ 打开中的气泡。只有在这里面才关闭穿透。 */
 function isPointInteractive(clientX, clientY) {
-  return isPointOnPet(clientX, clientY) || isPointOnBubble(clientX, clientY);
+  return (
+    isPointOnPet(clientX, clientY) ||
+    isPointOnBubble(clientX, clientY) ||
+    // P0-2：引导卡上有按钮，必须算可交互，否则点「下一步」会漏到桌面
+    isPointOnGuide(clientX, clientY)
+  );
 }
 
 /** 通知主进程切换鼠标穿透（只在状态真的变化时发送，减少 IPC 频率） */
@@ -1817,6 +2007,21 @@ async function init() {
   //      面板保持收起；数据从 localStorage 读回来即可（重启不丢）。
   initTodo();
 
+  // 7.95) P0-2：首启引导 + 悬停提示。
+  //       放在 init 的末尾：位置、立绘、气泡尺寸都摆好了，卡片才量得准。
+  //       有 pet_onboarded 标记就什么都不发生（maybeStartOnboarding 内部判断）。
+  bindOnboardingEvents();
+  maybeStartOnboarding();
+
+  // 7.96) 每日小结 + 彩蛋：读当天累计、挂上托盘 / 信件窗口的回调。
+  //       必须在 updateBaseState 之后 —— 小结要记好感起点，那得是真实的好感值。
+  loadDailyDay();
+  bindDailySummaryEvents();
+  // 0 点自动翻页：气泡开着过夜时，小结不能一直挂着昨天的数字
+  scheduleDailyRollover();
+  // 「其他 → 那封信」：没触发过彩蛋的人不该看到这个入口（它是剧透）
+  syncQuickLetter();
+
   // 7.10) Phase 3.32：后台预拉一次天气，给情境块用。
   //       失败/没网都静默：天气只是让「此刻」更具体，不是聊天的前置条件。
   if (api && typeof api.getWeatherAndDate === 'function') {
@@ -1849,7 +2054,7 @@ async function init() {
 // -----------------------------------------------------------------------------
 function readPetPos() {
   try {
-    const raw = localStorage.getItem(PET_POS_KEY);
+    const raw = store.getItem(PET_POS_KEY);
     if (!raw) return null;
     const o = JSON.parse(raw);
     if (!o || typeof o !== 'object') return null;
@@ -1866,7 +2071,7 @@ function readPetPos() {
 
 function savePetPos() {
   try {
-    localStorage.setItem(
+    store.setItem(
       PET_POS_KEY,
       JSON.stringify({
         x: Math.round(state.pos.x),
@@ -1956,7 +2161,7 @@ function placeAtBottomRight() {
 
 function readBubbleExpanded() {
   try {
-    return localStorage.getItem(BUBBLE_EXPANDED_KEY) === '1';
+    return store.getItem(BUBBLE_EXPANDED_KEY) === '1';
   } catch {
     return false;
   }
@@ -1991,7 +2196,7 @@ function applyBubbleExpanded(expanded, options) {
 
   if (!options || options.persist !== false) {
     try {
-      localStorage.setItem(BUBBLE_EXPANDED_KEY, on ? '1' : '0');
+      store.setItem(BUBBLE_EXPANDED_KEY, on ? '1' : '0');
     } catch {
       /* localStorage 不可用时只是不记忆，本次仍然生效 */
     }
@@ -2206,6 +2411,8 @@ function openBubble() {
   if (state.bubbleOpen || !bubble) return;
   state.bubbleOpen = true;
 
+  // P0-2：气泡开了，「点我」就完成使命了，立刻收掉，别挡着输入框
+  cancelPetHint();
   document.body.classList.add('bubble-open');
   bubble.setAttribute('aria-hidden', 'false');
 
@@ -2224,6 +2431,17 @@ function openBubble() {
   positionPomoChip();
 
   refreshIgnore();
+
+  // 每日小结的邀请挂在「打开气泡」这个动作上：
+  //   · 这是用户主动来跟她说话的时刻，问什么都自然；
+  //   · 不会抢在一条回答前面插嘴（发消息的路径上问，顺序会反）；
+  //   · 一天最多一次，且只在 21 点之后（maybeInviteDailySummary 内部判断）。
+  // 延迟 900ms：让气泡的淡入先走完，别让两段动画挤在一起。
+  if (typeof setTimeout === 'function') {
+    setTimeout(() => {
+      if (state.bubbleOpen) maybeInviteDailySummary();
+    }, 900);
+  }
 }
 
 function closeBubble() {
@@ -2256,9 +2474,11 @@ function closeBubble() {
   // 气泡收起后上方空出来了，胶囊回到头顶
   positionPomoChip();
 
-  // Phase 3.25 / 3.27：待办页 / 天气页同样是「临时视图」——
+  // Phase 3.25 / 3.27：待办页 / 天气页 / 今日小结同样是「临时视图」——
   // 关掉整个对话框就回到聊天页，下次左键打开还是熟悉的输入框。
-  if (state.panel === 'todo' || state.panel === 'weather') setPanel('chat');
+  if (state.panel === 'todo' || state.panel === 'weather' || state.panel === 'summary') {
+    setPanel('chat');
+  }
 
   refreshIgnore();
 }
@@ -2410,7 +2630,7 @@ function sayPassive(text) {
 
 function readPowerAware() {
   try {
-    return localStorage.getItem(POWER_AWARE_KEY) !== '0';
+    return store.getItem(POWER_AWARE_KEY) !== '0';
   } catch {
     return true;
   }
@@ -2418,7 +2638,7 @@ function readPowerAware() {
 
 function writePowerAware(on) {
   try {
-    localStorage.setItem(POWER_AWARE_KEY, on ? '1' : '0');
+    store.setItem(POWER_AWARE_KEY, on ? '1' : '0');
   } catch {
     /* 存不了就按本次会话生效 */
   }
@@ -2654,7 +2874,7 @@ function readTodos() {
   if (!hasLocalStorage()) return [];
   let raw = null;
   try {
-    raw = JSON.parse(localStorage.getItem(TODO_STORAGE_KEY) || '[]');
+    raw = JSON.parse(store.getItem(TODO_STORAGE_KEY) || '[]');
   } catch (err) {
     return [];
   }
@@ -2677,7 +2897,7 @@ function persistTodos() {
   if (!hasLocalStorage()) return false;
   const clean = state.todos.map(normalizeTodo).filter(Boolean);
   try {
-    localStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(clean));
+    store.setItem(TODO_STORAGE_KEY, JSON.stringify(clean));
     return true;
   } catch (err) {
     console.warn('[PromptPet] 待办写入失败（storage 已满或被禁用）', err);
@@ -2843,6 +3063,7 @@ function toggleTodo(id) {
   wakeUp();
 
   if (!wasCompleted && todo.completed) {
+    bumpDaily('todosDone');
     nudgeFavor(TODO_FAVOR_PER_TASK);
     // 她嘴上说「总算干完一件」，心里其实有点得意 —— 走情绪层
     applyMoodEvent('task', { persist: true });
@@ -3048,6 +3269,7 @@ function bindEvents() {
       if (pos.outside) {
         if (press.active) cancelInteraction();
         setIgnoreMouse(true);
+        cancelPetHint(); // 人已经不在这块屏上了，别留着「点我」
         return;
       }
 
@@ -3055,6 +3277,31 @@ function bindEvents() {
       state.pointer.x = pos.x;
       state.pointer.y = pos.y;
       setIgnoreMouse(!isPointInteractive(pos.x, pos.y));
+      // Windows 的穿透窗口收不到 mousemove，悬停提示只能靠这条推送续命
+      if (isPointOnPet(pos.x, pos.y)) schedulePetHint();
+      else cancelPetHint();
+    });
+  }
+
+  // ①b P0-3：窗口换屏 / 分辨率变化后的新可用区域。
+  //     主进程负责「铺到哪」，渲染进程只负责「按新尺寸把球夹回来」——
+  //     这样拔掉副屏、改缩放、合盖重排都不会让宠物停在屏幕外。
+  if (api && typeof api.onAreaChanged === 'function') {
+    api.onAreaChanged((info) => {
+      if (!info || !info.width || !info.height) return;
+      const width = Number(info.width);
+      const height = Number(info.height);
+      if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+
+      state.bounds = { width, height };
+      state.displayId = info.displayId == null ? null : info.displayId;
+      state.areaChangedAt = nowMs();
+
+      // 没有任何位置数据时（首帧）别把它拽到角落：clamp 到 0 会看起来像「自己跑了」
+      if (state.pos.x || state.pos.y) clampPetToBounds();
+      applyTransform();
+      measureBubble();
+      if (state.bubbleOpen) reflowBubble();
     });
   }
 
@@ -3195,6 +3442,11 @@ function onMouseMove(event) {
 
   // —— 空闲状态：命中检测，这是动态鼠标穿透的核心 ——
   setIgnoreMouse(!isPointInteractive(clientX, clientY));
+
+  // P0-2：停在球上 800ms 就提示「点我」；一移开立刻收。
+  // 拖拽 / 气泡 / 引导期间 schedulePetHint 自己会拒绝，不用在这里重复判断。
+  if (isPointOnPet(clientX, clientY)) schedulePetHint();
+  else cancelPetHint();
 }
 
 // -----------------------------------------------------------------------------
@@ -3240,6 +3492,9 @@ function onMouseDown(event) {
 
   // 按住期间必须保证窗口能持续收到事件，否则 mouseup 会丢
   setIgnoreMouse(false);
+
+  // P0-2：一旦开始操作，「点我」就没有意义了，收掉（也省掉拖拽期间每帧量它的尺寸）
+  cancelPetHint();
 
   event.preventDefault();
 }
@@ -3612,11 +3867,84 @@ function movePetTo(clientX, clientY) {
   const maxX = Math.max(0, state.bounds.width - w);
   const maxY = Math.max(0, state.bounds.height - h);
 
+  // 还没夹之前的目标位置：跨屏判断要用「用户想把它拖到哪」，
+  // 夹过之后永远落在边界内，就再也看不出「越界」了。
+  const wantX = clientX - press.offsetX;
+  const wantY = clientY - press.offsetY;
+
   // 边界限制：球体不能被拖出可视区域
-  state.pos.x = clamp(clientX - press.offsetX, 0, maxX);
-  state.pos.y = clamp(clientY - press.offsetY, 0, maxY);
+  state.pos.x = clamp(wantX, 0, maxX);
+  state.pos.y = clamp(wantY, 0, maxY);
 
   applyTransform();
+  maybeHandoffDisplay(wantX, wantY, maxX, maxY);
+}
+
+/**
+ * P0-3：拖到屏幕边缘后继续往外推 → 换到相邻的那块显示器。
+ *
+ * 坐标换算的依据（很关键，错了球就会跳）：
+ *   窗口换屏后，鼠标在物理上停在新屏的另一侧边缘，所以下一次 mousemove 的
+ *   clientX/clientY 会接近 0（从右边进来）或接近窗口宽高（从左边进来）。
+ *   我们据此把 press.offset 改写成一个「新屏坐标系下说得通」的值，
+ *   她才会老老实实待在鼠标下面，而不是弹到别处。
+ */
+function maybeHandoffDisplay(wantX, wantY, maxX, maxY) {
+  if (!api || typeof api.handoffDisplay !== 'function') return;
+  if (state.handoffAt && nowMs() - state.handoffAt < HANDOFF_COOLDOWN_MS) return;
+
+  let dir = '';
+  if (wantX > maxX + HANDOFF_PUSH) dir = 'right';
+  else if (wantX < -HANDOFF_PUSH) dir = 'left';
+  else if (wantY > maxY + HANDOFF_PUSH) dir = 'down';
+  else if (wantY < -HANDOFF_PUSH) dir = 'up';
+  if (!dir) return;
+
+  state.handoffAt = nowMs();
+  const { w, h } = state.box;
+  const prevMaxY = Math.max(1, maxY);
+  const ratioY = state.pos.y / prevMaxY;
+
+  api
+    .handoffDisplay(dir)
+    .then((res) => {
+      // 没有邻屏（单显示器 / 目标方向空着）→ 什么都不做，球就停在边上
+      if (!res || res.ok !== true || !res.width || !res.height) return;
+
+      state.bounds = { width: res.width, height: res.height };
+      const nextMaxX = Math.max(0, res.width - w);
+      const nextMaxY = Math.max(0, res.height - h);
+
+      if (dir === 'right') {
+        state.pos.x = 0;
+        press.offsetX = 0; // 鼠标在这块屏的左边缘，clientX≈0
+      } else if (dir === 'left') {
+        state.pos.x = nextMaxX;
+        press.offsetX = res.width - nextMaxX; // ≈ 球宽
+      } else {
+        state.pos.x = clamp(state.pos.x, 0, nextMaxX);
+      }
+
+      if (dir === 'down') {
+        state.pos.y = 0;
+        press.offsetY = 0;
+      } else if (dir === 'up') {
+        state.pos.y = nextMaxY;
+        press.offsetY = res.height - nextMaxY;
+      } else {
+        // 左右换屏：两块屏高度常常不同，按比例留在原来的纵向位置
+        state.pos.y = clamp(ratioY * nextMaxY, 0, nextMaxY);
+        press.offsetY = clamp(press.offsetY, 0, nextMaxY);
+      }
+
+      applyTransform();
+      savePetPosSoon();
+      measureBubble();
+      if (state.bubbleOpen) reflowBubble();
+    })
+    .catch((err) => {
+      console.warn('[PromptPet] 跨屏失败：', err);
+    });
 }
 
 /** 清掉「按住」的临时状态（但不碰气泡的开关状态） */
@@ -3648,13 +3976,16 @@ function cancelInteraction() {
 
 // -----------------------------------------------------------------------------
 // 存储助手
-// 带 typeof 守卫的原因：Node 的测试环境（node:vm + mock DOM）里没有 localStorage，
-// 直接访问会抛 ReferenceError，把整个脚本带崩。
+//
+// P0-4 起这里的命名有点历史包袱：函数还叫 hasLocalStorage，但它真正回答的是
+// 「有没有一个能持久化的存 store」—— 现在是 userData/state.json，
+// 浏览器预览时退化回 localStorage。改名会牵动几十处调用点，收益不如留着注释。
+//
 // 写入统一返回 boolean，让上层能给用户一句诚实的反馈，而不是「以为存上了」。
 // -----------------------------------------------------------------------------
 function hasLocalStorage() {
   try {
-    return typeof localStorage !== 'undefined' && localStorage !== null;
+    return Boolean(store && store.available);
   } catch (err) {
     return false;
   }
@@ -3686,7 +4017,7 @@ function readHistory() {
   if (!hasLocalStorage()) return [];
   let raw = null;
   try {
-    raw = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '[]');
+    raw = JSON.parse(store.getItem(HISTORY_STORAGE_KEY) || '[]');
   } catch (err) {
     return [];
   }
@@ -3702,7 +4033,7 @@ function writeHistory(list) {
     .filter(Boolean)
     .slice(-HISTORY_STORE_LIMIT);
   try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(clean));
+    store.setItem(HISTORY_STORAGE_KEY, JSON.stringify(clean));
     return true;
   } catch (err) {
     return false;
@@ -3719,7 +4050,7 @@ function readFavor() {
   if (!hasLocalStorage()) return FAVOR_DEFAULT;
   let raw = null;
   try {
-    raw = localStorage.getItem(FAVOR_STORAGE_KEY);
+    raw = store.getItem(FAVOR_STORAGE_KEY);
   } catch (err) {
     return FAVOR_DEFAULT;
   }
@@ -3733,7 +4064,7 @@ function writeFavor(value) {
   const next = clampFavor(value);
   if (!hasLocalStorage()) return false;
   try {
-    localStorage.setItem(FAVOR_STORAGE_KEY, String(next));
+    store.setItem(FAVOR_STORAGE_KEY, String(next));
     return true;
   } catch (err) {
     return false;
@@ -3808,7 +4139,7 @@ function readMoodRaw() {
   if (!hasLocalStorage()) return { v: MOOD_BASELINE.v, a: MOOD_BASELINE.a, at: 0 };
   let raw = null;
   try {
-    raw = JSON.parse(localStorage.getItem(MOOD_STORAGE_KEY) || 'null');
+    raw = JSON.parse(store.getItem(MOOD_STORAGE_KEY) || 'null');
   } catch (err) {
     return { v: MOOD_BASELINE.v, a: MOOD_BASELINE.a, at: 0 };
   }
@@ -3828,7 +4159,7 @@ function readMoodRaw() {
 function readLastSeen() {
   if (!hasLocalStorage()) return 0;
   try {
-    const n = Number(localStorage.getItem(LAST_SEEN_STORAGE_KEY));
+    const n = Number(store.getItem(LAST_SEEN_STORAGE_KEY));
     return Number.isFinite(n) && n > 0 ? n : 0;
   } catch (err) {
     return 0;
@@ -3840,7 +4171,7 @@ function writeLastSeen(ts) {
   const n = Number(ts);
   if (!Number.isFinite(n) || n <= 0) return false;
   try {
-    localStorage.setItem(LAST_SEEN_STORAGE_KEY, String(n));
+    store.setItem(LAST_SEEN_STORAGE_KEY, String(n));
     return true;
   } catch (err) {
     return false;
@@ -3856,7 +4187,7 @@ function writeMood(mood, at) {
     at: Number(at) || Date.now(),
   };
   try {
-    localStorage.setItem(MOOD_STORAGE_KEY, JSON.stringify(payload));
+    store.setItem(MOOD_STORAGE_KEY, JSON.stringify(payload));
     return true;
   } catch (err) {
     return false;
@@ -3962,6 +4293,8 @@ function nudgeFavor(delta) {
   const next = clampFavor(clampFavor(state.favor) + amount);
   state.favor = next;
   writeFavor(next);
+  // 每日小结要记「今天好感从多少走到多少」
+  syncDailyFavor();
   return next;
 }
 
@@ -4212,7 +4545,7 @@ function readEpisodes() {
   if (!hasLocalStorage()) return [];
   let raw = null;
   try {
-    raw = JSON.parse(localStorage.getItem(EPISODE_STORAGE_KEY) || '[]');
+    raw = JSON.parse(store.getItem(EPISODE_STORAGE_KEY) || '[]');
   } catch (err) {
     return [];
   }
@@ -4228,7 +4561,7 @@ function writeEpisodes(list) {
     .sort((a, b) => a.ts - b.ts)
     .slice(-EPISODE_STORE_LIMIT);
   try {
-    localStorage.setItem(EPISODE_STORAGE_KEY, JSON.stringify(clean));
+    store.setItem(EPISODE_STORAGE_KEY, JSON.stringify(clean));
     return true;
   } catch (err) {
     return false;
@@ -4238,7 +4571,7 @@ function writeEpisodes(list) {
 function readProfile() {
   if (!hasLocalStorage()) return '';
   try {
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY) || '';
+    const raw = store.getItem(PROFILE_STORAGE_KEY) || '';
     return typeof raw === 'string' ? raw.trim().slice(0, 300) : '';
   } catch (err) {
     return '';
@@ -4248,7 +4581,7 @@ function readProfile() {
 function writeProfile(text) {
   if (!hasLocalStorage()) return false;
   try {
-    localStorage.setItem(PROFILE_STORAGE_KEY, String(text || '').trim().slice(0, 300));
+    store.setItem(PROFILE_STORAGE_KEY, String(text || '').trim().slice(0, 300));
     return true;
   } catch (err) {
     return false;
@@ -4493,35 +4826,94 @@ function noteMemoryProgress() {
   distillMemory();
 }
 
+/**
+ * P0-4：Key 现在住在 userData/secret.bin，由主进程用 safeStorage 加密
+ * （macOS 钥匙串 / Windows DPAPI）。渲染进程拿到的仍是明文 —— 它要用它发请求，
+ * 区别在于**磁盘上不是明文**，同机其它进程读文件也读不出来。
+ *
+ * 兼容：老版本存在 localStorage['deepseek_api_key'] 的明文，第一次读到时
+ * 顺手加密迁走并把明文删掉。用户不需要做任何操作。
+ */
 function readKey() {
+  // ① 加密存储
+  try {
+    if (api && api.secret && typeof api.secret.get === 'function') {
+      const secret = api.secret.get();
+      if (typeof secret === 'string' && secret.trim()) return secret.trim();
+    }
+  } catch (err) {
+    /* 落到下一级 */
+  }
+
+  // ② 旧版明文（迁移用）
   try {
     if (!hasLocalStorage()) return '';
-    const value = localStorage.getItem(API_KEY_STORAGE_KEY);
-    return typeof value === 'string' ? value.trim() : '';
+    const value = store.getItem(API_KEY_STORAGE_KEY);
+    if (typeof value !== 'string' || !value.trim()) return '';
+    const plain = value.trim();
+
+    // 读到明文就立刻搬进加密区，并把明文副本删掉 —— 不做这一步，
+    // 「Key 已加密」就只是一句写在文档里的话。
+    try {
+      if (api && api.secret && typeof api.secret.set === 'function' && api.secret.set(plain)) {
+        store.removeItem(API_KEY_STORAGE_KEY);
+        console.log('[PromptPet] 旧明文 Key 已迁入加密存储');
+      }
+    } catch (err) {
+      /* 迁移失败就先用着明文，下次再说 */
+    }
+    return plain;
   } catch (err) {
     return '';
   }
 }
 
 function writeKey(key) {
+  const text = String(key == null ? '' : key).trim();
+  if (!text) return false;
+
+  try {
+    if (api && api.secret && typeof api.secret.set === 'function') {
+      if (api.secret.set(text)) {
+        // 明文那份必须清掉，否则加密形同虚设
+        try {
+          if (hasLocalStorage()) store.removeItem(API_KEY_STORAGE_KEY);
+        } catch (err) {
+          /* 删不掉也只是多留一份旧值，不影响本次保存 */
+        }
+        return true;
+      }
+    }
+  } catch (err) {
+    /* 落到明文兜底 */
+  }
+
+  // 系统没有加密能力（少数 Linux 桌面）→ 退回文件明文，但至少不再是浏览器缓存
   try {
     if (!hasLocalStorage()) return false;
-    localStorage.setItem(API_KEY_STORAGE_KEY, key);
-    // 立刻读回来验证：某些环境（隐私模式）setItem 不报错但也不会真的存下
-    return localStorage.getItem(API_KEY_STORAGE_KEY) === key;
+    store.setItem(API_KEY_STORAGE_KEY, text);
+    return store.getItem(API_KEY_STORAGE_KEY) === text;
   } catch (err) {
     return false;
   }
 }
 
 function removeKey() {
+  let cleared = false;
   try {
-    if (!hasLocalStorage()) return false;
-    localStorage.removeItem(API_KEY_STORAGE_KEY);
-    return true;
+    if (api && api.secret && typeof api.secret.clear === 'function') {
+      cleared = api.secret.clear() === true;
+    }
   } catch (err) {
-    return false;
+    cleared = false;
   }
+
+  try {
+    if (hasLocalStorage()) store.removeItem(API_KEY_STORAGE_KEY);
+  } catch (err) {
+    /* 忽略 */
+  }
+  return cleared;
 }
 
 /** 只显示开头和结尾，中间打码 —— 状态栏里可以放心显示 */
@@ -4529,6 +4921,137 @@ function maskKey(key) {
   const k = String(key || '');
   if (k.length <= 12) return 'sk-…';
   return `${k.slice(0, 5)}…${k.slice(-4)}`;
+}
+
+// -----------------------------------------------------------------------------
+// P0-1：离线人格兜底
+// -----------------------------------------------------------------------------
+
+/** 取台词库。文件没加载 / 被 CSP 拦了也不该让她「不会说话」，所以有兜底。 */
+function offlineLib() {
+  const lib = typeof window !== 'undefined' ? window.PetOfflinePersona : null;
+  return lib && typeof lib.pickLine === 'function' ? lib : null;
+}
+
+function readOfflineUsed() {
+  try {
+    if (!hasLocalStorage()) return [];
+    const raw = store.getItem(OFFLINE_USED_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.filter((x) => typeof x === 'string').slice(-OFFLINE_RECENT_LIMIT);
+  } catch (err) {
+    return [];
+  }
+}
+
+function writeOfflineUsed(list) {
+  try {
+    if (!hasLocalStorage()) return;
+    store.setItem(OFFLINE_USED_KEY, JSON.stringify(list.slice(-OFFLINE_RECENT_LIMIT)));
+  } catch (err) {
+    /* 记不住最近说过什么只是会重复，不影响能不能聊 */
+  }
+}
+
+function readOfflineTurns() {
+  try {
+    if (!hasLocalStorage()) return 0;
+    const n = Number(store.getItem(OFFLINE_TURNS_KEY));
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch (err) {
+    return 0;
+  }
+}
+
+function writeOfflineTurns(n) {
+  try {
+    if (!hasLocalStorage()) return;
+    store.setItem(OFFLINE_TURNS_KEY, String(Math.max(0, Math.floor(n))));
+  } catch (err) {
+    /* 同上，纯统计用途 */
+  }
+}
+
+/** 「填饭卡会更聪明」这句只主动说一次 */
+function shouldShowOfflineHint() {
+  try {
+    if (!hasLocalStorage()) return false;
+    if (store.getItem(OFFLINE_HINT_KEY) === '1') return false;
+    store.setItem(OFFLINE_HINT_KEY, '1');
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * 挑一句离线台词。
+ * @param {string} text 用户这句话
+ * @returns {{id: string, text: string, bucket: string, firstTime: boolean}}
+ */
+function pickOfflineLine(text) {
+  const lib = offlineLib();
+  const turns = readOfflineTurns();
+  const used = readOfflineUsed();
+  const hour = new Date().getHours();
+
+  let line;
+  if (lib) {
+    line = lib.pickLine({ text, hour, mood: currentMood(), turns, used });
+  } else {
+    // 台词库没起来时的最后一级：宁可说一句空话，也不要沉默
+    line = { id: 'offline-fallback', text: '（她看了你一眼，没说话。）', bucket: 'fallback' };
+  }
+
+  const nextUsed = lib && typeof lib.rememberLine === 'function'
+    ? lib.rememberLine(used, line.id)
+    : used;
+  writeOfflineUsed(nextUsed);
+  writeOfflineTurns(turns + 1);
+
+  return {
+    id: line.id,
+    text: line.text,
+    bucket: line.bucket,
+    firstTime: turns === 0
+  };
+}
+
+/**
+ * 走一轮离线回复：挑一句 → 显示 → 结算情绪。
+ * 「填饭卡」的引导只在她**第一次**离线说话时出现一次，之后不再提，
+ * 否则每次聊天都来一句推销，比直接报错还烦。
+ * @param {string} text 用户这句话
+ * @returns {string} 她说的那句
+ */
+function runOfflineReply(text, options) {
+  const opts = options || {};
+  const line = pickOfflineLine(text);
+  const hint = line.firstTime && shouldShowOfflineHint();
+
+  appendMessage('assistant', line.text);
+  if (hint) {
+    appendMessage('notice', '（想让我答得聪明点，点右上角齿轮填一张饭卡；不填也能这样聊。）');
+  }
+  finishOfflineTurn(text, line.text, opts);
+  return line.text;
+}
+
+/**
+ * 跑完一轮离线对话：表情、活跃时间、情绪都照常更新，只是不写 chat_history。
+ * 这样她「离线也像在陪着你」，但下一轮接 AI 时不会被台词污染上下文。
+ */
+function finishOfflineTurn(userText, replyText, options) {
+  const opts = options || {};
+  markActive();
+  // 离线也走一次关系/情绪结算：被叫肥鱼还是会炸毛，被投喂还是会高兴。
+  // ⚠️ 请求失败降级的那条路上，settleFavorForMessage 已经在发请求之前跑过了 ——
+  //    再结算一次等于一句话扣两次好感，所以由调用方传 { settle: false }。
+  if (opts.settle !== false) settleFavorForMessage(userText);
+  updateBaseState();
+  speakText(replyText);
 }
 
 // -----------------------------------------------------------------------------
@@ -4549,7 +5072,7 @@ function normalizeDepth(value) {
 function readDepth() {
   try {
     if (!hasLocalStorage()) return DEFAULT_DEPTH;
-    return normalizeDepth(localStorage.getItem(DEPTH_STORAGE_KEY));
+    return normalizeDepth(store.getItem(DEPTH_STORAGE_KEY));
   } catch (err) {
     return DEFAULT_DEPTH;
   }
@@ -4559,9 +5082,9 @@ function writeDepth(depth) {
   const value = normalizeDepth(depth);
   try {
     if (!hasLocalStorage()) return false;
-    localStorage.setItem(DEPTH_STORAGE_KEY, value);
+    store.setItem(DEPTH_STORAGE_KEY, value);
     // 和 writeKey 一样：写进去再读回来，别「以为记住了」
-    return localStorage.getItem(DEPTH_STORAGE_KEY) === value;
+    return store.getItem(DEPTH_STORAGE_KEY) === value;
   } catch (err) {
     return false;
   }
@@ -4583,7 +5106,7 @@ function normalizeOnOff(value, fallback) {
 function readSpeechOn() {
   if (!hasLocalStorage()) return false;
   try {
-    return normalizeOnOff(localStorage.getItem(SPEECH_STORAGE_KEY), 'off') === 'on';
+    return normalizeOnOff(store.getItem(SPEECH_STORAGE_KEY), 'off') === 'on';
   } catch (err) {
     return false;
   }
@@ -4593,8 +5116,8 @@ function writeSpeechOn(on) {
   if (!hasLocalStorage()) return false;
   const value = on ? 'on' : 'off';
   try {
-    localStorage.setItem(SPEECH_STORAGE_KEY, value);
-    return localStorage.getItem(SPEECH_STORAGE_KEY) === value;
+    store.setItem(SPEECH_STORAGE_KEY, value);
+    return store.getItem(SPEECH_STORAGE_KEY) === value;
   } catch (err) {
     return false;
   }
@@ -4603,7 +5126,7 @@ function writeSpeechOn(on) {
 function readClipRoastOn() {
   if (!hasLocalStorage()) return true;
   try {
-    return normalizeOnOff(localStorage.getItem(CLIP_ROAST_STORAGE_KEY), 'on') === 'on';
+    return normalizeOnOff(store.getItem(CLIP_ROAST_STORAGE_KEY), 'on') === 'on';
   } catch (err) {
     return true;
   }
@@ -4613,8 +5136,8 @@ function writeClipRoastOn(on) {
   if (!hasLocalStorage()) return false;
   const value = on ? 'on' : 'off';
   try {
-    localStorage.setItem(CLIP_ROAST_STORAGE_KEY, value);
-    return localStorage.getItem(CLIP_ROAST_STORAGE_KEY) === value;
+    store.setItem(CLIP_ROAST_STORAGE_KEY, value);
+    return store.getItem(CLIP_ROAST_STORAGE_KEY) === value;
   } catch (err) {
     return false;
   }
@@ -5440,6 +5963,255 @@ function bindHallEvents() {
   }
 }
 
+// -----------------------------------------------------------------------------
+// P0-2：首启引导（3 步） + 悬停「点我」
+//
+// 为什么不是「弹一个欢迎页」：桌面宠物的第一次交互就应该是「她跟你说话」，
+// 而不是你先读完三页说明。所以引导做成**跟着她走的小卡片**，一步一句话，
+// 说完了事；跳过也只是点一下。
+// -----------------------------------------------------------------------------
+
+/** 是否还需要引导。读不到存储时返回 false（老环境别硬弹）。 */
+function shouldOnboard() {
+  try {
+    if (!hasLocalStorage()) return false;
+    return store.getItem(ONBOARD_STORAGE_KEY) !== '1';
+  } catch (err) {
+    return false;
+  }
+}
+
+function markOnboarded() {
+  try {
+    if (!hasLocalStorage()) return;
+    store.setItem(ONBOARD_STORAGE_KEY, '1');
+  } catch (err) {
+    /* 记不住就下次再引导一次，不是大问题 */
+  }
+}
+
+/** 量一次引导卡尺寸。visibility:hidden 仍然保留布局，所以量得到。 */
+function measureGuide() {
+  if (!petGuide) return;
+  const w = Number(petGuide.offsetWidth) || 0;
+  const h = Number(petGuide.offsetHeight) || 0;
+  if (w > 0 && h > 0) state.guideSize = { w, h };
+}
+
+/** 把引导卡摆到球的上方（上面放不下就放下方），并记录命中矩形 */
+function positionGuide() {
+  if (!petGuide || !state.guideOpen) return;
+  const { w: gw, h: gh } = state.guideSize;
+  if (!gw || !gh) return;
+
+  const box = state.box;
+  const bounds = state.bounds;
+  const centerX = state.pos.x + box.w / 2;
+
+  const maxX = Math.max(4, bounds.width - gw - 4);
+  const x = clamp(centerX - gw / 2, 4, maxX);
+
+  let side = 'top';
+  let y = state.pos.y - gh - GUIDE_GAP;
+  if (y < 4) {
+    side = 'bottom';
+    y = state.pos.y + box.h + GUIDE_GAP;
+  }
+  // 下方也放不下（屏幕太矮）→ 退回上方并贴边，宁可压住角色也不能跑出屏
+  if (side === 'bottom' && y + gh > bounds.height - 4) {
+    side = 'top';
+    y = Math.max(4, bounds.height - gh - 4);
+  }
+
+  petGuide.dataset.side = side;
+  if (petGuide.style && typeof petGuide.style.setProperty === 'function') {
+    petGuide.style.setProperty(
+      '--guide-arrow-x',
+      `${Math.round(clamp(centerX - x, 18, gw - 18))}px`
+    );
+  }
+  petGuide.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+
+  // 命中矩形向外扩 GUIDE_GAP：卡片和球之间那条缝也要算「可交互」，
+  // 否则鼠标从球移到卡片的中途会闪一下穿透，看起来像点不中。
+  state.guideRect = {
+    x: x - GUIDE_GAP,
+    y: y - GUIDE_GAP,
+    w: gw + GUIDE_GAP * 2,
+    h: gh + GUIDE_GAP * 2
+  };
+}
+
+function isPointOnGuide(clientX, clientY) {
+  if (!state.guideOpen) return false;
+  const r = state.guideRect;
+  if (!r.w || !r.h) return false;
+  return clientX >= r.x && clientX <= r.x + r.w && clientY >= r.y && clientY <= r.y + r.h;
+}
+
+function renderGuideStep() {
+  if (!petGuide) return;
+  const step = GUIDE_STEPS[state.guideStep] || GUIDE_STEPS[0];
+
+  // 文案是本地常量（不是用户输入也不是模型输出），允许写 <b> 强调关键词
+  if (petGuideText) petGuideText.innerHTML = step.text;
+  if (petGuideNext) petGuideNext.textContent = step.next || '下一步';
+
+  if (petGuideDots) {
+    petGuideDots.innerHTML = '';
+    for (let i = 0; i < GUIDE_STEPS.length; i += 1) {
+      const dot = document.createElement('span');
+      dot.className = 'pet-guide-dot' + (i === state.guideStep ? ' is-active' : '');
+      petGuideDots.appendChild(dot);
+    }
+  }
+
+  measureGuide();
+  positionGuide();
+}
+
+function startOnboarding() {
+  state.guideTimer = 0;
+  if (!petGuide || state.guideOpen) return;
+  state.guideOpen = true;
+  state.guideStep = 0;
+
+  hidePetHint(); // 两个提示同时出现会互相打架
+  petGuide.classList.add('is-on');
+  petGuide.setAttribute('aria-hidden', 'false');
+  renderGuideStep();
+
+  // 卡片上有按钮，必须让窗口可交互；不然点下去还是穿透到桌面
+  setIgnoreMouse(false);
+}
+
+/** 走完 / 跳过都会调用：写标记，之后不再自动出现 */
+function finishOnboarding() {
+  state.guideOpen = false;
+  if (petGuide) {
+    petGuide.classList.remove('is-on');
+    petGuide.setAttribute('aria-hidden', 'true');
+  }
+  markOnboarded();
+  // 交还给动态穿透：鼠标此刻可能不在球上，下一次 mousemove 会重算
+  setIgnoreMouse(true);
+}
+
+function nextGuideStep() {
+  if (!state.guideOpen) return;
+  if (state.guideStep >= GUIDE_STEPS.length - 1) {
+    finishOnboarding();
+    return;
+  }
+  state.guideStep += 1;
+  renderGuideStep();
+  setIgnoreMouse(false);
+}
+
+/** 启动后延迟一点点再弹：等立绘和位置都摆好，别让她在动画中间被卡片挡住 */
+function maybeStartOnboarding() {
+  if (!petGuide || !shouldOnboard()) return;
+  if (typeof setTimeout !== 'function') return;
+
+  // 只弹这一次。标记在「决定要弹」的时候就写，而不是等用户走完 / 点跳过：
+  // 第一次打开、看了一眼就关掉软件的人，第二次打开不该再被同一张卡拦住。
+  // 走完 / 跳过仍会再写一次（幂等），语义没变。
+  markOnboarded();
+
+  if (state.guideTimer) clearTimeout(state.guideTimer);
+  state.guideTimer = setTimeout(() => {
+    state.guideTimer = 0;
+    startOnboarding();
+  }, 520);
+}
+
+function bindOnboardingEvents() {
+  if (petGuideNext) petGuideNext.addEventListener('click', nextGuideStep);
+  if (petGuideSkip) petGuideSkip.addEventListener('click', finishOnboarding);
+
+  // Esc = 跳过。和气泡的 Esc 行为一致，用户不需要记两套
+  document.addEventListener('keydown', (event) => {
+    if (!state.guideOpen) return;
+    if (event.key !== 'Escape') return;
+    finishOnboarding();
+    event.preventDefault();
+  });
+
+  // 指针离开窗口（多显示器时真的会离开）就把「点我」收起来，
+  // 否则它会一直挂在屏幕上，看起来像卡住了。
+  document.addEventListener('mouseleave', cancelPetHint);
+}
+
+// -----------------------------------------------------------------------------
+// P0-2：悬停 800ms 的「点我」
+// 只在「球上停住」时出现：拖拽中、气泡开着、引导开着都不出现。
+// -----------------------------------------------------------------------------
+
+function positionPetHint() {
+  if (!petHint || !state.hintOn) return;
+  const w = Number(petHint.offsetWidth) || 0;
+  const h = Number(petHint.offsetHeight) || 0;
+  if (!w || !h) return;
+
+  const box = state.box;
+  const bounds = state.bounds;
+  const centerX = state.pos.x + box.w / 2;
+
+  const x = clamp(centerX - w / 2, 4, Math.max(4, bounds.width - w - 4));
+  let y = state.pos.y - h - 6;
+  if (y < 4) y = state.pos.y + box.h + 6;
+
+  petHint.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+}
+
+function showPetHint() {
+  if (!petHint || state.hintOn) return;
+  if (state.bubbleOpen || state.guideOpen || state.dragging || press.active) return;
+  state.hintOn = true;
+  petHint.classList.add('is-on');
+  petHint.setAttribute('aria-hidden', 'false');
+  positionPetHint();
+
+  // 自己会消失：不点的人不该被一个标签长期挡着
+  if (state.hintHideTimer) clearTimeout(state.hintHideTimer);
+  state.hintHideTimer = setTimeout(() => {
+    state.hintHideTimer = 0;
+    hidePetHint();
+  }, HINT_AUTO_HIDE_MS);
+}
+
+function hidePetHint() {
+  if (state.hintHideTimer) {
+    clearTimeout(state.hintHideTimer);
+    state.hintHideTimer = 0;
+  }
+  if (!state.hintOn) return;
+  state.hintOn = false;
+  if (petHint) {
+    petHint.classList.remove('is-on');
+    petHint.setAttribute('aria-hidden', 'true');
+  }
+}
+
+/** 鼠标停在球上 → 800ms 后提示；移开 / 进入别的区域 → 立刻收 */
+function schedulePetHint() {
+  if (state.hintOn || state.hintTimer) return;
+  if (state.bubbleOpen || state.guideOpen || state.dragging || press.active) return;
+  if (typeof setTimeout !== 'function') return;
+  state.hintTimer = setTimeout(() => {
+    state.hintTimer = 0;
+    showPetHint();
+  }, HINT_DELAY_MS);
+}
+
+function cancelPetHint() {
+  if (state.hintTimer) {
+    clearTimeout(state.hintTimer);
+    state.hintTimer = 0;
+  }
+  hidePetHint();
+}
+
 function positionPomoChip() {
   // 工作台状态条跟着球一起移动（所有定位调用点都会走到这里）。
   // 放在早退之前：pomo 空闲时这个函数也会被调，状态条照样要跟。
@@ -5672,6 +6444,9 @@ function setMoreOpen(open, { focusFirst = false } = {}) {
   const changed = next !== state.moreOpen;
   state.moreOpen = next;
 
+  // 每次展开都重算一次「那封信」的可见性：它是唯一一个按用户进度
+  // 决定显示与否的入口，不能只在启动时算一次（彩蛋可能是这一局才触发的）。
+  if (next) syncQuickLetter();
   if (quickMorePanel) quickMorePanel.hidden = !next;
   if (quickMore) quickMore.setAttribute('aria-expanded', next ? 'true' : 'false');
 
@@ -5719,6 +6494,13 @@ function runQuickAction(action) {
   }
   if (action === 'wallet') {
     refreshBalance();
+    return;
+  }
+  if (action === 'letter') {
+    // 「其他 → 那封信」：彩蛋只能触发一次，但看过的信要能再读。
+    // 直接开信纸，不再走「要看吗」那一轮对话 —— 点它的人就是想再读一遍。
+    if (state.game && state.game.active) endGame(false);
+    openLetterFromEasterEgg();
     return;
   }
 }
@@ -6267,7 +7049,195 @@ function refreshKeyStatus() {
     // Phase 3.20：一句话说完「存了什么」+「怎么改」，不再啰嗦「点保存可以换一张」
     showKeyStatus(`已保存：${maskKey(key)}（输入新 Key 可覆盖）`, 'ok');
   } else {
-    showKeyStatus('还没有饭卡，先填一个才能聊天～', 'empty');
+    // P0-1：不填也能聊（走离线台词库），所以这里不能说「才能聊天」
+    showKeyStatus('还没填饭卡：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
+  }
+}
+
+// -----------------------------------------------------------------------------
+// P0-4：导出 / 导入人格
+//
+// 导出的东西 = 「她记得你的事」，不是「这个软件的状态」：
+//   · 聊天记录、好感、情绪、上次见面、情节记忆、画像、待办、几项偏好；
+//   · 不含 API Key（密钥跟着机器走，不该跟着文件到处传）；
+//   · 不含窗口位置 / 引导标记 / 离线计数（那些是这台机器的现场，不是人格）。
+//
+// 导入不覆盖没提到的键：以后新增的设置项不会因为导入一个旧存档而被清空。
+// -----------------------------------------------------------------------------
+const PERSONA_EXPORT_KEYS = [
+  HISTORY_STORAGE_KEY,
+  FAVOR_STORAGE_KEY,
+  MOOD_STORAGE_KEY,
+  LAST_SEEN_STORAGE_KEY,
+  EPISODE_STORAGE_KEY,
+  PROFILE_STORAGE_KEY,
+  TODO_STORAGE_KEY,
+  DEPTH_STORAGE_KEY,
+  SPEECH_STORAGE_KEY,
+  CLIP_ROAST_STORAGE_KEY
+];
+
+const PERSONA_PACK_KIND = 'prompt-pet-persona';
+const PERSONA_PACK_VERSION = 1;
+
+function setPersonaStatus(text, kind) {
+  if (!personaStatus) return;
+  personaStatus.textContent = String(text || '');
+  if (kind) personaStatus.dataset.kind = kind;
+  else delete personaStatus.dataset.kind;
+}
+
+/** 拼一份人格存档（JSON 字符串） */
+function buildPersonaPack() {
+  let snapshot = {};
+  try {
+    snapshot = store && typeof store.snapshot === 'function' ? store.snapshot() : {};
+  } catch (err) {
+    snapshot = {};
+  }
+
+  const data = {};
+  for (const key of PERSONA_EXPORT_KEYS) {
+    const value = snapshot[key];
+    if (typeof value === 'string') data[key] = value;
+  }
+
+  return JSON.stringify(
+    {
+      kind: PERSONA_PACK_KIND,
+      version: PERSONA_PACK_VERSION,
+      exportedAt: Date.now(),
+      app: 'Prompt Pet',
+      data
+    },
+    null,
+    2
+  );
+}
+
+async function onExportPersona() {
+  if (!api || typeof api.exportPersona !== 'function') {
+    setPersonaStatus('这个环境不支持导出（只在桌面版里可用）。', 'error');
+    return;
+  }
+
+  // 导出前先落盘：用户可能刚好在上一秒改过好感/心情
+  try {
+    if (store && typeof store.flush === 'function') store.flush();
+  } catch (err) {
+    /* 忽略 */
+  }
+
+  if (personaExport) personaExport.disabled = true;
+  setPersonaStatus('正在准备存档…', 'empty');
+
+  try {
+    const result = await api.exportPersona(buildPersonaPack());
+    if (!result || result.ok !== true) {
+      setPersonaStatus(
+        result && result.canceled ? '已取消。' : `导出失败：${(result && result.error) || '未知原因'}`,
+        result && result.canceled ? 'empty' : 'error'
+      );
+      return;
+    }
+    setPersonaStatus('已导出到：' + result.path, 'ok');
+  } catch (err) {
+    setPersonaStatus(`导出失败：${err && err.message ? err.message : err}`, 'error');
+  } finally {
+    if (personaExport) personaExport.disabled = false;
+  }
+}
+
+/** 校验外部文件：宁可拒绝，也不要把一份乱七八糟的数据灌进存档 */
+function parsePersonaPack(text) {
+  let pack;
+  try {
+    pack = JSON.parse(String(text || ''));
+  } catch (err) {
+    return { ok: false, error: '文件不是合法的 JSON' };
+  }
+  if (!pack || typeof pack !== 'object') return { ok: false, error: '文件内容为空' };
+
+  // 允许两种形状：带 kind 的正式存档，或者只有 data 的裸对象
+  const data = pack.data && typeof pack.data === 'object' ? pack.data : null;
+  if (!data) return { ok: false, error: '存档里没有 data 字段' };
+  if (pack.kind && pack.kind !== PERSONA_PACK_KIND) {
+    return { ok: false, error: '这不是 Prompt Pet 的人格存档' };
+  }
+
+  const clean = {};
+  let count = 0;
+  for (const key of PERSONA_EXPORT_KEYS) {
+    const value = data[key];
+    if (typeof value !== 'string') continue;
+    clean[key] = value;
+    count += 1;
+  }
+  if (!count) return { ok: false, error: '存档里没有任何可用的记忆' };
+  return { ok: true, data: clean, count };
+}
+
+async function onImportPersona() {
+  if (!api || typeof api.importPersona !== 'function') {
+    setPersonaStatus('这个环境不支持导入（只在桌面版里可用）。', 'error');
+    return;
+  }
+
+  if (personaImport) personaImport.disabled = true;
+  setPersonaStatus('正在读取存档…', 'empty');
+
+  try {
+    const picked = await api.importPersona();
+    if (!picked || picked.ok !== true) {
+      setPersonaStatus(
+        picked && picked.canceled ? '已取消。' : `读取失败：${(picked && picked.error) || '未知原因'}`,
+        picked && picked.canceled ? 'empty' : 'error'
+      );
+      return;
+    }
+
+    const parsed = parsePersonaPack(picked.text);
+    if (!parsed.ok) {
+      setPersonaStatus(`不导入：${parsed.error}`, 'error');
+      return;
+    }
+
+    // 覆盖记忆是有破坏性的，必须让人亲手确认一次
+    if (typeof window.confirm === 'function') {
+      const yes = window.confirm(
+        `导入会用存档覆盖当前的聊天记录、好感与画像（共 ${parsed.count} 项）。\n确定继续吗？`
+      );
+      if (!yes) {
+        setPersonaStatus('已取消。', 'empty');
+        return;
+      }
+    }
+
+    if (!store || typeof store.replaceAll !== 'function') {
+      setPersonaStatus('当前存储不支持导入。', 'error');
+      return;
+    }
+    const ok = store.replaceAll(parsed.data, false);
+    if (!ok) {
+      setPersonaStatus('写入失败：存储不可用。', 'error');
+      return;
+    }
+    if (typeof store.flush === 'function') store.flush();
+
+    setPersonaStatus(`已导入 ${parsed.count} 项，马上刷新…`, 'ok');
+    // 整页重载最稳：需要重新读历史 / 好感 / 情绪 / 画像，
+    // 逐项热更新等于把 init 的 7.5 节再写一遍，还会有漏项。
+    setTimeout(() => {
+      try {
+        window.location.reload();
+      } catch (err) {
+        /* 忽略 */
+      }
+    }, 600);
+  } catch (err) {
+    setPersonaStatus(`导入失败：${err && err.message ? err.message : err}`, 'error');
+  } finally {
+    if (personaImport) personaImport.disabled = false;
   }
 }
 
@@ -6347,7 +7317,9 @@ function setPanel(name) {
             ? 'wallet'
             : name === 'game'
               ? 'game'
-              : 'chat';
+              : name === 'summary'
+                ? 'summary'
+                : 'chat';
 
   const isChat = state.panel === 'chat';
   const isTodo = state.panel === 'todo';
@@ -6359,6 +7331,7 @@ function setPanel(name) {
   if (viewSettings) viewSettings.hidden = state.panel !== 'settings';
   if (viewWallet) viewWallet.hidden = state.panel !== 'wallet';
   if (viewGame) viewGame.hidden = state.panel !== 'game';
+  if (viewSummary) viewSummary.hidden = state.panel !== 'summary';
 
   // CSS 用 data-panel 给待办 / 天气页换皮肤；页签在聊天 / 待办 / 天气之间出现。
   if (bubble) {
@@ -6383,9 +7356,11 @@ function setPanel(name) {
 
   // 齿轮只属于聊天页 / 设置页：牌桌有 [X]，待办 / 天气页有页签和 [X]；
   // 再并排一个齿轮会让人以为它也能「关掉」当前页。
-  if (bubbleGear) bubbleGear.hidden = state.panel === 'game' || isTodo || isWeather;
-  // 放大按钮在所有非牌局页面都保留：待办 / 天气 / 设置同样可能需要更大空间
-  if (bubbleExpand) bubbleExpand.hidden = state.panel === 'game';
+  if (bubbleGear)
+    bubbleGear.hidden = state.panel === 'game' || state.panel === 'summary' || isTodo || isWeather;
+  // 放大按钮在所有非牌局页面都保留：待办 / 天气 / 设置同样可能需要更大空间。
+  // 小结例外：它自己有一张固定版式的纸，放大只会把留白拉长。
+  if (bubbleExpand) bubbleExpand.hidden = state.panel === 'game' || state.panel === 'summary';
 
   if (bubbleTitle) {
     bubbleTitle.textContent =
@@ -6397,7 +7372,9 @@ function setPanel(name) {
             ? '设置'
             : state.panel === 'game'
               ? '猜拳 · 不许赖账'
-              : '吃白饭的大肥鱼';
+              : state.panel === 'summary'
+                ? '今天的小结'
+                : '吃白饭的大肥鱼';
   }
 
   // 待办 / 天气的开合 = 气泡开着且当前页就是它。
@@ -6565,8 +7542,8 @@ function onClearMemory() {
 
   if (hasLocalStorage()) {
     try {
-      localStorage.removeItem(HISTORY_STORAGE_KEY);
-      localStorage.removeItem(LAST_SEEN_STORAGE_KEY);
+      store.removeItem(HISTORY_STORAGE_KEY);
+      store.removeItem(LAST_SEEN_STORAGE_KEY);
     } catch (err) {
       /* 清不掉就算了，内存里已经空了 */
     }
@@ -6655,6 +7632,11 @@ function handleEscape(event) {
     endGame(true);
     return;
   }
+  // 小结和牌桌同一个心智：Esc 先回到聊天，再按一次才收气泡
+  if (state.panel === 'summary') {
+    closeDailySummary();
+    return;
+  }
   closeBubble();
 }
 
@@ -6668,10 +7650,31 @@ function handleEscape(event) {
 // 可以在单测里直接 playRound('rock') 然后断言结果。
 // -----------------------------------------------------------------------------
 
+/** 从第几连胜开始她让棋（见 chooseFishHand 的注释） */
+const LETTER_STREAK_HANDICAP = 7;
+
 /** 她出什么。真随机：不预测、不补偿连败，玩家也就无从「背规律」 */
 function randomGameHand() {
   const index = Math.floor(Math.random() * GAME_HANDS.length);
   return GAME_HANDS[index] || GAME_HANDS[0];
+}
+
+/**
+ * 她这一手出什么。
+ *
+ * 默认是真随机。唯一的例外是彩蛋：`DECISIONS` D30 算过账 ——
+ * 真随机下十连胜的概率是 (1/3)^10 ≈ 1/59049，等于**没人看得到那封信**。
+ * 所以从第 7 连胜起，她开始让棋（直接出被玩家克的那一手），
+ * 让「十连胜」真的能发生。这不是作弊，是她的性格：输不起，但更怕你拿不到信。
+ *
+ * 让棋只在「还没看过信、且这次运行还没递过」时生效，
+ * 看完信之后猜拳立刻恢复真随机。
+ */
+function chooseFishHand(playerHand) {
+  const handicap =
+    readLetterStreak() >= LETTER_STREAK_HANDICAP && !hasSeenLetter() && !state.letterInvited;
+  if (handicap) return GAME_BEATS[playerHand];
+  return randomGameHand();
 }
 
 /** 判定：'win' = 玩家赢，'lose' = 玩家输，'draw' = 平 */
@@ -6736,13 +7739,23 @@ function playRound(playerHand) {
   // 先把手势收回去、清掉台词，再正常判定；比分继续累计。
   if (g.over) nextGameRound();
 
-  const fishHand = randomGameHand();
+  const fishHand = chooseFishHand(playerHand);
   const verdict = judgeGame(playerHand, fishHand);
 
   g.round += 1;
   if (verdict === 'win') g.wins += 1;
   else if (verdict === 'lose') g.losses += 1;
   else g.draws += 1;
+
+  // 每日小结：猜拳战绩是按「玩家的结果」记的（win = 玩家赢）
+  if (verdict === 'win') bumpDaily('gameWins');
+  else if (verdict === 'lose') bumpDaily('gameLosses');
+  else bumpDaily('gameDraws');
+
+  // 彩蛋：连胜只在「玩家赢」时累加，输或平立即归零。
+  // 这里写盘而不是放内存：中途重启不该白刷 9 把。
+  const streak = verdict === 'win' ? readLetterStreak() + 1 : 0;
+  writeLetterStreak(streak);
 
   g.last = verdict;
   g.over = true;
@@ -6772,6 +7785,11 @@ function playRound(playerHand) {
   // 只重量、不重摆：文字换行可能让面板高出一两个像素，
   // 不更新缓存的话「再来一局」的下沿会落在命中框外。而重新摆会让她在桌面上跳一下。
   measureBubble();
+
+  // 十连胜彩蛋。放在最后：先让这一局的判定和台词显示出来，
+  // 她再「停一下」 —— 顺序反了会显得她输不起到连结果都不让看。
+  maybeTriggerLetter(streak);
+
   return verdict;
 }
 
@@ -6895,6 +7913,510 @@ function bindGameEvents() {
     });
   }
 
+}
+
+// -----------------------------------------------------------------------------
+// 每日小结
+//
+// 数据层在 daily-summary.js（纯函数、可单测），这里只负责三件事：
+//   1. 把每天发生的数字记进去（聊天 / 好感 / 猜拳 / 待办）；
+//   2. 画成一张卡片；
+//   3. 晚上 21 点之后，第一次有互动时问一句「要不要看看今天的小结」。
+//
+// ⚠️ 她的评语（#summary-comment）现在是空的：作者文案还没给。
+//    接口留在这里，填字只改 SUMMARY_COMMENT 一处。
+// -----------------------------------------------------------------------------
+const Daily = typeof window !== 'undefined' ? window.PetDailySummary : null;
+
+/** 她的评语槽位。留空 = 不显示这一块；作者给稿后填进这个字符串即可 */
+const SUMMARY_COMMENT = '';
+
+/** 几点之后她会主动提小结。21 点：大多数人这时候已经坐下来歇了 */
+const DAILY_INVITE_HOUR = 21;
+
+/** 当天的累计（内存里就是这一份，每次改动立即落盘） */
+let dailyDay = null;
+
+function loadDailyDay() {
+  if (!Daily) return null;
+  let raw = null;
+  try {
+    raw = JSON.parse(store.getItem(Daily.DAILY_KEY) || 'null');
+  } catch (err) {
+    raw = null; // 存档被写坏就从头算，不让小结把整个启动流程拖死
+  }
+  const rolled = Daily.rollDay(raw, Date.now());
+  dailyDay = rolled.day;
+  // 跨天：把昨天那份留一份，将来要在小结里提「昨天」时不用再改存档结构
+  if (rolled.changed) {
+    if (rolled.prev && rolled.prev.chats) {
+      try {
+        store.setItem('pet_daily_prev', JSON.stringify(rolled.prev));
+      } catch (err) {
+        /* 写不下就算了，小结不是关键路径 */
+      }
+    }
+    saveDailyDay();
+  }
+  return dailyDay;
+}
+
+function saveDailyDay() {
+  if (!Daily || !dailyDay) return;
+  try {
+    store.setItem(Daily.DAILY_KEY, JSON.stringify(dailyDay));
+  } catch (err) {
+    /* 同上 */
+  }
+}
+
+/** 记一笔当天的事。field 只能是 chats / gameWins / gameLosses / gameDraws / todosDone */
+function bumpDaily(field, amount) {
+  if (!Daily) return;
+  if (!dailyDay) loadDailyDay();
+  if (!dailyDay) return;
+  Daily.bump(dailyDay, field, Date.now(), amount);
+  Daily.markFavor(dailyDay, state.favor);
+  saveDailyDay();
+  // 注意：这里**不**发邀请。邀请挂在 openBubble 上（见 maybeInviteDailySummary 的注释），
+  // 否则「用户刚发完一句话，她抢在回答之前先问小结」—— 顺序是反的。
+}
+
+/** 好感变了就同步一次终点值（起点由 markFavor 自己保证只写第一次） */
+function syncDailyFavor() {
+  if (!Daily || !dailyDay) return;
+  Daily.markFavor(dailyDay, state.favor);
+  saveDailyDay();
+}
+
+/** 画小结卡片 */
+function renderDailySummary() {
+  if (!summaryRows) return;
+  const data = Daily.buildSummary(dailyDay, Date.now());
+
+  if (summaryDate) {
+    summaryDate.textContent = data.date + (data.weekday ? ' · ' + data.weekday : '');
+  }
+
+  summaryRows.textContent = '';
+  data.rows.forEach((row) => {
+    const li = document.createElement('li');
+    li.className = 'summary-row';
+    if (row.tone) li.dataset.tone = row.tone;
+
+    const label = document.createElement('span');
+    label.className = 'summary-label';
+    label.textContent = row.label;
+
+    const value = document.createElement('span');
+    value.className = 'summary-value';
+    value.textContent = row.value;
+
+    li.appendChild(label);
+    li.appendChild(value);
+    summaryRows.appendChild(li);
+  });
+
+  // 评语槽位：作者没给稿就先不显示，避免一个空段落在卡片里占位
+  if (summaryComment) {
+    const comment = String(SUMMARY_COMMENT || '').trim();
+    summaryComment.textContent = comment;
+    summaryComment.hidden = !comment;
+  }
+
+  // 工作台一栏是异步的（要问主进程），先把上一次的内容顶上去，
+  // 再在后台换成本次读到的 —— 卡片不闪白，也不会因为读缓存卡一秒。
+  refreshDailyHall();
+}
+
+// -----------------------------------------------------------------------------
+// 小结里的「工作台」一栏
+//
+// 数据来自主进程（pet-daily:hall），口径和「今天动过的会话」一致。
+// 三个原则：
+//   · 读不到 = 今天没开工作台，整块不显示，不占一行「0」；
+//   · 明细最多 4 条（主进程已经截断），多的用一句「还有 N 个」交代；
+//   · 未命名的会话不要写「未命名会话」——那是开发视角的词，
+//     换成「桌宠 · 会话」，读起来才是人话。
+// -----------------------------------------------------------------------------
+
+/** 上一次读到的工作台数据。跨天后 today 对不上就自动作废 */
+let dailyHallCache = null;
+/** 请求序号：慢响应回来时如果已经切天 / 重开，就丢掉，别把昨天的会话画到今天 */
+let dailyHallSeq = 0;
+
+function renderDailyHall(hall) {
+  if (!summaryHall) return;
+
+  const today = Daily ? Daily.dayKey(Date.now()) : '';
+  if (!hall || !hall.count || (hall.today && today && hall.today !== today)) {
+    summaryHall.hidden = true;
+    if (summaryHallList) summaryHallList.textContent = '';
+    return;
+  }
+
+  summaryHall.hidden = false;
+
+  const bits = [];
+  // 工作区数一律显示：「会话」说明干了多少活，「工作区」说明摊在几个项目上，
+  // 两个数字一起才是「今天在哪儿忙」。只有一个工作区时也算信息，不省。
+  if (hall.projectCount) bits.push(hall.projectCount + ' 个工作区');
+  bits.push(hall.count + ' 个会话');
+  if (summaryHallValue) summaryHallValue.textContent = bits.join(' · ');
+
+  if (!summaryHallList) return;
+  summaryHallList.textContent = '';
+
+  (hall.rows || []).forEach((row) => {
+    const li = document.createElement('li');
+    li.className = 'summary-hall-item';
+
+    const name = document.createElement('span');
+    name.className = 'summary-hall-name';
+    name.textContent = row.named ? row.project + ' · ' + row.title : row.project + ' · 会话';
+    // 标题可能很长：悬停能看到全的，卡片里一律单行省略
+    name.title = row.named ? row.project + ' · ' + row.title : row.project;
+
+    const time = document.createElement('span');
+    time.className = 'summary-hall-time';
+    time.textContent = row.time || '';
+
+    li.appendChild(name);
+    li.appendChild(time);
+    summaryHallList.appendChild(li);
+  });
+
+  if (hall.more) {
+    const li = document.createElement('li');
+    li.className = 'summary-hall-item summary-hall-more';
+    li.textContent = '还有 ' + hall.more + ' 个会话';
+    summaryHallList.appendChild(li);
+  }
+}
+
+/** 问一次主进程；拿不到就静默降级 */
+function refreshDailyHall() {
+  if (!summaryHall) return;
+
+  // 先把缓存顶上去（只能是今天的）
+  renderDailyHall(dailyHallCache);
+
+  if (!api || typeof api.getDailyHall !== 'function') return;
+
+  const seq = ++dailyHallSeq;
+  Promise.resolve(api.getDailyHall())
+    .then((res) => {
+      if (seq !== dailyHallSeq) return; // 期间又刷新过，这份已经过期
+      if (!res || res.ok === false) return;
+      dailyHallCache = res;
+      renderDailyHall(res);
+    })
+    .catch(() => {
+      /* 主进程读缓存失败 = 今天没开工作台，不打扰用户 */
+    });
+}
+
+// -----------------------------------------------------------------------------
+// 跨零点：小结自动翻页
+//
+// 为什么要定时器：气泡可能一直开着（她陪着熬夜），0 点一过，
+// 卡片上还挂着昨天的时间、昨天的数字，看起来像程序坏了。
+// 所以到点就切存储（rollDay 会把昨天的数字留在 pet_daily_prev），
+// 正开着小结的话就地重画成新的一天。
+//
+// 为什么还要 +1 秒：setTimeout 不是精确到毫秒的闹钟，整点触发时
+// 系统时间可能还差几毫秒没跨过去，切天会失败，然后要等一整天。
+// -----------------------------------------------------------------------------
+
+let dailyMidnightTimer = 0;
+
+function msUntilNextMidnight(now) {
+  const d = new Date(now);
+  const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 1, 0);
+  return Math.max(1000, next.getTime() - d.getTime());
+}
+
+function rollDailyAtMidnight() {
+  if (!Daily) return;
+  const before = dailyDay ? dailyDay.date : '';
+  loadDailyDay();
+  const after = dailyDay ? dailyDay.date : '';
+  if (!after || after === before) return; // 没跨过去（时钟被改回过），下一个周期再试
+
+  // 新的一天：工作台那一栏也得重读，昨天的会话不能留在卡片上
+  dailyHallSeq += 1;
+  dailyHallCache = null;
+
+  if (state.panel === 'summary') {
+    renderDailySummary();
+    if (typeof relayoutBubble === 'function') relayoutBubble();
+  }
+}
+
+function scheduleDailyRollover() {
+  if (dailyMidnightTimer) clearTimeout(dailyMidnightTimer);
+  dailyMidnightTimer = setTimeout(() => {
+    dailyMidnightTimer = 0;
+    rollDailyAtMidnight();
+    scheduleDailyRollover();
+  }, msUntilNextMidnight(Date.now()));
+}
+
+/** 打开小结（托盘 / 她邀请 / Esc 之后重开都走这里） */
+function openDailySummary() {
+  if (!Daily) return false;
+  loadDailyDay();
+  renderDailySummary();
+  if (!state.bubbleOpen) openBubble();
+  setPanel('summary');
+  return true;
+}
+
+/** 收起小结：回到聊天视图，而不是把气泡整个关掉 */
+function closeDailySummary() {
+  if (state.panel !== 'summary') return;
+  setPanel('chat');
+}
+
+/**
+ * 晚上主动提一句。一天最多一次（日期存在 pet_summary_invited），
+ * 而且必须「今天确实有内容」才问 —— 空卡片没人想看。
+ */
+function maybeInviteDailySummary() {
+  if (!Daily || !dailyDay) return false;
+  const now = new Date();
+  if (now.getHours() < DAILY_INVITE_HOUR) return false;
+
+  // 气泡开着但不在聊天页时先不问：这时候插话会把她正在看的牌桌/待办顶掉
+  if (state.bubbleOpen && state.panel !== 'chat') return false;
+
+  // 刚看完信的一分钟内也不问：两件事撞在一起，像连珠炮
+  if (state.letterClosedAt && Date.now() - state.letterClosedAt < 60000) return false;
+
+  const today = Daily.dayKey(now);
+  let invited = null;
+  try {
+    invited = store.getItem(Daily.INVITE_KEY);
+  } catch (err) {
+    invited = null;
+  }
+  if (invited === today) return false;
+
+  const data = Daily.buildSummary(dailyDay, now);
+  if (data.empty) return false;
+
+  try {
+    store.setItem(Daily.INVITE_KEY, today);
+  } catch (err) {
+    /* 记不住就会多问一次，不影响功能 */
+  }
+
+  if (!state.bubbleOpen) openBubble();
+  setPanel('chat');
+
+  appendChoice('assistant', '喂，今天就这么过完了？', [
+    { label: '看看我的今天', onClick: () => openDailySummary() },
+    { label: '不想看', onClick: () => appendMessage('assistant', '行吧。反正我记着呢。') },
+  ]);
+  return true;
+}
+
+// -----------------------------------------------------------------------------
+// 彩蛋：十连胜 → 制作者的信
+//
+// 触发链只有一条，而且每一步都要「人点过」才继续：
+//   猜拳玩家连赢 10 局 → 她在对话框里提一句 → 用户点「看」
+//   → 全屏信纸（折叠）→ 点一下展开 → Esc / 点纸 收好
+// 任何一步不点，都不会自己往前走。
+//
+// 存档只有两个键：
+//   pet_game_streak  当前连胜（输了/平了就归零）
+//   pet_letter_seen  看没看过信（看过就永久不再触发，避免变成日常弹窗）
+// -----------------------------------------------------------------------------
+const LETTER_STREAK_KEY = 'pet_game_streak';
+const LETTER_SEEN_KEY = 'pet_letter_seen';
+const LETTER_STREAK_TARGET = 10;
+
+function readLetterStreak() {
+  try {
+    return Math.max(0, Number(store.getItem(LETTER_STREAK_KEY)) || 0);
+  } catch (err) {
+    return 0;
+  }
+}
+
+function writeLetterStreak(value) {
+  try {
+    store.setItem(LETTER_STREAK_KEY, String(Math.max(0, Number(value) || 0)));
+  } catch (err) {
+    /* 记不住连胜时最多是「不触发」，不会误触发 */
+  }
+}
+
+function hasSeenLetter() {
+  try {
+    return store.getItem(LETTER_SEEN_KEY) === '1';
+  } catch (err) {
+    return false;
+  }
+}
+
+/**
+ * 「其他 → 那封信」只在彩蛋真的发生过之后才出现。
+ * 没触发过的人看到这一行，就等于提前知道「有封信」——入口本身就是剧透。
+ * 状态源是 pet_letter_seen（递信即写，见 maybeTriggerLetter）。
+ */
+function syncQuickLetter() {
+  if (!quickLetter) return;
+  quickLetter.hidden = !hasSeenLetter();
+}
+
+/** 达成十连胜：先让她把这一局的得意说完，再切回聊天页递信 */
+function maybeTriggerLetter(streak) {
+  if (streak < LETTER_STREAK_TARGET) return false;
+  if (hasSeenLetter()) return false;
+  if (state.letterInvited) return false;
+
+  state.letterInvited = true;
+
+  // 递出去就算用掉了：这封信只给一次，不管用户最后看没看。
+  // 否则「先放着」之后每次连赢十把都要被问一遍，彩蛋会变成骚扰；
+  // 真要看，走「其他 → 那封信」。
+  try {
+    store.setItem(LETTER_SEEN_KEY, '1');
+  } catch (err) {
+    /* 记不住的话最多是多递一次，不会误删东西 */
+  }
+  // 从这一刻起「其他 → 那封信」就该出现了（哪怕用户点了「先放着」）。
+  syncQuickLetter();
+
+  const deliver = () => {
+    // 牌局还在就收掉 —— 接下来是「说话」，不是「再来一局」
+    if (state.game.active) endGame(false);
+    setPanel('chat');
+    if (gameScore) gameScore.textContent = '';
+
+    appendMessage('assistant', '……停。');
+    // ⚠️ 她不知道信里写了什么，只知道「他留了样东西，条件是这个」。
+    //    所以台词里不能出现任何对内容的判断（原文里那句「尤其是最后那句」已删）。
+    appendChoice(
+      'assistant',
+      '十把。连着十把。行，我今天手滑。\n\n等等——他走之前留过话，说真要是有人能连赢十把，就有样东西得交出去。我一直当他是随口说说。\n\n喏，给你的。我没拆。',
+      [
+        {
+          label: '拆开看',
+          onClick: () => openLetterFromEasterEgg(),
+        },
+        {
+          label: '先放着',
+          onClick: () => {
+            appendMessage('assistant', '那先搁着。反正它跑不掉。');
+          },
+        },
+      ]
+    );
+  };
+
+  // 1100ms：让「你出了[X]，本小姐出了[Y]」和那句不服气先在屏幕上待一会儿
+  setTimeout(deliver, 1100);
+  return true;
+}
+
+/** 用户点了「给我看」 */
+async function openLetterFromEasterEgg() {
+  if (!api || typeof api.openLetter !== 'function') {
+    appendMessage('error', '信件窗口没打开（这个版本缺少 openLetter 接口）。');
+    return;
+  }
+  const result = await api.openLetter();
+  if (!result || !result.ok) {
+    appendMessage('error', '信没递出来：' + ((result && result.error) || '未知原因'));
+  }
+}
+
+/** 信件窗口关掉之后：看过了就永久封存这个彩蛋 */
+function handleLetterClosed(payload) {
+  const unfolded = Boolean(payload && payload.unfolded);
+  if (!unfolded) {
+    // 打开又没展开就关了 = 没看。
+    // ⚠️ 但 seen 在「递信那一刻」就写了（D38），所以下次十连胜也不会再递 ——
+    //    这里只是不给她那两句读后感，因为用户确实还没读。
+    return;
+  }
+  try {
+    store.setItem(LETTER_SEEN_KEY, '1');
+  } catch (err) {
+    /* 写不进去最多是下次再来一遍，不影响阅读 */
+  }
+  state.letterInvited = false;
+  state.letterClosedAt = Date.now();
+
+  // 信件窗口是独立窗口，它一出现桌宠窗口就失焦、气泡被自动收起。
+  // 所以读完回来必须先把气泡打开 —— 否则她这句话说给一个关着的对话框听。
+  if (!state.bubbleOpen) openBubble();
+  setPanel('chat');
+
+  appendMessage('assistant', '……看完了？');
+  // 同样：她不知道内容。这里不评价信、不暗示任何一句 ——
+  // 她只是那个把信递出去的人。
+  appendMessage('assistant', '别看我。里面写了什么，我一点都不知道。他连草稿都没给我看过。');
+}
+
+/**
+ * 带选项的消息。
+ * 选项点完就把这一行按钮拆掉 —— 留着会让人以为还能再点一次，
+ * 而「看」这类动作重复执行是有副作用的。
+ */
+function appendChoice(role, text, choices) {
+  const el = appendMessage(role, text, { copy: false });
+  if (!el) return null;
+
+  const row = document.createElement('div');
+  row.className = 'msg-choices';
+
+  (choices || []).forEach((choice) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'msg-choice';
+    btn.textContent = choice.label;
+    btn.addEventListener('click', (event) => {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      row.remove();
+      if (typeof choice.onClick === 'function') choice.onClick();
+      relayoutBubble();
+    });
+    row.appendChild(btn);
+  });
+
+  el.appendChild(row);
+  // 选项是在 appendMessage 已经把消息区滚到底之后才加进来的：
+  // 不补这一次滚动，按钮就正好落在可视区下方 —— 看起来像「她问了却没给按钮」。
+  if (bubbleLog && typeof bubbleLog.scrollTop === 'number') {
+    bubbleLog.scrollTop = bubbleLog.scrollHeight;
+  }
+  relayoutBubble();
+  return el;
+}
+
+function bindDailySummaryEvents() {
+  if (summaryClose && typeof summaryClose.addEventListener === 'function') {
+    summaryClose.addEventListener('click', (event) => {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      closeDailySummary();
+    });
+  }
+
+  // 托盘「今天的小结」
+  if (api && typeof api.onOpenDaily === 'function') {
+    api.onOpenDaily(() => {
+      openDailySummary();
+    });
+  }
+
+  // 信件窗口关闭（带「有没有展开过」）
+  if (api && typeof api.onLetterClosed === 'function') {
+    api.onLetterClosed(handleLetterClosed);
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -8358,6 +9880,8 @@ async function onSend() {
 
   const key = readKey();
   appendMessage('user', text);
+  // 每日小结：只数「用户说了几句」，她回几句不参与统计
+  bumpDaily('chats');
   bubbleInput.value = '';
   autoGrowInput();
 
@@ -8415,11 +9939,13 @@ async function onSend() {
     return;
   }
 
-  // 没配 key：给出指定的提示，并且留在聊天页（否则提示会被设置页挡住看不见）
+  // P0-1：没配 key 不再是一堵墙。
+  //   以前这里直接甩一句「先去买饭卡」，等于把第一次打开的人挡在门外；
+  //   现在先用本地台词接住这一轮，引导只在第一次出现一次（见 runOfflineReply）。
   if (!key) {
     releaseSendLock();
-    appendMessage('notice', NO_KEY_MESSAGE);
-    setTag('点右上角齿轮填 API key', 'error');
+    runOfflineReply(text);
+    setTag('本地模式 · 设置里填饭卡后我就能好好想', 'empty');
     updateSendState();
     return;
   }
@@ -8520,10 +10046,18 @@ async function onSend() {
     return;
   }
 
-  appendMessage('error', result.message);
+  // P0-1：请求失败也降级，而不是留一屏红字。
+  //   401 / 403 是她真的拿错了饭卡 —— 这必须让人知道，所以先给红字再给台词；
+  //   断网 / 超时 / 5xx 则是「现在不方便」，只留一句本地台词 + 状态栏说明。
+  const keyBroken = result.status === 401 || result.status === 403;
+  if (keyBroken) appendMessage('error', BAD_KEY_MESSAGE);
+
+  // 好感/情绪在这条路上已经结算过了（发请求之前），这里只补台词
+  runOfflineReply(text, { settle: false });
+
   setTag(
-    result.status === 401 || result.status === 403 ? 'API key 有问题，点齿轮检查一下' : '出错了，改一下再试？',
-    'error'
+    keyBroken ? 'API key 有问题，点齿轮检查一下' : '本地模式 · 网络没通，先用台词陪你',
+    keyBroken ? 'error' : 'empty'
   );
 }
 
@@ -8655,6 +10189,14 @@ function bindPhase3Events() {
 
   if (keyClear) {
     keyClear.addEventListener('click', () => onClearKey());
+  }
+
+  // P0-4：导出 / 导入人格（换台机器时用）
+  if (personaExport) {
+    personaExport.addEventListener('click', () => onExportPersona());
+  }
+  if (personaImport) {
+    personaImport.addEventListener('click', () => onImportPersona());
   }
 
   // Phase 3.12：清空聊天记忆（只清 chat_history，不动 favor）

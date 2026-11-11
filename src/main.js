@@ -41,6 +41,8 @@ const {
   powerMonitor, // [AI-GEN] Phase 5：锁屏 / 休眠感知
   Notification, // [AI-GEN] Phase 5.1：窗口不可见时的提醒兜底
   shell, // [AI-GEN] Phase 4：系统回收箱 / 打开网页
+  safeStorage, // P0-4：API Key 加密（系统钥匙串 / DPAPI）
+  dialog, // P0-4：导出 / 导入人格的保存与打开对话框
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -49,6 +51,11 @@ const { spawn } = require('node:child_process'); // [AI-GEN] Phase 4：打开 Ma
 // [HALL] 工作台大厅：独立窗口 + DSH WebContentsView + 状态机。
 //        放在独立模块里，避免把 1800 行的桌宠主进程继续撑大。
 const hall = require('./hall/main');
+// 小结里的「工作台」一栏：复用工作台自己的会话缓存解析，
+// 不重复实现一遍（两份代码读同一个目录，格式一变就要改两处）。
+const usage = require('./hall/usage');
+const daylog = require('./hall/daylog');
+const workspaces = require('./hall/workspaces');
 const {
   ReminderScheduler,
   parse: parseReminder,
@@ -1263,11 +1270,164 @@ function stopCursorTracking() {
 }
 
 // -----------------------------------------------------------------------------
+// P0-3：多显示器 + 窗口落屏记忆
+//
+// 以前的坑（PRODUCT_REVIEW B2）：
+//   窗口永远铺在「主显示器」上。外接屏的人把宠物拖到副屏是不可能的 ——
+//   球被 clamp 在主屏窗口里；合盖/重排之后主屏变了，窗口跑到屏外，
+//   看起来就是「桌宠消失了」。
+//
+// 现在：
+//   · 窗口铺在「她上次所在的那块屏」上（displayId 存 userData/window.json）；
+//   · 那块屏被拔掉 → 退回最近的可用屏，绝不落在屏幕外；
+//   · 拖到屏幕边缘会跟到相邻的屏（渲染进程发 pet:handoff-display）；
+//   · 托盘也有一个「移到鼠标所在显示器」的兜底入口。
+//
+// ⚠️ 只存 displayId 不存绝对坐标：球在窗口内的相对位置由渲染进程的 pet_pos 管，
+//    两边各记各的，换分辨率时按比例换算，不会各说各话。
+// -----------------------------------------------------------------------------
+let currentDisplayId = null;
+
+function windowStatePath() {
+  return path.join(app.getPath('userData'), 'window.json');
+}
+
+function readWindowState() {
+  try {
+    const raw = fs.readFileSync(windowStatePath(), 'utf8');
+    const data = JSON.parse(raw);
+    return data && typeof data === 'object' ? data : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** 原子写：先写 .tmp 再 rename，避免断电/崩溃留下半个 JSON */
+function writeWindowState(patch) {
+  try {
+    const file = windowStatePath();
+    const next = Object.assign({}, readWindowState() || {}, patch, {
+      savedAt: Date.now(),
+    });
+    const tmp = `${file}.tmp`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    console.warn('[PromptPet] 窗口位置记录失败：' + err.message);
+  }
+}
+
+/**
+ * 启动时该把窗口铺在哪块屏上。
+ * 顺序：存档的 displayId → 存档时那块屏的几何位置最近的屏 → 主屏。
+ */
+function pickInitialDisplay() {
+  const saved = readWindowState();
+  const all = screen.getAllDisplays();
+
+  if (saved) {
+    const byId = all.find((d) => String(d.id) === String(saved.displayId));
+    if (byId) return byId;
+
+    // displayId 在部分平台/重装后会变；退一步用几何位置找「原来那块屏」
+    if (saved.workArea && Number.isFinite(saved.workArea.x)) {
+      try {
+        return screen.getDisplayNearestPoint({
+          x: Math.round(saved.workArea.x + saved.workArea.width / 2),
+          y: Math.round(saved.workArea.y + saved.workArea.height / 2),
+        });
+      } catch (err) {
+        /* 落到主屏 */
+      }
+    }
+  }
+
+  return screen.getPrimaryDisplay();
+}
+
+/** 主屏 / 被拔掉之后的兜底：永远不把窗口留在任何屏之外 */
+function displayForBounds(bounds) {
+  try {
+    return screen.getDisplayMatching(bounds) || screen.getPrimaryDisplay();
+  } catch (err) {
+    return screen.getPrimaryDisplay();
+  }
+}
+
+/**
+ * 把窗口铺到指定显示器的 workArea 上，并通知渲染进程新的可用区域。
+ * 返回新的 { width, height }（渲染进程拿它更新 state.bounds）。
+ */
+function applyDisplay(display) {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  const target = display || screen.getPrimaryDisplay();
+  const { workArea } = target;
+  const win = mainWindow;
+
+  try {
+    win.setBounds({
+      x: workArea.x,
+      y: workArea.y,
+      width: workArea.width,
+      height: workArea.height,
+    });
+  } catch (err) {
+    console.warn('[PromptPet] 窗口换屏失败：' + err.message);
+  }
+
+  currentDisplayId = target.id;
+  writeWindowState({
+    displayId: target.id,
+    workArea: {
+      x: workArea.x,
+      y: workArea.y,
+      width: workArea.width,
+      height: workArea.height,
+    },
+  });
+
+  const b = win.getBounds();
+  if (!win.webContents.isLoading()) {
+    win.webContents.send('pet:area-changed', {
+      width: b.width,
+      height: b.height,
+      displayId: target.id,
+    });
+  }
+  return { width: b.width, height: b.height };
+}
+
+/** 显示器热插拔 / 分辨率变化：窗口只要跟当前屏对不上，就重新铺一次 */
+function syncWindowToDisplays() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const bounds = mainWindow.getBounds();
+  const display = displayForBounds(bounds);
+  const { workArea } = display;
+
+  const drifted =
+    bounds.x < workArea.x - 1 ||
+    bounds.y < workArea.y - 1 ||
+    bounds.x + bounds.width > workArea.x + workArea.width + 1 ||
+    bounds.y + bounds.height > workArea.y + workArea.height + 1 ||
+    String(display.id) !== String(currentDisplayId);
+
+  if (!drifted) return;
+  console.log(
+    `[PromptPet] 显示器变化：窗口从 ${bounds.width}x${bounds.height} 重新铺到 display#${display.id}`
+  );
+  applyDisplay(display);
+}
+
+// -----------------------------------------------------------------------------
 // 创建透明桌宠窗口
 // -----------------------------------------------------------------------------
 function createWindow() {
   // 用 workArea 而不是整块屏幕：这样球体不会被 macOS 菜单栏 / Dock 压住。
-  const { workArea } = screen.getPrimaryDisplay();
+  // P0-3：显示哪块屏由 pickInitialDisplay() 决定，不再无条件用主屏。
+  const initialDisplay = pickInitialDisplay();
+  const { workArea } = initialDisplay;
+  currentDisplayId = initialDisplay.id;
 
   mainWindow = new BrowserWindow({
     x: workArea.x,
@@ -1379,6 +1539,18 @@ function createWindow() {
     stopCursorTracking();
     mainWindow = null;
   });
+
+  // P0-3：把这次落屏记下来，下次启动直接回到这块屏。
+  // 放在创建之后而不是之前：只有窗口真的建起来了，记的位置才有意义。
+  writeWindowState({
+    displayId: initialDisplay.id,
+    workArea: {
+      x: workArea.x,
+      y: workArea.y,
+      width: workArea.width,
+      height: workArea.height,
+    },
+  });
 }
 
 // -----------------------------------------------------------------------------
@@ -1443,6 +1615,12 @@ function createTray() {
     Menu.buildFromTemplate([
       { label: '显示/隐藏桌宠', click: () => togglePetWindow() },
       { label: '打开工作台大厅', click: () => hall.open() },
+      // P0-3：多显示器拖到屏幕边缘会自己跟过去；这个入口是给
+      // 「触控板拖不到边」「副屏在上下方且被菜单栏挡住」的人兜底的。
+      { label: '移到鼠标所在显示器', click: () => movePetToCursorDisplay() },
+      // 每日小结：托盘里永远留一个「随时能看」的入口。
+      // 晚上她也会自己提一次，但主动想看的时候不该只能等到那时。
+      { label: '今天的小结', click: () => requestDailySummary() },
       { type: 'separator' },
       {
         label: '退出程序',
@@ -1773,12 +1951,77 @@ ipcMain.on('pet:open-hall', (event) => {
 // -----------------------------------------------------------------------------
 ipcMain.handle('pet:get-bounds', (event) => {
   if (!isTrustedSender(event) || !mainWindow) {
-    const { workArea } = screen.getPrimaryDisplay();
-    return { width: workArea.width, height: workArea.height };
+    // P0-3：兜底也不能写死主屏 —— 没有窗口时按「鼠标在哪块屏」回答，
+    // 否则副屏上的首帧会按主屏尺寸摆一次，再跳一次。
+    let area = screen.getPrimaryDisplay().workArea;
+    try {
+      const pt = screen.getCursorScreenPoint();
+      area = screen.getDisplayNearestPoint(pt).workArea;
+    } catch (err) {
+      /* 主屏兜底 */
+    }
+    return { width: area.width, height: area.height };
   }
   const { width, height } = mainWindow.getBounds();
   return { width, height };
 });
+
+// -----------------------------------------------------------------------------
+// P0-3：跨屏拖拽 / 托盘换屏
+//
+// 渲染进程只会说「往右越界了」，由主进程判断到底有没有邻屏：
+// 显示器拓扑（谁在谁的左边、分辨率多大）是系统信息，不该让渲染进程猜。
+// -----------------------------------------------------------------------------
+function displayInDirection(direction) {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  const bounds = mainWindow.getBounds();
+  const from = displayForBounds(bounds);
+  const probe = {
+    x: Math.round(bounds.x + bounds.width / 2),
+    y: Math.round(bounds.y + bounds.height / 2),
+  };
+
+  if (direction === 'left') probe.x = Math.round(bounds.x) - 40;
+  else if (direction === 'right') probe.x = Math.round(bounds.x + bounds.width) + 40;
+  else if (direction === 'up') probe.y = Math.round(bounds.y) - 40;
+  else if (direction === 'down') probe.y = Math.round(bounds.y + bounds.height) + 40;
+  else return null;
+
+  const next = screen.getDisplayNearestPoint(probe);
+  if (!next || String(next.id) === String(from.id)) return null;
+  return next;
+}
+
+ipcMain.handle('pet:handoff-display', (event, direction) => {
+  if (!isTrustedSender(event)) return { ok: false, reason: 'untrusted' };
+  if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, reason: 'no-window' };
+
+  const dir = String(direction || '');
+  const next = displayInDirection(dir);
+  if (!next) return { ok: false, reason: 'no-neighbor' };
+
+  const size = applyDisplay(next);
+  if (!size) return { ok: false, reason: 'move-failed' };
+  console.log(`[PromptPet] 跨屏：${dir} → display#${next.id}`);
+  return { ok: true, direction: dir, width: size.width, height: size.height };
+});
+
+/** 托盘兜底：把宠物挪到鼠标所在的那块屏（键盘/触控板不方便拖到边缘时用） */
+function movePetToCursorDisplay() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  let target = screen.getPrimaryDisplay();
+  try {
+    target = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  } catch (err) {
+    /* 主屏兜底 */
+  }
+  applyDisplay(target);
+  mainWindow.show();
+  console.log(`[PromptPet] 托盘：已移到 display#${target.id}`);
+}
 
 // -----------------------------------------------------------------------------
 // IPC ③：把球体直径交给渲染进程，保证命中检测和真实尺寸永远一致
@@ -2227,6 +2470,409 @@ ipcMain.on('clipboard:set-watch', (event, on) => {
 });
 
 // -----------------------------------------------------------------------------
+// P0-4：状态落盘（userData/state.json）+ Key 加密 + 人格导出/导入
+//
+// 为什么这些必须在主进程：
+//   · 只有主进程能写「缓存清不掉」的目录（app.getPath('userData')）；
+//   · 只有主进程能用 safeStorage（macOS 钥匙串 / Windows DPAPI）；
+//   · 只有主进程能弹系统保存/打开对话框。
+//
+// 写盘策略：
+//   渲染进程的 state-store 先攒 120ms 合并一次，这里再兜一层 200ms，
+//   并且整体原子写（.tmp → rename）—— 断电不会留下半个 JSON。
+// -----------------------------------------------------------------------------
+const STATE_FILE_VERSION = 1;
+
+function stateFilePath() {
+  return path.join(app.getPath('userData'), 'state.json');
+}
+
+function secretFilePath() {
+  return path.join(app.getPath('userData'), 'secret.bin');
+}
+
+function readStateFile() {
+  try {
+    const raw = fs.readFileSync(stateFilePath(), 'utf8');
+    const data = JSON.parse(raw);
+    return data && typeof data === 'object' ? data : null;
+  } catch (err) {
+    // 第一次运行没有文件是正常的；文件坏了也照样启动（store 会从空状态起步）
+    return null;
+  }
+}
+
+let stateWriteTimer = null;
+let statePending = null;
+
+function writeStateNow(payload) {
+  const file = stateFilePath();
+  const tmp = `${file}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+    // 存档里有聊天记录和个人画像：只给自己读，别人（同机其他账号）读不到
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch (err) {
+      /* Windows 上没有 chmod，忽略 */
+    }
+    return true;
+  } catch (err) {
+    console.warn('[PromptPet] 状态落盘失败：' + err.message);
+    return false;
+  }
+}
+
+function scheduleStateWrite(payload) {
+  statePending = payload;
+  if (stateWriteTimer) return;
+  stateWriteTimer = setTimeout(() => {
+    stateWriteTimer = null;
+    const next = statePending;
+    statePending = null;
+    if (next) writeStateNow(next);
+  }, 200);
+  if (typeof stateWriteTimer.unref === 'function') stateWriteTimer.unref();
+}
+
+/** 退出前把还没落盘的那一份写掉（state-store 会先 flush 一次） */
+function flushStateWrite() {
+  if (stateWriteTimer) {
+    clearTimeout(stateWriteTimer);
+    stateWriteTimer = null;
+  }
+  if (statePending) {
+    const next = statePending;
+    statePending = null;
+    writeStateNow(next);
+  }
+}
+
+// 同步读：preload 启动时调一次，之后渲染进程所有读取都是查内存表。
+ipcMain.on('pet-state:read', (event) => {
+  if (!isTrustedSender(event)) {
+    event.returnValue = null;
+    return;
+  }
+  event.returnValue = readStateFile();
+});
+
+ipcMain.on('pet-state:write', (event, payload) => {
+  if (!isTrustedSender(event)) return;
+  if (!payload || typeof payload !== 'object') return;
+  scheduleStateWrite({
+    version: STATE_FILE_VERSION,
+    data: payload.data && typeof payload.data === 'object' ? payload.data : {},
+    removed: Array.isArray(payload.removed) ? payload.removed : [],
+    updatedAt: Date.now(),
+  });
+});
+
+// --- API Key：safeStorage 加密 -------------------------------------------------
+
+function readSecretKey() {
+  try {
+    const buf = fs.readFileSync(secretFilePath());
+    if (safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(buf);
+    }
+    // 系统没有钥匙串（少数 Linux 桌面）→ 退化为 0600 明文文件，并在日志里说清楚
+    return buf.toString('utf8');
+  } catch (err) {
+    return '';
+  }
+}
+
+function writeSecretKey(value) {
+  const text = String(value == null ? '' : value);
+  if (!text) return false;
+  try {
+    const file = secretFilePath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    let buf;
+    if (safeStorage.isEncryptionAvailable()) {
+      buf = safeStorage.encryptString(text);
+    } else {
+      buf = Buffer.from(text, 'utf8');
+      console.warn('[PromptPet] 系统没提供加密能力，Key 以 0600 权限明文保存');
+    }
+    fs.writeFileSync(file, buf, { mode: 0o600 });
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch (err) {
+      /* Windows 忽略 */
+    }
+    return true;
+  } catch (err) {
+    console.warn('[PromptPet] Key 保存失败：' + err.message);
+    return false;
+  }
+}
+
+function clearSecretKey() {
+  try {
+    fs.unlinkSync(secretFilePath());
+  } catch (err) {
+    /* 本来就不存在 */
+  }
+}
+
+// 同步：渲染进程的 readKey() 是同步函数，散落在几十处，改 async 会引出竞态
+ipcMain.on('pet-secret:get', (event) => {
+  if (!isTrustedSender(event)) {
+    event.returnValue = '';
+    return;
+  }
+  event.returnValue = readSecretKey();
+});
+
+ipcMain.on('pet-secret:set', (event, value) => {
+  if (!isTrustedSender(event)) {
+    event.returnValue = false;
+    return;
+  }
+  const ok = writeSecretKey(value);
+  // 写不进去 = 下一轮聊天会突然没钥匙，必须让渲染进程知道
+  event.returnValue = ok && readSecretKey() === String(value || '');
+});
+
+ipcMain.on('pet-secret:clear', (event) => {
+  if (!isTrustedSender(event)) {
+    event.returnValue = false;
+    return;
+  }
+  clearSecretKey();
+  event.returnValue = readSecretKey() === '';
+});
+
+// --- 导出 / 导入人格 -----------------------------------------------------------
+
+ipcMain.handle('pet-persona:export', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const text = typeof payload === 'string' ? payload : '';
+  if (!text) return { ok: false, error: '没有可导出的内容' };
+
+  try {
+    const stamp = new Date()
+      .toISOString()
+      .slice(0, 19)
+      .replace(/[:T]/g, '-');
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: '导出人格',
+      defaultPath: path.join(
+        app.getPath('downloads'),
+        `prompt-pet-persona-${stamp}.json`
+      ),
+      filters: [{ name: '人格存档', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+
+    fs.writeFileSync(result.filePath, text, 'utf8');
+    return { ok: true, path: result.filePath };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-persona:import', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  try {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '导入人格',
+      properties: ['openFile'],
+      filters: [{ name: '人格存档', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePaths || !result.filePaths[0]) {
+      return { ok: false, canceled: true };
+    }
+    const file = result.filePaths[0];
+    const text = fs.readFileSync(file, 'utf8');
+    return { ok: true, path: file, text };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 彩蛋：制作者的信（全屏信件窗口）
+//
+// 为什么单独开一个窗口，而不是在 380×380 的透明气泡里画：
+//   1. 它要盖住整块屏幕 —— 桌宠窗口虽然铺满屏幕，但平时是「鼠标穿透」的，
+//      临时把穿透关掉会让整块桌面突然挡不住点击，很容易点坏别的东西；
+//   2. 它要独占一次点击（点屏幕任何地方都算「展开」），这跟气泡里
+//      「只有球和气泡可交互」的判定完全是两套逻辑；
+//   3. 关掉就销毁，不留状态，也就不会出现「信件视图忘了重置」这类问题。
+//
+// 层级：普通窗口层级（不加 alwaysOnTop），同时把桌宠窗口暂时收起来 ——
+// 见 DECISIONS D30 的「不要 screen-saver」和下面的实现。
+// 关闭只有三条路（Esc / 点纸 / 点空白），三条都会经过 letter:close，
+// 不存在「点什么都没反应，只能强杀进程」的状态。
+// -----------------------------------------------------------------------------
+const LETTER_HTML = path.join(__dirname, 'letter.html');
+const LETTER_PRELOAD = path.join(__dirname, 'letter-preload.js');
+
+let letterWindow = null;
+let letterUnfolded = false;
+
+function openLetterWindow() {
+  if (letterWindow && !letterWindow.isDestroyed()) {
+    letterWindow.show();
+    letterWindow.focus();
+    return { ok: true, reused: true };
+  }
+
+  // 铺在「桌宠所在那块屏」的整块 bounds 上，而不是 workArea：
+  // 信纸是全屏演出，露出菜单栏 / Dock 会破坏这个氛围。
+  // （用桌宠的屏幕而不是鼠标的屏幕：多屏时鼠标可能停在副屏上，
+  //   而这张纸是从她手里递出来的，应该出现在她那一边。）
+  const base = mainWindow && !mainWindow.isDestroyed()
+    ? displayForBounds(mainWindow.getBounds())
+    : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) || screen.getPrimaryDisplay();
+  const bounds = base ? base.bounds : { x: 0, y: 0, width: 1280, height: 800 };
+
+  letterUnfolded = false;
+
+  letterWindow = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    frame: false,
+    // 背景不是暗幕，而是「用户自己桌面的模糊」：
+    //   transparent + vibrancy：窗口后面的桌面先被系统虚化，
+    //   再由 letter.css 压一层暗雾（背景不能是黑的，这是 D37）。
+    //   ⚠️ 这两项必须同时给：只要 backgroundColor 是不透明色，
+    //   vibrancy 就完全看不见（得到一块纯色板）。
+    transparent: true,
+    backgroundColor: '#00000000',
+    // 'fullscreen-ui'：专给全屏浮层用的材质，模糊半径明显大于 'under-window'
+    //（后者连桌面图标和窗口标题都还看得清）。
+    // ⚠️ 不要指望这一项压暗背景：实测这台机器上 vibrancy 只给 blur、不给 tint，
+    //   'hud' 和 'fullscreen-ui' 测出来的背景亮度完全一样。
+    //   暗度是 letter.css 里那层 rgba 的事，改档位改不动（D37 修订）。
+    vibrancy: 'fullscreen-ui',
+    visualEffectState: 'active', // 失焦也保持模糊（用户可能去看别的窗口再回来）
+    // Windows 没有 vibrancy，对应的是 acrylic（Win11 22H2+ 才生效；
+    // 不生效时退化成「透明看得到桌面」，仍然是同一套 CSS 能兜住的结果）。
+    ...(process.platform === 'win32' ? { backgroundMaterial: 'acrylic' } : {}),
+    roundedCorners: false, // 全屏的纸不该被窗口圆角裁掉四个角
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    acceptFirstMouse: true, // macOS：窗口刚弹出就点一下也能直接生效
+    webPreferences: {
+      preload: LETTER_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      devTools: true,
+    },
+  });
+
+  // ⚠️ 刻意**不**抬到 'screen-saver'（DECISIONS D30）：
+  //    那个层级会盖住系统弹窗和输入法面板，出问题时看起来就像整个应用卡死。
+  //    桌面宠物那种「永远最上层」是有必要的，一封信没有这个必要。
+  //    桌宠窗口本身在这一刻会被收起来（下面 hide），所以也不会压住信纸。
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+
+  letterWindow.loadFile(LETTER_HTML);
+
+  letterWindow.once('ready-to-show', () => {
+    if (!letterWindow || letterWindow.isDestroyed()) return;
+    letterWindow.show();
+    letterWindow.focus();
+  });
+
+  // 加载失败要看得见 —— 一个黑屏全屏窗口不给线索的话，只能强杀
+  letterWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    console.error(`[PromptPet] ❌ 信件窗口加载失败：${code} ${desc} ${url}`);
+    if (letterWindow && !letterWindow.isDestroyed()) letterWindow.close();
+  });
+
+  letterWindow.on('closed', () => {
+    letterWindow = null;
+    const payload = { unfolded: letterUnfolded };
+    letterUnfolded = false;
+    // 信纸收起，她回到原来的位置 —— 位置信息一直存在 pet_pos 里，show 就回来了
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      // 收起信纸后把注意力交回给她：只 show 不 focus 的话，焦点还留在
+      // 用户刚才那个窗口上，桌宠会立刻因为失焦把气泡收起来 ——
+      // 于是「……看完了？」这两句话被说进一个关着的对话框。
+      mainWindow.show();
+      mainWindow.focus();
+      mainWindow.webContents.send('pet-letter:closed', payload);
+    }
+  });
+
+  console.log('[PromptPet] 彩蛋：信件窗口已打开');
+  return { ok: true, reused: false };
+}
+
+function closeLetterWindow() {
+  if (letterWindow && !letterWindow.isDestroyed()) letterWindow.close();
+}
+
+ipcMain.handle('pet-letter:open', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  try {
+    return openLetterWindow();
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.on('letter:close', () => closeLetterWindow());
+ipcMain.on('letter:unfolded', () => {
+  letterUnfolded = true;
+});
+
+// 托盘 / 快捷键想让渲染进程「打开今天的小结」时走这里。
+// 只是转发一个意图，真正的取数、排版都在渲染进程 —— 主进程不碰存档。
+function requestDailySummary() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.webContents.send('pet-daily:open');
+}
+
+// 小结的「工作台」一栏。
+//
+// 为什么在这里读而不是让渲染进程自己去翻 ~/.dsh：
+//   渲染进程是 file:// 沙箱页面，本来就不该碰用户目录；而且这份解析
+//   工作台窗口也要用，放主进程只有一处实现。
+// 读失败一律降级成「今天没开工作台」，不弹错误 —— 这一栏不是关键路径。
+function readHallToday() {
+  try {
+    const storages = path.join(os.homedir(), '.dsh', 'storages');
+    const sessions = usage.readSessions(path.join(storages, 'session_projcache', 'sessions'));
+    const table = workspaces.readTable(path.join(storages, 'workspace.json'));
+    return { ok: true, ...daylog.fromSessions(sessions, new Date(), table) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err && err.message ? err.message : String(err),
+      today: '',
+      count: 0,
+      projectCount: 0,
+      projects: [],
+      rows: [],
+      more: 0,
+    };
+  }
+}
+
+ipcMain.handle('pet-daily:hall', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return readHallToday();
+});
+
+// -----------------------------------------------------------------------------
 // 应用生命周期
 // -----------------------------------------------------------------------------
 
@@ -2248,6 +2894,22 @@ if (!gotSingleInstanceLock) {
 
     createWindow();
     bindPowerEvents();
+
+    // P0-3：显示器热插拔。只挂一次；回调里自己判断「窗口和当前屏对不对得上」。
+    //   · 拔掉副屏 → getDisplayMatching 会给最近的一块屏，窗口重新铺过去；
+    //   · 合盖后主屏变了 / 改分辨率 → 同样重新铺，绝不留在屏外。
+    {
+      const onDisplaysChanged = () => {
+        try {
+          syncWindowToDisplays();
+        } catch (err) {
+          console.warn('[PromptPet] 显示器同步失败：' + err.message);
+        }
+      };
+      screen.on('display-added', onDisplaysChanged);
+      screen.on('display-removed', onDisplaysChanged);
+      screen.on('display-metrics-changed', onDisplaysChanged);
+    }
     initReminders(); // 窗口建好之后再读存档：过期项要能 showInactive 出来
     hall.init({ app, getPetWindow: () => mainWindow });
     // 调试：PET_HALL_AUTO=1 启动后自动打开大厅，方便验证
@@ -2271,6 +2933,9 @@ app.on('will-quit', () => {
   pomoDispose();
   // 剪贴板轮询：停掉，别让定时器拖住退出流程
   clipWatchStop();
+  // P0-4：把最后一份状态写掉。渲染进程在 unload 时会先 flush，
+  // 这一句兜「主进程被直接退出」的情况。
+  flushStateWrite();
 });
 
 app.on('before-quit', () => {

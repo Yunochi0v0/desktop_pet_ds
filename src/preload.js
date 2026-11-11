@@ -16,8 +16,154 @@
 'use strict';
 
 const { contextBridge, ipcRenderer } = require('electron');
+const { createStateStore } = require('./state-store');
+
+// -----------------------------------------------------------------------------
+// P0-4：状态存储（userData/state.json）
+//
+// 为什么在 preload 里建：渲染进程的所有读写都是同步的，而文件只能由主进程写。
+// 这里在启动时用 sendSync 把整个存档读进内存，之后渲染进程的 getItem 就是查表，
+// 写入先攒 120ms 再一次性交给主进程 —— 既保持同步语义，又不会把磁盘写爆。
+//
+// ⚠️ deepseek_api_key 被排除在迁移之外：Key 走 safeStorage 加密（见 pet-secret:*），
+//    明文密钥绝不能落进 state.json。
+// -----------------------------------------------------------------------------
+let nativeStorage = null;
+try {
+  nativeStorage = window.localStorage;
+} catch (err) {
+  nativeStorage = null; // 隐私模式 / 特殊环境：退化为「只有文件」
+}
+
+const fileStore = createStateStore({
+  load: () => ipcRenderer.sendSync('pet-state:read'),
+  save: (payload) => ipcRenderer.send('pet-state:write', payload),
+  native: nativeStorage,
+  skipKeys: ['deepseek_api_key'],
+  schedule: (fn) => setTimeout(fn, 120),
+});
+
+// 关窗 / 刷新前把攒着的那一份写掉，否则最后几十毫秒的改动会丢
+try {
+  window.addEventListener('beforeunload', () => fileStore.flush());
+} catch (err) {
+  /* 极端环境下没有 window，忽略 */
+}
 
 contextBridge.exposeInMainWorld('petAPI', {
+  /**
+   * P0-4：文件存储。语义与 localStorage 一致（getItem / setItem / removeItem），
+   * 但数据落在 userData/state.json，清 Chromium 缓存不会丢。
+   * 另外提供 snapshot / replaceAll 给「导出 / 导入人格」用。
+   */
+  stateStore: {
+    available: true,
+    getItem: (key) => fileStore.getItem(key),
+    setItem: (key, value) => fileStore.setItem(key, value),
+    removeItem: (key) => fileStore.removeItem(key),
+    snapshot: () => fileStore.snapshot(),
+    replaceAll: (obj, replace) => fileStore.replaceAll(obj, replace),
+    flush: () => fileStore.flush(),
+    stats: () => fileStore.stats(),
+  },
+
+  /**
+   * P0-4：API Key。存在 userData/secret.bin，用系统能力加密
+   * （macOS 钥匙串 / Windows DPAPI）。渲染进程拿到的永远是明文，
+   * 但磁盘上不是 —— 其它进程读文件也读不出钥匙。
+   */
+  secret: {
+    get: () => {
+      try {
+        return String(ipcRenderer.sendSync('pet-secret:get') || '');
+      } catch (err) {
+        return '';
+      }
+    },
+    set: (value) => {
+      try {
+        return ipcRenderer.sendSync('pet-secret:set', String(value == null ? '' : value)) === true;
+      } catch (err) {
+        return false;
+      }
+    },
+    clear: () => {
+      try {
+        return ipcRenderer.sendSync('pet-secret:clear') === true;
+      } catch (err) {
+        return false;
+      }
+    },
+  },
+
+  /**
+   * P0-4：导出 / 导入人格。内容由渲染进程拼好（它才知道哪些键算「人格」），
+   * 这里只负责弹系统对话框读写文件。
+   * @param {string} text JSON 字符串
+   * @returns {Promise<{ok: boolean, path?: string, canceled?: boolean, error?: string}>}
+   */
+  exportPersona(text) {
+    return ipcRenderer.invoke('pet-persona:export', String(text == null ? '' : text));
+  },
+
+  /** @returns {Promise<{ok: boolean, path?: string, text?: string, canceled?: boolean, error?: string}>} */
+  importPersona() {
+    return ipcRenderer.invoke('pet-persona:import');
+  },
+
+  // ---------------------------------------------------------------------------
+  // 彩蛋：制作者的信
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 打开全屏信件窗口（主进程负责创建 / 复用 / 铺屏）。
+   * @returns {Promise<{ok: boolean, reused?: boolean, error?: string}>}
+   */
+  openLetter() {
+    return ipcRenderer.invoke('pet-letter:open');
+  },
+
+  /**
+   * 信件窗口关闭时回调一次，带上「有没有展开过」——
+   * 渲染进程据此写 pet_letter_seen，彩蛋就不再来第二次。
+   * @param {(payload: {unfolded: boolean}) => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onLetterClosed(handler) {
+    const listener = (_event, payload) => {
+      if (typeof handler === 'function') handler(payload || { unfolded: false });
+    };
+    ipcRenderer.on('pet-letter:closed', listener);
+    return () => ipcRenderer.removeListener('pet-letter:closed', listener);
+  },
+
+  /**
+   * 托盘点了「今天的小结」。
+   * @param {() => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onOpenDaily(handler) {
+    const listener = () => {
+      if (typeof handler === 'function') handler();
+    };
+    ipcRenderer.on('pet-daily:open', listener);
+    return () => ipcRenderer.removeListener('pet-daily:open', listener);
+  },
+
+  /**
+   * 小结里的「工作台」一栏：今天动过的会话 / 工作区。
+   *
+   * 为什么不让渲染进程自己读 ~/.dsh：渲染进程是沙箱页面，不该碰用户目录；
+   * 而且这份解析工作台窗口也在用，主进程只有一份实现。
+   * 读不到缓存也返回 ok:true 且 count:0 —— 那是「今天没开工作台」，不是错误。
+   * @returns {Promise<{ok: boolean, count: number, projectCount: number,
+   *   projects: Array, rows: Array<{id: string, title: string, project: string,
+   *   at: number, time: string, named: boolean}>, more: number, error?: string}>}
+   */
+  getDailyHall() {
+    return ipcRenderer.invoke('pet-daily:hall');
+  },
+
   /**
    * 切换鼠标穿透。
    * @param {boolean} ignore true = 穿透（点到的是下面的桌面）；false = 桌宠可交互
@@ -47,6 +193,35 @@ contextBridge.exposeInMainWorld('petAPI', {
    */
   getBounds() {
     return ipcRenderer.invoke('pet:get-bounds');
+  },
+
+  // ---------------------------------------------------------------------------
+  // P0-3：多显示器
+  // ---------------------------------------------------------------------------
+
+  /**
+   * 拖到屏幕边缘时请求「跟到相邻的那块屏」。
+   * 有没有邻屏由主进程判断（显示器拓扑只有系统知道），失败就返回 ok:false，
+   * 渲染进程把球夹在边上即可，不需要重试。
+   * @param {'left'|'right'|'up'|'down'} direction
+   * @returns {Promise<{ok: boolean, direction?: string, width?: number, height?: number, reason?: string}>}
+   */
+  handoffDisplay(direction) {
+    return ipcRenderer.invoke('pet:handoff-display', String(direction || ''));
+  },
+
+  /**
+   * 窗口换屏 / 分辨率变化后的新可用区域。
+   * 渲染进程收到后要更新 state.bounds 并把球夹回可视区。
+   * @param {(info: {width: number, height: number, displayId: number|string}) => void} handler
+   * @returns {() => void} 取消订阅
+   */
+  onAreaChanged(handler) {
+    const listener = (_event, info) => {
+      if (typeof handler === 'function') handler(info);
+    };
+    ipcRenderer.on('pet:area-changed', listener);
+    return () => ipcRenderer.removeListener('pet:area-changed', listener);
   },
 
   /**

@@ -29,6 +29,8 @@
     />
     <title>Prompt Pet</title>
     <link rel="stylesheet" href="style.css" />
+    <!-- P0-2：引导与悬停提示。必须排在 style.css 之后（同优先级时后者胜出）。 -->
+    <link rel="stylesheet" href="onboarding.css" />
   </head>
 
   <body>
@@ -79,6 +81,27 @@
         </div>
       </div>
     </div>
+
+    <!--
+      P0-2：首启引导（3 步）+ 悬停提示
+      · 首次启动、还没走过引导时出现：告诉新人「点我 / 右键 / 填饭卡」；
+      · 走完或点「跳过」后写入 pet_onboarded，之后不再出现；
+      · #pet-hint 是悬停 800ms 出现的「点我」小标签，纯展示、不参与命中检测。
+      两者都跟着球走，位置由 renderer.js 的 positionGuide / positionPetHint 维护。
+    -->
+    <div id="pet-guide" class="pet-guide" role="dialog" aria-modal="false" aria-hidden="true">
+      <div class="pet-guide-card">
+        <p id="pet-guide-text" class="pet-guide-text"></p>
+        <div class="pet-guide-foot">
+          <span id="pet-guide-dots" class="pet-guide-dots" aria-hidden="true"></span>
+          <button id="pet-guide-skip" class="pet-guide-btn is-ghost" type="button">跳过</button>
+          <button id="pet-guide-next" class="pet-guide-btn" type="button">下一步</button>
+        </div>
+      </div>
+      <span class="pet-guide-arrow" aria-hidden="true"></span>
+    </div>
+
+    <div id="pet-hint" class="pet-hint" aria-hidden="true">点我</div>
 
     <!--
       Phase 2：气泡对话框 / Phase 3：同一个气泡里装多个「视图」
@@ -268,6 +291,18 @@
               <button id="quick-wallet" class="quick-action" type="button" data-action="wallet">
                 👛 余额
               </button>
+              <!--
+                那封信：彩蛋只给一次，但看过的信必须还能再读。
+                点开直接开信纸窗口，不走对话 —— 用户点它就是要「再读一遍」，
+                不需要她再问一次「要看吗」。
+
+                ⚠️ 默认 hidden：只有真的触发过彩蛋（pet_letter_seen 已写）才显示。
+                没触发过的人不知道有这封信，入口本身就是剧透。
+                显示逻辑在 renderer.js 的 syncQuickLetter()。
+              -->
+              <button id="quick-letter" class="quick-action" type="button" data-action="letter" hidden>
+                ✉️ 那封信
+              </button>
             </div>
           </div>
 
@@ -383,8 +418,9 @@
 
               <!--
                 type="password"：用系统统一的圆点遮罩，明文不进截图、不被旁人一眼看到。
-                ⚠️ 这里只是「视觉遮挡」，localStorage 里仍是明文 —— 本机自己的 key，
-                   这个取舍写进了 DECISIONS.md（D7）。
+                P0-4 起磁盘上也不再是明文：Key 存 userData/secret.bin，
+                由主进程用 safeStorage 加密（macOS 钥匙串 / Windows DPAPI），
+                见 DECISIONS D24。
               -->
               <input
                 id="key-input"
@@ -399,7 +435,7 @@
               <!-- 提示语一行：左边是状态（renderer.js 写入），右边是低调的「清除」文字按钮。
                    清除 key 属于低频且有破坏性的操作，所以不做成独立按钮，只留一条文字链。 -->
               <p class="settings-note settings-note--row">
-                <span id="key-status" class="key-status">还没有饭卡，先填一个才能聊天～</span>
+                <span id="key-status" class="key-status">还没填饭卡：能聊，但只有几句本地台词</span>
                 <button id="key-clear" class="settings-link" type="button" title="清除已保存的 Key">
                   清除
                 </button>
@@ -530,6 +566,27 @@
               </div>
             </div>
           </section>
+
+          <!-- ---------- 区块五：换台机器（P0-4） ----------
+               导出的是「她记得你的事」：聊天记录、好感、心情、画像、待办。
+               刻意不含 API Key —— 密钥跟着机器走，不该跟着文件到处传。 -->
+          <section class="settings-card" aria-labelledby="settings-persona-title">
+            <div class="settings-card-head">
+              <h3 id="settings-persona-title" class="settings-card-title">换台机器</h3>
+              <span class="settings-card-meta">人格存档</span>
+            </div>
+
+            <p class="settings-note">
+              导出她记得你的事：聊天记录、好感、心情、画像。不含 API Key。
+            </p>
+
+            <div class="settings-row settings-row--buttons">
+              <button id="persona-export" class="settings-btn" type="button">导出人格</button>
+              <button id="persona-import" class="settings-btn" type="button">导入人格</button>
+            </div>
+
+            <p id="persona-status" class="settings-note key-status"></p>
+          </section>
           </div>
 
           <!-- ---------- 底部：唯一的全局主按钮 ---------- -->
@@ -601,6 +658,47 @@
             </button>
           </div>
 
+        </div>
+
+        <!--
+          ================= 视图 G：今天的小结 =================
+          数字全部是当天真实的累计（聊天句数 / 好感涨跌 / 猜拳战绩 / 待办完成），
+          她的评语留了一个空槽（#summary-comment），等作者给定稿再填。
+          为什么不放在设置里：小结是「她递给你的一张纸」，不是一项配置。
+        -->
+        <div id="view-summary" class="bubble-view summary" hidden>
+          <div class="summary-head">
+            <span id="summary-date" class="summary-date"></span>
+            <button
+              id="summary-close"
+              class="summary-close"
+              type="button"
+              title="收起来（Esc）"
+              aria-label="收起今天的小结"
+            >
+              ✕
+            </button>
+          </div>
+
+          <ul id="summary-rows" class="summary-rows" role="list"></ul>
+
+          <!--
+            工作台一栏：今天动过的会话 / 工作区。
+            数据走主进程（pet-daily:hall），异步填；取不到就整块不显示 ——
+            这一栏是补充说明，不该让小结因为读不到工作台缓存而开天窗。
+          -->
+          <div id="summary-hall" class="summary-hall" hidden>
+            <div class="summary-hall-head">
+              <span class="summary-label">工作台</span>
+              <span id="summary-hall-value" class="summary-value"></span>
+            </div>
+            <ul id="summary-hall-list" class="summary-hall-list" role="list"></ul>
+          </div>
+
+          <!-- 作者文案槽位：内容为空时整块不显示 -->
+          <p id="summary-comment" class="summary-comment" hidden></p>
+
+          <p class="summary-foot">—— 今天就是这样。她记着呢。</p>
         </div>
 
         <!--
@@ -843,6 +941,10 @@
       <span id="hall-chip-text" class="hall-chip-text">工作台 · 专注 25:00</span>
     </div>
 
+    <!-- P0-1：离线台词库。必须排在 renderer.js 前面 —— 它在启动时就要用。 -->
+    <script src="offline-persona.js"></script>
+    <!-- 每日小结的数据层：纯函数，无 DOM，单测里直接 require -->
+    <script src="daily-summary.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

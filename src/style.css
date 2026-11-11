@@ -872,6 +872,9 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 
 .quick-more-panel {
   display: flex;
+  /* 抽屉里的功能只会越加越多（Phase 3.36 起就是），必须允许换行。
+     不换行时四个胶囊会各自压成一条缝，文字全变成「专注 …」。 */
+  flex-wrap: wrap;
   gap: 6px;
   width: 100%;
   padding: 6px;
@@ -883,8 +886,16 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   display: none;
 }
 
-/* 抽屉里的三颗胶囊：白底浮在浅灰槽上，和折叠时的「其他」按钮区分开 */
+/* 抽屉里的胶囊：白底浮在浅灰槽上，和折叠时的「其他」按钮区分开。
+   两列排布 —— 四个按钮横排时每个只有 ~70px，中文两字加 emoji 就截断了。 */
+/* hidden 的胶囊必须真的不占位：.quick-action 上有 flex 声明，
+   UA 的 [hidden]{display:none} 会被作者样式盖掉，所以要显式写一条。 */
+.quick-more-panel .quick-action[hidden] {
+  display: none;
+}
+
 .quick-more-panel .quick-action {
+  flex: 1 1 calc(50% - 3px);
   background: #fff;
   border-color: rgba(31, 36, 48, 0.06);
   box-shadow: 0 1px 2px rgba(31, 36, 48, 0.05);
@@ -2678,6 +2689,36 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   border-color: rgba(217, 83, 79, 0.55);
 }
 
+/* P0-4：导出 / 导入人格。次要动作，用描边按钮，不抢「保存设置」的重心。 */
+.settings-row--buttons {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.settings-btn:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-hover);
+}
+
+.settings-btn[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .settings-danger:active {
   transform: scale(0.985);
 }
@@ -3693,4 +3734,212 @@ body[data-mood="excited"] .pet-core::before {
   76% {
     scale: 0.99;
   }
+}
+
+/* =============================================================================
+   每日小结（#view-summary）+ 消息里的选项按钮（.msg-choices）
+   -----------------------------------------------------------------------------
+   小结是一张「递过来的纸」，所以刻意不像设置页那样一排排表单：
+   左侧是名词、右侧是数字，中间留一条点线，读起来像账单而不是表格。
+   ============================================================================= */
+
+.summary {
+  gap: 12px;
+  padding-bottom: 2px;
+}
+
+.summary-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.summary-date {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.summary-close:hover {
+  background: rgba(31, 36, 48, 0.06);
+  color: var(--ink);
+}
+
+.summary-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.summary-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 2px;
+  border-bottom: 1px dashed rgba(31, 36, 48, 0.08);
+}
+
+.summary-row:last-child {
+  border-bottom: 0;
+}
+
+.summary-label {
+  flex: none;
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  color: var(--ink-2);
+}
+
+.summary-value {
+  margin-left: auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* 好感涨 / 跌只在数字上着色，标签保持中性 —— 整行变红会像报错 */
+.summary-row[data-tone='up'] .summary-value {
+  color: #2f9e6b;
+}
+
+.summary-row[data-tone='down'] .summary-value {
+  color: #d0555a;
+}
+
+.summary-row[data-tone='mute'] .summary-value {
+  color: var(--ink-2);
+}
+
+/* 作者文案槽位：现在留空不显示；填字之后就是她的一段话 */
+.summary-comment {
+  margin: 2px 0 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+/* ---------- 小结里的「工作台」一栏 ----------
+   和上面的账单行同一条视觉语言（左名词右数字），但明细更轻：
+   字号小一号、加一条竖线做层级 —— 让人一眼看出「这是上面那行的明细」，
+   而不是又一张并列的账单。 */
+.summary-hall {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.summary-hall-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 2px 3px;
+}
+
+.summary-hall-list {
+  list-style: none;
+  margin: 0 0 0 3px;
+  /* 竖线画在「列表」上而不是每一行上：行与行之间有 1px 缝，
+     画在行上就会变成一截一截的虚线，看起来像折断的表格框。 */
+  padding: 0 0 2px 9px;
+  border-left: 1px solid rgba(31, 36, 48, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.summary-hall-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 2px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.summary-hall-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-hall-time {
+  flex: none;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+.summary-hall-more {
+  opacity: 0.6;
+  font-size: 11px;
+}
+
+.summary-foot {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  text-align: right;
+  opacity: 0.85;
+}
+
+/* ---------- 消息里的选项按钮（彩蛋递信 / 小结邀请） ---------- */
+.msg-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.msg-choice {
+  padding: 5px 12px;
+  border: 1px solid rgba(77, 107, 254, 0.28);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--brand);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.msg-choice:hover {
+  background: var(--brand-soft);
+  border-color: rgba(77, 107, 254, 0.5);
+}
+
+.msg-choice:active {
+  transform: scale(0.97);
+}
+
+.msg-choice:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }

@@ -2090,3 +2090,240 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
   CRF 18，无音轨。未修改的帧相对原片 PSNR 41—42dB，只有重编码损失。
 - 验证：修复后重跑差分 OCR，15—27 帧全部 `NO_TEXT`（对照帧同样 `NO_TEXT`，排除误报）；
   在工作台里把播放头停到 0.72/0.82/0.92/1.02 秒分别截图，左上角干净。
+
+---
+
+## 2026-11-10 · P0 产品化四条（P0-1 / P0-2 / P0-3 / P0-4）
+
+> 依据：`PRODUCT_REVIEW.md` §5 与 `ROADMAP.md` §1。P0-0（角色与素材）按约定暂停，本次不碰。
+
+### P0-1 离线人格兜底（`src/offline-persona.js` + `renderer.js`）
+
+- **台词与逻辑分离**：66 句台词按 7 个桶组织（morning / noon / afternoon / evening / night /
+  moodLow / moodHigh / food / tired / work / praise / insult / hello / thanks / fallback / first），
+  每桶 ≥4 句。挑选顺序是「意图关键词 → 明显情绪 → 时段 → 兜底」，最近说过的 14 条不重复。
+  角色定稿后只替换 `TABLE`，`renderer.js` 一行不用改（`DECISIONS` D31）。
+- **入口改造**：`onSend()` 在没 Key 时不再甩「先买饭卡」，而是走 `runOfflineReply()`；
+  请求失败（断网 / 超时 / 5xx）同样降级到本地台词 + 状态栏提示；
+  401/403 仍先给红字（那是「钥匙拿错了」，必须让人知道），再补一句台词。
+- **边界**（D23）：离线对话**不写 `chat_history`**，只累计 `pet_offline_turns` 与最近台词 id，
+  避免下一轮接 AI 时模型以为自己说过这些台词。情绪与好感照常结算。
+- 设置页文案同步：`还没填饭卡：能聊，但只有几句本地台词；填了就能好好回答。`
+- 验收：`npm test` 新增 `test/offline-persona.test.js`（11 条，含「3 轮不重复」硬判据）。
+
+### P0-2 首启引导 + 悬停提示（`index.html` / `onboarding.css` / `renderer.js`）
+
+- 新增 `#pet-guide`（3 步卡片）与 `#pet-hint`（悬停 800ms 的「点我」）。
+  两者都跟着球走（位置写入口仍是 `applyTransform`，与 `pomo-chip` 同一套做法）。
+- 样式单独放 `onboarding.css`（`style.css` 已 3700 行，不想再往里塞一次性 UI）。
+- 引导卡是可交互区域（`isPointInteractive` 认它），否则「下一步」会点到桌面；
+  卡片与球之间那条 12px 的缝也算可交互，避免鼠标移过去时闪一下穿透。
+- 完成 / 跳过 / Esc 都会写 `pet_onboarded=1`，之后不再出现。
+- 引导期间不显示「点我」（`showPetHint` 内部判断 `state.guideOpen`）。
+- 验收（CDP 实测）：全新 userData 启动 3 秒后 `is-on`、step=0；
+  三次「下一步」文案依次为「我是你的桌面搭档…→ 想翻钱包、改设置、看待办…→ 想让我答得聪明点…」；
+  结束后 `pet_onboarded=1`；球心派发 `mousemove` 后 950ms `#pet-hint.is-on`。
+
+### P0-3 多显示器 + 位置记忆（`main.js` / `preload.js` / `renderer.js`）
+
+- 主进程：`pickInitialDisplay()` 按「存档 displayId → 存档几何位置最近的屏 → 主屏」选屏；
+  `window.json` 存 `displayId + workArea`；`applyDisplay()` 统一负责铺窗 + 通知渲染进程。
+- 热插拔：`screen` 的 `display-added / display-removed / display-metrics-changed` 都走
+  `syncWindowToDisplays()` —— 窗口和当前屏对不上就重新铺，绝不留在屏外。
+- 拖拽换屏：球被推出窗口边缘 28px 后，渲染进程发 `pet:handoff-display`；
+  主进程用 `getDisplayNearestPoint` 判断有没有邻屏。坐标换算的关键是
+  **换屏后把 `press.offsetX/offsetY` 改写成新屏坐标系下说得通的值**（右换屏 → offset=0，
+  左换屏 → offset≈球宽），否则球会弹到别处。两次换屏之间 600ms 冷却。
+- 托盘新增「移到鼠标所在显示器」：触控板拖不到边、副屏在上下方时用。
+- 两个 `getPrimaryDisplay()` 都清掉了：`pet:get-bounds` 的兜底改成「鼠标所在屏」。
+- 验收：单屏环境下 `handoffDisplay('right')` 返回 `{ok:false, reason:'no-neighbor'}`，
+  球停在边上不跳；`window.json` 正确写入 `displayId=1 / workArea`。
+  ⚠️ **真实双屏拖拽、拔屏回退本机无法验证**，已写进 `ROADMAP` 的待验项。
+
+### P0-4 状态迁移 + Key 加密 + 导出/导入（`src/state-store.js` / `main.js` / `preload.js` / `renderer.js`）
+
+- 新模块 `src/state-store.js`：同步读（preload 启动时一次性 `sendSync` 读进内存）、
+  攒 120ms 合并写、墓碑（删掉的键不会被 localStorage 的旧值复活）、
+  `snapshot/replaceAll` 给导出导入用。不 require electron，所以能在 `node:test` 里直接测。
+- 主进程：`pet-state:read`（同步）/`pet-state:write`（200ms 合并 + `.tmp → rename` 原子写 + 0600）；
+  `userData/state.json` 的键结构是 `{ version, data, removed, updatedAt }`。
+- 渲染进程：`localStorage.` 全部替换为 `store.`（60 余处），`hasLocalStorage()` 保留原名
+  但语义改成「有没有可持久化的 store」，避免牵动几十个调用点。
+- Key：`userData/secret.bin`，主进程用 `safeStorage.encryptString` 加密（0600）。
+  `readKey()` 先读加密区，读到旧明文就**顺手加密迁走并删除明文**；
+  `state.json` 的迁移明确排除 `deepseek_api_key`。
+- 设置页新增「换台机器」卡片：导出 / 导入人格（`chat_history / favor / pet_mood /
+  pet_last_seen / pet_episodes / pet_profile / pet_todos / 深度 / 语音 / 剪贴板吐槽`）；
+  不含 API Key；导入前二次确认，成功后整页 reload（逐项热更新等于把 init 再写一遍）。
+- 验收（CDP 实测）：
+  - `state.json` 落盘内容正确（`pet_onboarded / pet_offline_* / favor / pet_mood`）；
+  - 删掉 `state.json` 重启 → `migrated=2, writeCount=1, dirty=false`，数据从 localStorage 迁回；
+  - 写入明文 `deepseek_api_key` 后 reload → localStorage 明文为 `null`，
+    `secret.get()` 返回原值，状态栏显示打码 Key，`secret.bin` 为二进制、权限 0600；
+  - `npm test` 新增 `test/state-store.test.js`（11 条：迁移、skipKeys、墓碑、合并写、
+    落盘失败重试、坏文件容错、导入覆盖）。
+- 已知取舍：`secret.bin` 在系统没有钥匙串能力时（少数 Linux 桌面）退化为 0600 明文文件，
+  并在终端打印警告 —— 不假装加密。
+
+### 总计
+
+- 新增文件：`src/offline-persona.js`、`src/state-store.js`、`src/onboarding.css`、
+  `test/offline-persona.test.js`、`test/state-store.test.js`。
+- `npm test`：112 → 134 条，全绿。
+- 自动化冒烟（独立 userData + CDP 远程调试）：不填 Key 连聊 3 轮、三步引导走完、
+  悬停提示出现、文件落盘与迁移、明文 Key 迁入加密区 —— 均有返回值记录在上文。
+- **尚未由人手动点过**（`AGENTS.md` §4.1 要求）：设置页「导出人格 / 导入人格」的系统对话框只有
+  「按钮存在且可点」这一级验证，真机弹窗与写盘路径待你亲手确认。
+
+---
+
+## 2026-11-10 · 每日小结 + 彩蛋「十连胜的那封信」
+
+> 需求：①做每日小结；②做隐藏彩蛋 —— 猜拳十连胜后，她在对话框里说有封信，
+> 用户确认后全屏弹出那张纸，先是上下三折的折叠态，点一下展开（要有纸纹和折痕）。
+> 正文先不写死，等作者给稿。
+
+### 一、每日小结
+
+- 新增 `src/daily-summary.js`（纯函数，无 DOM，可单测）：
+  `dayKey`（本地日期，不用 toISOString —— 东八区半夜会串天）、`rollDay`（跨天开新的一天并留下昨天）、
+  `bump`（白名单字段）、`markFavor`（起点只写一次）、`buildSummary`（整理成 rows）。
+- 渲染进程：`store` 里存 `pet_daily` / `pet_daily_prev`；挂点四处 ——
+  发消息（chats）、`nudgeFavor`（好感首末值）、猜拳结算（胜负平）、待办完成（todosDone）。
+- 新视图 `#view-summary`：日期 + 四条数字 + 她的评语槽位（现在是空的，`SUMMARY_COMMENT`）。
+  Esc 先回聊天、再按一次才收气泡（和设置页 / 牌桌同一个心智）。
+- 入口：托盘「今天的小结」；21 点之后**第一次打开气泡**时她主动问一句，一天一次。
+  不挂在发消息路径上 —— 否则她会抢在回答之前先问小结，顺序是反的。
+- 测试 `test/daily-summary.test.js` 11 条：本地日期、跨天、白名单、好感差值正负、
+  空的一天、时长格式。其中「59 秒不该显示成 1 分钟」这条一开始没过（用了 round），改成 floor 后通过。
+
+### 二、彩蛋：十连胜的那封信
+
+- 触发：猜拳**玩家连胜 10 局**。连胜存在 `pet_game_streak`，输或平立即归零。
+- **可达性修正**：真随机下十连胜 ≈ 1/59049（`DECISIONS` D30 算过的账）。
+  所以从第 7 连胜起她让棋 —— `chooseFishHand()` 直接出被玩家克的那一手。
+  实测：连胜预设为 6 后再打一拳，`game-moves` 显示「你出了[石头]，本小姐出了[剪刀]」，
+  判定 `win`。看完信之后立刻恢复真随机。
+- 第 10 局结束后 1.1 秒（让判定和那句不服气先站住），她收牌、切回聊天页：
+  「……停。」→「十把。你赢了十把。……制作者留了封信给我……要看吗？」
+  两个按钮：**给我看** / **先放着**（`appendChoice()` 新增，点完即销毁按钮）。
+- 「给我看」→ 主进程开新窗口 `letter.html`：
+  - 铺在**桌宠所在那块屏**的整块 bounds（不是鼠标屏、不是 workArea）；
+  - **不加 alwaysOnTop('screen-saver')**（D30 点名的坑），改为打开期间 `mainWindow.hide()`，
+    关掉再 `show()` —— 纸在最上面，但不会盖住系统弹窗；
+  - 失败可退出：Esc / 点纸 / 点空白三条路都走 `letter:close`。
+- 纸：`letter.css` 纯 CSS ——
+  - 三折用 `rotateX(±180deg)` 绕折痕翻过去，折叠态只看见中折（一折高）；
+  - 纸纤维是内联 SVG `feTurbulence` 噪点 + 两组错位的 repeaing-linear-gradient，没有图片素材；
+  - 折痕 `.crease` 住在中折内部并被 `overflow:hidden` 裁切（第一版画在纸外，
+    折叠态会在纸上方露出一条灰带 —— 像贴图，不像纸）；
+  - 上下两折各自补上折痕的另一半（贴着自己边的 inset 阴影），展开后是一条完整的折痕；
+  - 折叠态下缘压一枚蜡封，展开时淡出。
+- 内容：`src/letter-content.js` 三段（抬头 / 正文 / 落款）。**现在是占位草稿**，
+  作者原文到位后整块替换，其余文件不用动。
+- 关闭后：`pet_letter_seen=1`，她补两句（「……看完了？」「他写的东西，你别太当真。」），
+  之后这个彩蛋不再触发（`pet_game_streak` 继续记，但邀请只发一次）。
+
+### 三、验证
+
+- `npm test`：134 → **145 条全绿**。
+- 实机（独立 userData + CDP）走完整条链：
+  十连胜 → 递信（按钮可见、消息区自动滚到底）→ 点「给我看」→ 信纸折叠 → 点击 → 展开 → Esc →
+  `pet_letter_seen=1` 且她说了后两句话 → 打开今日小结，数字为「10 胜 · 好感 +30」。
+  截图在 `outputs/easter-egg-demo/`（01 递信 / 02 折叠 / 03 展开 / 04 看完 / 05 小结）。
+- 修掉的两个 bug：
+  1. 选项按钮加在 `appendMessage` 已经滚到底之后，所以落在可视区下面 ——
+     「她问了却没给按钮」。补一次 `scrollTop = scrollHeight`。
+  2. 信件窗口一开，桌宠窗口失焦、气泡自动收起，导致「看完了」两句话被说进一个关着的对话框。
+     改成关闭时若气泡是收起的就先 `openBubble()`。
+- 已知未做：纸不能存成本地文件；没有「她缩小淡出」的转场；双屏下的信纸位置只按桌宠那块屏，未实测。
+
+---
+
+## 2026-11-10 · 每日小结 + 彩蛋（第二轮，按用户反馈）
+
+### 改了什么
+
+| # | 要求 | 落地 |
+|---|---|---|
+| 1 | 小结加「工作台」一栏 | 新增 `src/hall/daylog.js`（纯函数）+ `main.js` 的 `pet-daily:hall` + 小结卡片里的工作台区块 |
+| 2 | 小结每日零点自动刷新 | `renderer.js` 的 `scheduleDailyRollover()` / `rollDailyAtMidnight()` |
+| 3 | 信纸背景改成桌面模糊 | `main.js` 窗口 `vibrancy: 'under-window'` + `letter.css` 透明底 + 淡雾 |
+| 4 | 折叠后朝外的是纸背 | `letter.html` 中折拆成正/背两块面，`letter.css` 的 `.mid-flip` 翻面 |
+| 5 | 台词不许「加戏」，她不知道信的内容 | `maybeTriggerLetter()` / `handleLetterClosed()` 全部重写那几句 |
+| 6 | 触发即不可再触发 + 「其他」里可重读 | `pet_letter_seen` 提前到递信时写；`#quick-letter` → `runQuickAction('letter')` |
+| 7 | 引导只在第一次打开时弹 | `maybeStartOnboarding()` 在决定弹出时就写 `pet_onboarded` |
+
+### 顺带修的
+
+- 三折展开后有两条横向明暗断层（每折各跑一遍整张纸的渐变）→ 纸纹抽成 `--paper-fx`，
+  删掉全局渐变，明暗交给每折自己的底色；
+- 折痕 34px 太宽 → 20px；
+- 提示语原来钉在 `3vh`，正好被 Dock 盖住（等于不存在）→ `max(96px, 10vh)`；
+- 「其他」抽屉四个按钮横排时会挤成「专注 …」→ 允许换行 + 两列；
+- `buildSummary` 的星期跟着 `ts` 而不是 `day.date`，跨零点瞬间会出现「11-09 · 周二」。
+
+### 怎么验的
+
+独立 `--user-data-dir=/tmp/pp-v3` + CDP，真实数据（`~/.dsh` 里今天的 41 个会话）：
+
+- 信纸：`openLetter` → 折叠态截图（纸背空白、蜡封压在折痕上）→ 点击 → `folded=false` 展开截图；
+  `screencapture` 全屏截图确认背景是**桌面模糊**（不是暗幕），提示语在 Dock 之上可见。
+- 彩蛋：清 `pet_letter_seen` → `maybeTriggerLetter(10)` 返回 `true` 且当场写入 `seen=1` →
+  再调一次返回 `false`；气泡里出现「喏，给你的。我没拆。」+「拆开看 / 先放着」。
+- 看完：展开 → 关闭 → 她说「别看我。里面写了什么，我一点都不知道。」，气泡自动重开。
+- 小结：`getDailyHall()` 返回 41 个会话 / 1 个工作区；卡片渲染出三条明细 + 「还有 39 个会话」。
+- 跨零点：伪造 `pet_daily` 为 11-09 并 `renderDailySummary()`（显示 11-09 / 5 行）→
+  `rollDailyAtMidnight()` → 显示 11-10 / 1 行，`pet_daily_prev` 已写入。
+- 引导：第二次启动 `store.getItem('pet_onboarded') === '1'`、`state.guideOpen === false`。
+- `npm test`：**152 pass / 0 fail**（145 + `daylog` 7 条）。
+
+### 仍未做
+
+- 纸存成本地文件；双屏下信纸位置（本机单屏）。
+- 「其他 → 那封信」目前对所有用户可见（不管看过没看过）。用户要求的是「再次弹出」，
+  所以没有按 `pet_letter_seen` 隐藏；如果希望「没触发过的人看不到这个入口」，加一行判断即可。
+
+---
+
+## 2026-11-11 · 信纸背景与入口可见性（按用户给的参考图）
+
+### 改了什么
+
+| 要求 | 落地 |
+|---|---|
+| 背景模糊程度照「工作台指南」那张图 | `vibrancy` 换 `fullscreen-ui`；暗度改由 CSS 承担（均匀 0.72 + 边缘暗角）；去掉会造成亮环的单层径向渐变 |
+| 没触发过彩蛋的人看不到「那封信」 | 按钮默认 `hidden`，新增 `syncQuickLetter()` 按 `pet_letter_seen` 显示 |
+
+### 过程中查清的两件事
+
+1. **vibrancy 只给 blur，不给 tint。** 用不同 α 的暗雾叠同一张壁纸，测出的亮度严格等于
+   「壁纸 × (1−α)」，`hud` 和 `fullscreen-ui` 两种材质结果完全一样 ——
+   说明系统材质自带的深浅没有参与合成。所以换材质档位压不暗，暗度只能写在 CSS 里。
+2. **「信纸窗口会自己关掉」不是 bug。** 之前记的那个怪现象，这次在 `letter:close` 的 IPC
+   入口打印了 `unfolded` 和页面标题，抓到 `key:Escape/Escape/27/trusted` ——
+   `isTrusted: true`，是真实的键盘事件。是我调试时不断弹窗，用户自己按 Esc 关的。
+   （临时加的 400ms「展开后不许马上关」守卫已按此结论撤掉，不留无用的复杂度。）
+
+### 顺带修的（都是从截图里看出来的）
+
+- **纸没有投影**：`.letter::after` 的 `z-index:-1` 逃到了 `.stage` 背景之后。
+  给 `.letter` 加 `isolation: isolate` 把它关回内部，深色底上的纸才有「压在上面」的感觉。
+- **纸周围一圈亮环**：`radial-gradient` 写成了「中心浅、四周深」，纸正落在中心，
+  于是形成紧贴纸边的一圈光晕。改成均匀层 + 独立边缘暗角。
+- **展开后三折像三张纸**：折痕的亮边在展开态成了发光裂缝，上下两折贴缝一侧的 inset 阴影
+  又各压了一道沟，两边一叠就是硬缝。展开态压到 `opacity .32`、收掉亮边、
+  去掉贴缝侧的阴影，只保留左右竖边。
+- **「Esc 收好」压在纸上**：展开后纸是三折高度，底边已经到屏幕下沿附近，
+  提示语留在原位就印在纸上。展开态单独下移到 `bottom: max(18px, 2.4vh)`。
+
+### 怎么验的
+
+- `npm test`：152 pass / 0 fail（无新增用例，纯样式与显示开关）。
+- 独立实例（`/tmp/pp-v4` + `--inspect`），全屏 `screencapture` 逐版对比背景亮度：
+  `under-window 0.30` → luma 149；`hud 0.34` → 140；`fullscreen-ui 0.50` → 110；
+  最终 `fullscreen-ui 0.72` → **68**（参考图约 20，那是工作台本身是深色的缘故）。
+- 折叠态 / 展开态各截一张全屏图（`outputs/easter-egg-demo/01`、`02`）。
+- 入口显隐：`store.setItem('pet_letter_seen','0')` → `quick-letter.hidden === true`，
+  抽屉里只剩 0 个多余空位；置回 `'1'` → 恢复显示。
+- 抽屉布局实测无截断：四个胶囊 `scrollWidth === clientWidth === 126`。

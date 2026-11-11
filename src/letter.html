@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
+    />
+    <title>一封没署名的信</title>
+    <link rel="stylesheet" href="letter.css" />
+  </head>
+  <body>
+    <!--
+      彩蛋信件的全屏舞台。
+      三层：背景暗幕 → 纸（三折，3D 翻转）→ 提示与操作。
+
+      为什么是独立窗口而不是气泡里的一个视图：
+      它要盖住整个屏幕、要独占一次点击（点哪都算「展开」），
+      这两件事放在 380×380 的透明气泡窗口里做不到。
+    -->
+    <main class="stage" id="stage">
+      <div class="grain" aria-hidden="true"></div>
+
+      <div class="letter-wrap">
+        <!-- 信件本体：data-folded="true|false" 由 letter.js 切换，CSS 只认这个属性 -->
+        <div
+          class="letter"
+          id="letter"
+          data-folded="true"
+          role="button"
+          tabindex="0"
+          aria-label="制作者的信，点击展开"
+        >
+          <div class="paper" id="paper">
+            <!-- 三折按「上 / 中 / 下」排列；上下两折的 transform-origin 落在折痕上 -->
+            <section class="fold fold--top" id="fold-top" aria-hidden="false"></section>
+
+            <!--
+              中折是唯一「不动位置、只翻面」的一折：
+              折叠时朝外的是纸背（.mid-face--back），展开时翻回正面（--front）。
+              这正是真实的折信方式 —— 正面朝内折，外面看见的永远是纸背。
+              所以折叠状态下**不可能**看到任何正文，正文只在展开后出现。
+            -->
+            <section class="fold fold--mid" id="fold-mid">
+              <div class="mid-flip" id="mid-flip">
+                <div class="mid-face mid-face--front" id="fold-body"></div>
+                <div class="mid-face mid-face--back" id="fold-back" aria-hidden="true"></div>
+              </div>
+            </section>
+
+            <section class="fold fold--bot" id="fold-bot"></section>
+
+            <!--
+              折痕单独住一层（不参与 3D）：折痕要同时出现在折叠态和展开态，
+              而中折会翻面，把它塞进 mid-flip 里会跟着一起翻过去。
+            -->
+            <div class="crease-wrap" id="crease-wrap" aria-hidden="true">
+              <div class="crease crease--a"></div>
+              <div class="crease crease--b"></div>
+            </div>
+
+            <!-- 折叠状态下贴在正面的蜡封；展开时淡出 -->
+            <div class="seal" id="seal" aria-hidden="true">
+              <span class="seal-mark">P</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="hint" id="hint">点一下展开</p>
+      </div>
+    </main>
+
+    <script src="letter-content.js"></script>
+    <script src="letter.js"></script>
+  </body>
+</html>

@@ -1,0 +1,589 @@
+/* =============================================================================
+   Prompt Pet - 彩蛋信件窗口（全屏）
+   -----------------------------------------------------------------------------
+   几何约定（改数值前先读这一段，否则三折会错位）：
+     · .letter 的高度 = 一折的高度（--fold-h）。折叠状态下可见的就是这一折；
+     · .fold--top 贴在它上方（bottom: 100%），绕「自己的下边」转 180° 后
+       正好落回 .letter 的位置 —— 这就是「折下来」的那一折；
+     · .fold--bot 同理（top: 100%，绕「自己的上边」转 -180°）；
+     · 所以折叠 / 展开只是把两个 rotateX 归零，容器尺寸**始终不变**，
+       布局不抖，也不需要给 height 加过渡（height 过渡必然掉帧）。
+   折痕（.crease）固定在容器坐标系里 0 / 100% 两条线上：
+     折叠时它们是「折下来的边缘」，展开时它们是「纸上的旧折痕」—— 同一元素，两种语义。
+   ============================================================================= */
+
+:root {
+  /* 一折的高度 / 整张纸的宽度：跟着窗口走，
+     小屏上不至于把展开后的纸顶出屏幕（867 高的屏上展开后约 700px）。 */
+  --fold-h: clamp(210px, 27vh, 290px);
+  --sheet-w: clamp(430px, 34vw, 560px);
+  --paper-1: #fbf5e9;
+  --paper-2: #f2e6d2;
+  --paper-3: #e7d7bd;
+  --ink: #241c12;
+  --ink-soft: #5c4f3e;
+  --seam: rgba(120, 92, 56, 0.22);
+  --ease: cubic-bezier(0.22, 0.9, 0.2, 1);
+
+  /* 纸纹只写一份：三折和「纸背」都引用它。
+     两份复制粘贴的纸纹，改一处忘一处就会出现一块颜色不一样的纸。
+
+     ⚠️ 这里**不放**「整张纸从上到下的渐变」。三折是三个独立盒子，
+     每折各跑一遍全程渐变，展开后就会出现两条横向的明暗断层 ——
+     看起来像三张纸摞着，而不是一张纸折过。
+     纸的明暗改由每折自己的底色承担（见 .fold--top / --mid / --bot），
+     这样三折接缝处只有一点点色差，正好是折痕该在的地方。 */
+  --paper-fx:
+    /* 1. 纸纤维：两个方向、不同间距的细线 */
+    repeating-linear-gradient(
+      90deg,
+      rgba(122, 94, 58, 0.028) 0 1px,
+      rgba(255, 255, 255, 0) 1px 4px,
+      rgba(122, 94, 58, 0.016) 4px 5px,
+      rgba(255, 255, 255, 0) 5px 11px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(122, 94, 58, 0.02) 0 1px,
+      rgba(255, 255, 255, 0) 1px 6px
+    ),
+    /* 2. 极淡的顶部受光。这里必须是「弱且短」的：
+         每折各跑一次，光一强，展开后就是三条横向亮带 ——
+         像三张纸叠在一起，而不是一张纸折过。 */
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 18%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  /* 透明 + 窗口 vibrancy：信纸下面是用户自己的桌面，被糊成一片柔光。
+     这里**不要**给不透明底色，否则模糊就白做了。 */
+  background: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+/* ---------- 舞台：桌面模糊之上压一层很淡的雾 ---------- */
+.stage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 目标观感：桌面被糊成「看得出是桌面，但认不出任何东西」的暗色块。
+     分工是死的：
+       - **模糊**只能靠窗口的 vibrancy（CSS 的 backdrop-filter 在透明窗口上
+         采不到窗口后面的内容，写了也是空的）；
+       - **暗度**必须靠这一层。macOS 上 vibrancy 只给了我们 blur，
+         材质自带的 tint 在 transparent 窗口里没有生效（实测：背景亮度
+         等于「壁纸 × (1−α)」，说明只有这层在起作用）。所以不能指望
+         换材质档位来压暗，只能在这里给足。
+     数值：中心 0.70 / 边缘 0.80。浅色壁纸压到深灰（~65/255），
+     深色壁纸压到接近黑 —— 两种都还是「看得见桌面在动」，
+     但已经没有余力去辨认上面的字或图标了（这就是参考图的观感）。
+     如果哪天系统 tint 生效导致更黑，把这三个数一起降 ~0.1 即可。 */
+  /* 两层：先铺一层**均匀**的深雾，再单独在远处加暗角。
+     ⚠️ 不要用「中心浅、四周深」的单层径向渐变 —— 纸正好落在中心，
+     那圈渐变会变成紧贴纸边的一圈亮环，在深色底上看着像纸在发光。 */
+  background:
+    radial-gradient(150% 130% at 50% 50%, rgba(0, 0, 0, 0) 42%, rgba(0, 0, 0, 0.26) 100%),
+    rgba(7, 6, 11, 0.72);
+  cursor: pointer;
+}
+
+/* 桌面模糊上的一层细噪点：纯色背景在大屏上会显出「塑料感」 */
+.grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.16;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='0.35'/></svg>");
+  mix-blend-mode: soft-light;
+}
+
+.letter-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+}
+
+/* ---------- 信纸容器 ---------- */
+.letter {
+  position: relative;
+  width: var(--sheet-w);
+  height: var(--fold-h);
+  /* 让 ::after 的 z-index:-1 只在 .letter 内部生效（垫在纸下面），
+     不然它会一路逃到 .stage 的背景之后 —— 投影就完全看不见了，
+     深色背景上的纸会像一张贴纸贴上去。 */
+  isolation: isolate;
+  perspective: 2200px;
+  perspective-origin: 50% 50%;
+  outline: none;
+  transition: transform 0.6s var(--ease);
+}
+
+/* 纸在桌面上的投影：展开时会变大，靠过渡跟着走 */
+.letter::after {
+  content: "";
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 40%;
+  height: 55%;
+  border-radius: 50%;
+  background: radial-gradient(50% 50% at 50% 50%, rgba(0, 0, 0, 0.72), transparent 72%);
+  filter: blur(18px);
+  transform: translateY(26px);
+  transition: all 0.9s var(--ease);
+  pointer-events: none;
+  z-index: -1;
+}
+
+.letter[data-folded="false"]::after {
+  left: -2%;
+  right: -2%;
+  top: 10%;
+  height: 80%;
+  transform: translateY(40px);
+  opacity: 0.9;
+}
+
+.paper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+
+/* ---------- 三折 ---------- */
+.fold {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  padding: 30px 44px;
+  transform-style: preserve-3d;
+  backface-visibility: hidden; /* 折下去的那一面不该透出正文 */
+  -webkit-backface-visibility: hidden;
+
+  color: var(--ink);
+  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "STSong", Georgia, serif;
+  font-size: 15px;
+  line-height: 1.95;
+  letter-spacing: 0.015em;
+
+  /* 纸的基础色：上暖下冷（自然光从上方来） */
+  background-color: var(--paper-1);
+  background-image: var(--paper-fx);
+
+  /* 三折共用同一条左右边缘：整张纸的竖边是连续的，
+     只有这样展开后才像「一张纸折过」，而不是「三张卡片摞起来」。 */
+  box-shadow:
+    inset 5px 0 10px -8px rgba(120, 92, 56, 0.45),
+    inset -5px 0 10px -8px rgba(120, 92, 56, 0.45);
+}
+
+/* 纸面颗粒（与背景噪点同源，但更淡、只为了让纯色不平） */
+.fold::before,
+.mid-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.32;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><filter id='p'><feTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='90' height='90' filter='url(%23p)' opacity='0.28'/></svg>");
+  mix-blend-mode: multiply;
+}
+
+/* 最上 / 最下两折：只有贴着折痕的那条边压了阴影 —— 纸上真实的样子 */
+.fold--top {
+  bottom: 100%;
+  /* 抬头的纸稍亮（受光最多的一段） */
+  background-color: #fcf6ea;
+  transform-origin: 50% 100%;
+  transform: rotateX(180deg) translateZ(0.6px);
+  transition: transform 1.05s var(--ease);
+  /* 上面那折：纸的上缘 + 底边（贴折痕）的阴影。
+     折叠时它被翻过去看不见，所以这些阴影只服务于展开后的整张纸。 */
+  box-shadow:
+    inset 5px 0 10px -8px rgba(120, 92, 56, 0.45),
+    inset -5px 0 10px -8px rgba(120, 92, 56, 0.45),
+    inset 0 26px 30px -24px rgba(120, 92, 56, 0.55),
+    inset 0 -16px 22px -18px rgba(96, 70, 40, 0.55);
+}
+
+/* 中折：位置固定，只负责「翻面」。
+   ⚠️ 容器本身不带纸纹 / 内边距 / 阴影 —— 那些都在 .mid-face 上，
+   因为「正面」和「纸背」是两块不同的面，容器只提供一个 3D 位置。 */
+.fold--mid {
+  top: 0;
+  transform-style: preserve-3d;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* 折叠时朝外的是纸背：rotateY(180deg) 把正面转到看不见的那一侧。
+   展开时转回 0 —— 这就是「把折好的纸摊开、字的一面朝上」的动作。 */
+.mid-flip {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateY(180deg);
+  transition: transform 1.05s var(--ease);
+}
+
+.letter[data-folded="false"] .mid-flip {
+  transform: rotateY(0deg);
+}
+
+/* 两个面共用纸的物理属性；区别只在「有没有字」和「受光多少」 */
+.mid-face {
+  position: absolute;
+  inset: 0;
+  /* 折叠时这一折的上沿就是折痕，正文要让开它，不然第一行贴着纸边 */
+  padding: 40px 44px 30px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+
+  background-color: #faf3e4;
+  background-image: var(--paper-fx);
+  /* 三折共用同一条左右边缘：整张纸的竖边是连续的，
+     只有这样展开后才像「一张纸折过」，而不是「三张卡片摞起来」。 */
+  box-shadow:
+    inset 5px 0 10px -8px rgba(120, 92, 56, 0.45),
+    inset -5px 0 10px -8px rgba(120, 92, 56, 0.45);
+}
+
+/* 纸背：没有字，只有纸。
+   · 比正面白一档 —— 真实的纸也是被摸过的那面更深；
+   · 纤维更清楚（正面被书写压过，背面反而是原浆）；
+   · 边缘带着「三层纸叠在一起」的厚度：这是折叠态唯一的立体线索。 */
+.mid-face--back {
+  transform: rotateY(180deg);
+  /* 纸背比正面更白：正面的纸被手摸过、被光晒过，背后那层还是原浆。
+     纤维要更淡 —— 密而深的竖纹会让纸背看起来像帆布。 */
+  /* 纸背不用 --paper-fx：那套纹路是给「有字的那面」写的，
+     横竖两层纤维叠在纯白纸背上会变成方格纸 —— 一眼就假。
+     背面只要一层极淡的竖向纤维，加一点顶部受光就够了。 */
+  background-color: #fcf8ee;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(122, 94, 58, 0.013) 0 1px,
+      rgba(255, 255, 255, 0) 1px 7px,
+      rgba(122, 94, 58, 0.008) 7px 8px,
+      rgba(255, 255, 255, 0) 8px 17px
+    ),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 16%);
+  box-shadow:
+    inset 5px 0 10px -8px rgba(120, 92, 56, 0.4),
+    inset -5px 0 10px -8px rgba(120, 92, 56, 0.4),
+    /* 纸边：外面 1px 暗线（折过去的侧面）→ 2px 亮线（切口）→ 淡影 */
+    inset 0 1px 0 rgba(110, 84, 50, 0.45),
+    inset 0 3px 0 rgba(255, 255, 255, 0.6),
+    inset 0 4px 7px -2px rgba(120, 92, 56, 0.4),
+    inset 0 -1px 0 rgba(110, 84, 50, 0.35),
+    inset 0 -3px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -5px 9px -3px rgba(96, 70, 40, 0.45);
+}
+
+/* 折痕单独住一层：中折会翻面，折痕不能跟着翻 ——
+   它在折叠态是「折下来的边缘」，在展开态是「纸上的旧折痕」，两种语义都在纸面上。
+   这一层负责裁切：折叠状态下纸外什么都没有，一条悬在纸外的灰带会立刻
+   把「纸」变成「贴图」。 */
+.crease-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.fold--bot {
+  top: 100%;
+  /* 落款那段纸稍沉（离光最远，也最常被手压着） */
+  background-color: #f7eedc;
+  transform-origin: 50% 0%;
+  transform: rotateX(-180deg) translateZ(0.6px);
+  transition: transform 1.05s var(--ease) 0.06s;
+  /* 下面那折：纸的下缘 + 顶边（贴折痕）的阴影 */
+  box-shadow:
+    inset 5px 0 10px -8px rgba(120, 92, 56, 0.45),
+    inset -5px 0 10px -8px rgba(120, 92, 56, 0.45),
+    inset 0 -24px 30px -22px rgba(120, 92, 56, 0.55),
+    inset 0 16px 22px -18px rgba(96, 70, 40, 0.55);
+}
+
+/* 展开：两折归零。延迟错开 60ms，看起来才是「先掀上面、再放下下面」 */
+.letter[data-folded="false"] .fold--top {
+  transform: rotateX(0deg) translateZ(0.6px);
+}
+
+.letter[data-folded="false"] .fold--bot {
+  transform: rotateX(0deg) translateZ(0.6px);
+}
+
+/* ---------- 折痕 ---------- */
+.crease {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 20px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0.95;
+  transition: opacity 0.5s var(--ease);
+  /* 折痕不是一条线，是「一段」：暗在上、亮在下，中间一条几乎看不见的硬边。
+     上下对称的淡影才是纸被压过之后的真实样子。 */
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(120, 92, 56, 0) 0%,
+      rgba(120, 92, 56, 0.1) 34%,
+      rgba(96, 70, 40, 0.3) 49%,
+      rgba(255, 255, 255, 0.6) 51.5%,
+      rgba(255, 255, 255, 0) 68%,
+      rgba(120, 92, 56, 0) 100%
+    );
+}
+
+/* 折痕上沿的一道亮边：折叠状态下它看起来就是「那层纸的厚度」，
+   展开后是同一条折痕受光的一面。两种语义共用一条线。 */
+.crease::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 9px;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0));
+  mix-blend-mode: soft-light;
+}
+
+/* 展开之后，折痕的语义变了：
+   折叠态它是「折下来的纸边缘」，有厚度、有受光的亮边；
+   展开态它只是「这道纸被压过」，再留亮边就会变成一条发光裂缝，
+   三折看起来像三张纸叠着。所以这里把亮部收掉、整体压淡。 */
+.letter[data-folded="false"] .crease {
+  opacity: 0.32;
+}
+
+/* 展开后三折是**同一张纸**，接缝两侧不该各自压一层影：
+   上折的下沿 + 下折的上沿各自来一道 inset 影，中间立刻变成一条沟，
+   三折看着就像三张卡片摞着。这里只保留左右两条竖边的阴影
+   （那才是整张纸共用的边），横缝交给折痕那一层去表达。 */
+.letter[data-folded="false"] .fold--top,
+.letter[data-folded="false"] .fold--bot {
+  box-shadow:
+    inset 5px 0 10px -8px rgba(120, 92, 56, 0.45),
+    inset -5px 0 10px -8px rgba(120, 92, 56, 0.45);
+}
+.letter[data-folded="false"] .crease::before {
+  opacity: 0.35;
+}
+.letter[data-folded="false"] .crease::after {
+  opacity: 0;
+}
+
+/* 折痕两侧各压一道极淡的亮线，纸才有「被折过、纤维断过」的硬边 */
+.crease::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.45);
+  transform: translateY(-0.5px);
+}
+
+.crease--a {
+  top: 0;
+  transform: translateY(-50%);
+}
+
+.crease--b {
+  top: 100%;
+  transform: translateY(-50%);
+}
+
+/* ---------- 蜡封（只在折叠时出现） ---------- */
+.seal {
+  position: absolute;
+  /* 压在「下折痕」上：像真的把三折纸用蜡封住，而不是盖在字上 */
+  left: 50%;
+  top: 100%;
+  width: 56px;
+  height: 56px;
+  /* 下折痕在底边内侧约 10px 处：蜡封的中心要落在折痕上，
+     -28 只是把 56px 的圆回正，再往上 10px 才是「压住那道折」 */
+  margin: -38px 0 0 -28px;
+  border-radius: 50%;
+  /* 折痕层是 z-index 5：蜡封得在它上面，不然会被压出一道线
+     （蜡封本来就是压住折痕的那一下）。translateZ 把它抬离纸面一点，
+     在 preserve-3d 的 .paper 里比单纯 z-index 可靠。 */
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 232, 226, 0.85);
+  font-family: "Songti SC", Georgia, serif;
+  font-size: 18px;
+  letter-spacing: 0;
+  text-indent: 2px;
+
+  background:
+    radial-gradient(circle at 34% 28%, rgba(255, 176, 160, 0.9) 0%, rgba(198, 54, 44, 0.95) 42%, rgba(126, 24, 20, 0.98) 100%);
+  box-shadow:
+    0 8px 18px rgba(70, 12, 8, 0.45),
+    inset 0 -3px 8px rgba(70, 12, 8, 0.55),
+    inset 0 3px 6px rgba(255, 190, 175, 0.45);
+  transform: translateZ(2px) rotate(-6deg);
+  transition: opacity 0.35s ease, transform 0.6s var(--ease);
+}
+
+/* 蜡封边缘的不规则：用一层很淡的斑点盖住正圆感 */
+.seal::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(60% 60% at 50% 50%, rgba(150, 34, 26, 0.55), transparent 72%);
+  filter: blur(2px);
+  z-index: -1;
+}
+
+.letter[data-folded="false"] .seal {
+  opacity: 0;
+  transform: translateZ(2px) rotate(-30deg) scale(0.6);
+  pointer-events: none;
+}
+
+/* ---------- 正文排版 ---------- */
+.fold p {
+  margin: 0 0 10px;
+  text-align: justify;
+  text-justify: inter-ideograph;
+}
+
+/* 抬头：留白多一点，字重稍微重一点 */
+.fold--top p:first-child {
+  font-size: 16px;
+  letter-spacing: 0.05em;
+  margin-bottom: 14px;
+}
+
+/* 抬头的上方留空，让第一折看起来像信的开头而不是表格 */
+.fold--top {
+  padding-top: 34px;
+}
+
+/* 落款面板：正文照常从折痕下方排起，落款沉到底部 ——
+   这样展开后既没有一大块空白，也不会把「谢谢你陪她」挤到纸边上 */
+.fold--bot {
+  display: flex;
+  flex-direction: column;
+  padding-top: 28px;
+}
+
+.sig {
+  margin-top: auto;
+  padding-top: 8px;
+  text-align: right;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.sig-date {
+  margin-top: 2px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--ink-soft);
+  opacity: 0.8;
+}
+
+.ps {
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  opacity: 0.9;
+}
+
+/* ---------- 提示语 ---------- */
+.hint {
+  /* 展开后纸会往下长，提示语必须钉在屏幕底部，否则会被纸盖住 */
+  position: fixed;
+  left: 0;
+  right: 0;
+  /* Dock 会盖在全屏窗口之上：原来 3vh 正好落在 Dock 里，提示语等于不存在。
+     抬高到 Dock 上沿之上，同时离纸也不远。 */
+  bottom: max(96px, 10vh);
+  margin: 0;
+  text-align: center;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 12.5px;
+  letter-spacing: 0.14em;
+  /* 背景现在是「桌面的模糊」，可能是亮壁纸也可能是深色桌面 ——
+     所以提示语不再假设底色：一枚半透明胶囊 + 深字，在两种底色上都读得清。 */
+  display: inline-block;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(255, 252, 246, 0.62);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 6px 18px rgba(30, 20, 10, 0.14);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: rgba(52, 42, 32, 0.78);
+  white-space: nowrap;
+  transition: opacity 0.4s ease;
+  animation: hint-breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes hint-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+/* 展开后提示改成「Esc 收好」，呼吸动画停掉（不需要再催了）。
+   位置也往下让：纸这时是三折的高度，底边已经压到屏幕下沿附近，
+   提示再留在原来那条线上就会印在纸上。 */
+.letter[data-folded="false"] ~ .hint {
+  animation: none;
+  opacity: 0.42;
+  bottom: max(18px, 2.4vh);
+}
+
+/* ---------- 无障碍 / 降级 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .fold--top,
+  .fold--bot,
+  .letter::after,
+  .seal {
+    transition-duration: 0.01ms !important;
+  }
+  .hint {
+    animation: none;
+  }
+}
+
+/* 键盘焦点：给一个不破坏纸感的细描边 */
+.letter:focus-visible {
+  filter: drop-shadow(0 0 10px rgba(255, 240, 210, 0.35));
+}
