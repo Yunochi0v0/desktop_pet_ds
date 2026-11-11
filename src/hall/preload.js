@@ -271,6 +271,15 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:usage');
   },
 
+  // 独立小窗口：用量 / 通知 / 招式库
+  openPanel(name, ctx) {
+    return ipcRenderer.invoke('hall:open-panel', String(name || ''), ctx || {});
+  },
+
+  closePanel(name) {
+    return ipcRenderer.invoke('hall:close-panel', String(name || ''));
+  },
+
   copyText(text) {
     return ipcRenderer.invoke('hall:copy-text', { text: String(text || '') });
   },
@@ -389,6 +398,13 @@ contextBridge.exposeInMainWorld('hallAPI', {
     const fn = (_event, payload) => listener(payload);
     ipcRenderer.on('hall:notice', fn);
     return () => ipcRenderer.removeListener('hall:notice', fn);
+  },
+
+  /** 通知被全部读过（比如打开了通知窗口），大厅把红点灭掉 */
+  onNoticesRead(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:notices-read-state', fn);
+    return () => ipcRenderer.removeListener('hall:notices-read-state', fn);
   },
 
   /** 专注模式状态变化 */

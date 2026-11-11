@@ -2470,3 +2470,30 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - 实测（macOS，CDP 驱动工作台）：三个浮层分别打开截图，均完整无切口；
   抽屉打开时屏幕仍显示 DSH；`npm test` 166 pass。
 - Windows 待真机确认。
+
+## 2026-11-11 · 0.2.5：用量 / 通知 / 招式库改成独立小窗口
+
+- 现象：打开这三处页面时，DSH 里正在跑的对话会中断；
+  `hall-notices.json` 里堆了一批「DSH 页面崩溃，正在重连…」。
+- 根因：DSH 是 `WebContentsView`，原生图层永远压在 HTML 之上。旧实现用
+  `setBounds({0,0,0,0})` 表达"隐藏"，而 Chromium 会因此停掉那块合成 surface，
+  页面里正在走的请求/对话就被掐断——不是崩溃，是我们自己把它藏没了。
+- 改：
+  - 新增 `src/hall/panels.js` + `src/hall/panel/`：用量、通知、招式库各自是
+    独立 `BrowserWindow`（`parent`=工作台、无边框、透明、不可移动、
+    `skipTaskbar`、三者互斥）。系统层级天然盖在原生视图上，不用动视图。
+  - `main.js`：`applyDshBounds` 里的隐藏改成 `detachDshView()` /
+    `attachDshView()`（`removeChildView` / `addChildView`），视图只是离开窗口，
+    `webContents` 照常跑，对话不中断。
+  - 新增 `hall:open-panel` / `hall:close-panel` / `hall:panel-close`；
+    工作台 `resize`/`move` 时 `repositionAll`，`closed` 时 `closeAll`。
+  - 招式库取消"打开时笔记本屏幕上移"，改为从屏幕下方抽出：横向对齐
+    **笔记本屏幕区域**（`dsh-slot` 的 x/width，不是整个工作台——左边还有
+    笔记本栏），底边贴工作台底边，顶边 = 屏幕区域顶部 + 屏高 × 56%。
+- 实测（macOS，CDP 驱动）：工作台 contentBounds `1360×803`，招式库弹窗
+  实际 `{x:713, y:436, w:715, h:434}`，左右边与 DSH 屏幕对齐；内容区
+  `scrollHeight 1537 / clientHeight 386` 可正常滚动；反复开关后
+  `hall-notices.json` 无新增崩溃（最后一条停在 22:24，本轮操作 22:47—22:48）；
+  关闭后 DSH 视图完整恢复；`npm test` 166 pass。
+- 待 Windows 真机确认：透明 + `parent` 子窗口 + `skipTaskbar` 的表现
+  （Windows 上 `roundedCorners` 与透明窗口阴影无效，视觉会略糙，功能不受影响）。

@@ -39,23 +39,22 @@ let autoStart = true;
 // -----------------------------------------------------------------------------
 let raf = null;
 
+// 顶栏按钮在窗口里的位置，主进程据此把弹窗贴到按钮下面
+function anchorRect(id) {
+  const el = document.getElementById(id);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.top, width: r.width, height: r.height };
+}
+
 function sendBounds() {
   if (!window.hallAPI) return;
   const r = slot.getBoundingClientRect();
-  let height = r.height;
-  // 招式库是贴着屏幕下沿往下展开的。窗口矮的时候它会顶到屏幕，
-  // 而视图是原生的，压在抽屉上会把抽屉切掉一块 —— 所以把视图裁到抽屉上沿。
-  // 不整个隐藏：屏幕里还看得见 DSH，不至于打开抽屉就一片黑。
-  const sheet = document.getElementById('plays');
-  if (sheet && !sheet.hidden) {
-    const sheetTop = sheet.getBoundingClientRect().top;
-    height = Math.max(0, Math.min(height, sheetTop - 4 - r.top));
-  }
   window.hallAPI.setDshBounds({
     x: r.left,
     y: r.top,
     width: r.width,
-    height,
+    height: r.height,
   });
 }
 
@@ -399,40 +398,6 @@ function restoreDsh() {
   if (dshSuppressCount <= 0) return;
   dshSuppressCount -= 1;
   if (dshSuppressCount === 0) setDshVisible(true);
-}
-
-// -----------------------------------------------------------------------------
-// 浮层与 DSH 视图的互斥
-// HTML 永远画不到原生 WebContentsView 上面：用量卡 / 通知卡 / 招式库只要跟屏幕
-// 有一块重叠，那一块就会被视图切掉。这里统一盯 [hidden]，谁开谁把视图收起来，
-// 全关掉再放回去 —— 不依赖每个浮层自己记得调用。
-// -----------------------------------------------------------------------------
-const overlayEls = [];
-let overlayHidden = false;
-let overlaySyncQueued = false;
-
-function trackOverlay(el) {
-  if (!el) return;
-  overlayEls.push(el);
-  new MutationObserver(queueOverlaySync).observe(el, {
-    attributes: true,
-    attributeFilter: ['hidden'],
-  });
-}
-
-function queueOverlaySync() {
-  // 点通知会同时关掉用量卡：两条记录挤在同一帧里，合并一次再判断，
-  // 否则视图会先亮一下再被收起。
-  if (overlaySyncQueued) return;
-  overlaySyncQueued = true;
-  requestAnimationFrame(() => {
-    overlaySyncQueued = false;
-    const anyOpen = overlayEls.some((el) => !el.hidden);
-    if (anyOpen === overlayHidden) return;
-    overlayHidden = anyOpen;
-    if (anyOpen) suppressDsh();
-    else restoreDsh();
-  });
 }
 
 let onboardDshSuppressed = false;
@@ -2307,7 +2272,6 @@ $('dnd-end')?.addEventListener('change', (e) => saveDnd({ end: e.target.value, o
 // -----------------------------------------------------------------------------
 const NOTICE_KIND_LABEL = { done: '答完', break: '休息', error: '异常', memory: '记忆', focus: '专注' };
 const noticePop = $('notice-pop');
-trackOverlay(noticePop);
 const noticeList = $('notice-list');
 const noticeEmpty = $('notice-empty');
 const noticeDot = $('notice-dot');
@@ -2365,14 +2329,8 @@ async function refreshNotices(markRead = false) {
 
 $('btn-notices')?.addEventListener('click', async (e) => {
   e.stopPropagation();
-  if (!noticePop) return;
-  const open = noticePop.hidden;
-  noticePop.hidden = !open;
-  if (open) {
-    const up = $('usage-pop');
-    if (up) up.hidden = true;
-    await refreshNotices(true);
-  }
+  if (!window.hallAPI || !window.hallAPI.openPanel) return;
+  await window.hallAPI.openPanel('notices', { anchor: anchorRect('btn-notices') });
 });
 
 $('btn-notice-clear')?.addEventListener('click', async () => {
@@ -2388,6 +2346,13 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('#notice-pop') || e.target.closest('#btn-notices')) return;
   noticePop.hidden = true;
 });
+
+if (window.hallAPI && window.hallAPI.onNoticesRead) {
+  window.hallAPI.onNoticesRead(() => {
+    noticesUnread = 0;
+    renderNoticeDot();
+  });
+}
 
 if (window.hallAPI && window.hallAPI.onNotice) {
   window.hallAPI.onNotice((item) => {
@@ -2785,7 +2750,6 @@ function wsBoardText(w) {
 // 本地用量
 // -----------------------------------------------------------------------------
 const usagePop = $('usage-pop');
-trackOverlay(usagePop);
 let usageData = null;
 
 function fmtTokens(value) {
@@ -2883,14 +2847,8 @@ async function refreshUsage() {
 
 $('btn-usage')?.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (!usagePop) return;
-  const open = usagePop.hidden;
-  usagePop.hidden = !open;
-  if (open) {
-    const np = $('notice-pop');
-    if (np) np.hidden = true;
-    refreshUsage();
-  }
+  if (!window.hallAPI || !window.hallAPI.openPanel) return;
+  window.hallAPI.openPanel('usage', { anchor: anchorRect('btn-usage') });
 });
 
 $('btn-usage-refresh')?.addEventListener('click', () => refreshUsage());
@@ -3128,7 +3086,7 @@ if (window.hallAPI && window.hallAPI.onHooksResult) {
 // 左边是按「卡在哪」分组的列表，右边推荐常驻：列表本身很长，推荐藏起来等于没有。
 // =============================================================================
 const playsEl = $('plays');
-// 招式库不挂 trackOverlay：它靠 sendBounds 裁剪视图让位，见 sendBounds 里的注释。
+// 招式库是独立窗口（见 hall/panels.js），不需要在这里做层级处理。
 const playsSub = $('plays-sub');
 const playsList = $('plays-list');
 const playsReco = $('plays-reco');
@@ -3154,21 +3112,6 @@ const PLAYS_SHEET_MIN = 120;
  * 为什么用 getBoundingClientRect 而不是 CSS 写死：笔记本是居中 + 按窗口缩放的，
  * 屏幕高度还会随窗口变。写死 left/top 在别的窗口尺寸下一定对不上。
  */
-function placePlaysSheet() {
-  if (!playsEl) return;
-  const lid = document.querySelector('.laptop .lid');
-  if (!lid) return;
-  const rect = lid.getBoundingClientRect();
-  if (rect.width < 80) return;
-
-  const top = Math.max(0, Math.round(rect.bottom) - 6);
-
-  playsEl.style.left = Math.round(rect.left) + 'px';
-  playsEl.style.width = Math.round(rect.width) + 'px';
-  playsEl.style.top = top + 'px';
-  playsEl.style.height = Math.max(PLAYS_SHEET_MIN, window.innerHeight - top) + 'px';
-  playsEl.style.bottom = 'auto';
-}
 
 function renderPlayList() {
   const all = window.HALL_PLAYS || [];
@@ -3223,49 +3166,27 @@ function resetReco() {
   playsReco.appendChild(idle);
 }
 
+// 招式库现在是一个贴着工作台底边滑出的独立窗口：
+// 笔记本不再上移，DSH 上半屏照常可见，也不会有原生视图压住抽屉。
 function openPlays() {
   if (!playsEl || playsOpen) return;
   playsOpen = true;
-  renderPlayList();
-  resetReco();
-  closePlayDetail();
-
-  // 笔记本整体上移贴顶，给抽屉腾地方；尺寸不变，屏幕比例还是原样。
-  // 类加在 .monitor-area 上：它的交叉轴对齐才决定屏幕位置
-  const area = document.querySelector('.monitor-area');
-  if (area) area.classList.add('is-plays');
-
-  playsEl.hidden = false;
-  // 等一帧让上移生效后再量屏幕底边。尺寸没变，ResizeObserver 不会触发，
-  // 必须手动把新位置告诉主进程，否则 DSH 视图会留在原来的位置错开
-  requestAnimationFrame(() => {
-    placePlaysSheet();
-    placePlaysSheet();
-    scheduleBounds();
-    requestAnimationFrame(() => playsEl.classList.add('is-open'));
-  });
-
-  setTimeout(() => btnPlaysClose && btnPlaysClose.focus(), 120);
+  if (window.hallAPI && window.hallAPI.openPanel) {
+    const r = slot ? slot.getBoundingClientRect() : null;
+    window.hallAPI.openPanel('plays', {
+      slot: r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    });
+  }
 }
 
 function closePlays() {
   if (!playsEl || !playsOpen) return;
   playsOpen = false;
-  playsEl.classList.remove('is-open');
-  closePlayDetail();
-  setTimeout(() => {
-    if (playsOpen) return;
-    playsEl.hidden = true;
-    const area = document.querySelector('.monitor-area');
-    if (area) area.classList.remove('is-plays');
-    scheduleBounds();
-  }, 300);
+  if (window.hallAPI && window.hallAPI.closePanel) {
+    window.hallAPI.closePanel('plays');
+  }
 }
-
-// 窗口尺寸变了，屏幕的位置也变；开着的时候跟着走
-window.addEventListener('resize', () => {
-  if (playsOpen) placePlaysSheet();
-});
 
 function togglePlays() {
   if (playsOpen) closePlays();

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+  <title>Prompt Pet</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <div class="card" id="card">
+    <header class="head">
+      <span class="eyebrow" id="eyebrow"></span>
+      <div class="head-actions" id="head-actions"></div>
+      <button class="close" id="btn-close" title="关闭（Esc）">✕</button>
+    </header>
+    <div class="body" id="body"></div>
+  </div>
+  <script src="../plays/catalog.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

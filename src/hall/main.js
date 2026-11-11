@@ -46,6 +46,7 @@ const stats = require('./stats');
 const migrate = require('./migrate');
 const focus = require('./focus');
 const notices = require('./notices');
+const panels = require('./panels');
 const personaPresets = require('./persona-presets');
 const lineDiff = require('./diff');
 const usage = require('./usage');
@@ -108,6 +109,7 @@ let dshMessage = '';
 let dshProc = null;
 let dshStarting = false;
 let dshViewHidden = false;
+let dshAttached = false;
 
 // 招式库的模型精排：请求 id → resolve。桌宠那边算完再回来。
 const recommendWaiters = new Map();
@@ -728,6 +730,7 @@ function ensureDshServer() {
 // -----------------------------------------------------------------------------
 function destroyDshView() {
   if (!dshView) return;
+  detachDshView();
   try {
     if (hallWindow && !hallWindow.isDestroyed()) {
       hallWindow.contentView.removeChildView(dshView);
@@ -741,19 +744,46 @@ function destroyDshView() {
     console.warn('[Hall] 关闭 DSH 视图失败：' + err.message);
   }
   dshView = null;
+  dshAttached = false;
+}
+
+function attachDshView() {
+  if (!dshView || dshAttached) return;
+  if (!hallWindow || hallWindow.isDestroyed()) return;
+  try {
+    hallWindow.contentView.addChildView(dshView);
+    dshAttached = true;
+  } catch (err) {
+    console.warn('[Hall] 挂载 DSH 视图失败：' + err.message);
+  }
+}
+
+function detachDshView() {
+  if (!dshView || !dshAttached) return;
+  if (!hallWindow || hallWindow.isDestroyed()) {
+    dshAttached = false;
+    return;
+  }
+  try {
+    hallWindow.contentView.removeChildView(dshView);
+  } catch (err) {
+    console.warn('[Hall] 卸载 DSH 视图失败：' + err.message);
+  }
+  dshAttached = false;
 }
 
 function applyDshBounds() {
   if (!dshView) return;
-  // 可见性也用 bounds 表达，不再调 setVisible：
-  // Windows 上 setVisible(false) → (true) 来回切几次之后，原生视图可能不再绘制，
-  // 表现就是「打开过一次设置，之后再也没见过 DSH 窗口」。置零对两个平台都可靠。
-  const rect =
-    dshViewHidden || !lastBounds
-      ? { x: 0, y: 0, width: 0, height: 0 }
-      : lastBounds;
+  // 隐藏不再用「置零 bounds」：零尺寸会让合成器停掉这块 surface，
+  // DSH 页面里正在跑的对话会像被掐断一样（用户看到的是「打开设置就终止了」）。
+  // 直接从窗口里挪走，webContents 还活着，再挂回来接上原样继续。
+  if (dshViewHidden || !lastBounds) {
+    detachDshView();
+    return;
+  }
+  attachDshView();
   try {
-    dshView.setBounds(rect);
+    dshView.setBounds(lastBounds);
   } catch (err) {
     console.warn('[Hall] 设置视图 bounds 失败：' + err.message);
   }
@@ -832,6 +862,7 @@ function createDshView() {
 
   if (hallWindow && !hallWindow.isDestroyed()) {
     hallWindow.contentView.addChildView(dshView);
+    dshAttached = true;
   }
   applyDshBounds();
   // 视图可能是窗口隐藏时创建的（那时 slot 还没量过），主动问前端要一次矩形
@@ -1653,9 +1684,14 @@ function createHallWindow() {
     // 延迟拉长到 120ms，避免和 renderer 的 rAF 抢同一帧。
     setTimeout(applyDshBounds, 120);
     schedulePersistBounds();
+    // 弹窗是相对工作台定位的，窗口一动就得跟着挪，否则会飘到别处
+    setTimeout(() => panels.repositionAll(hallWindow, { slot: lastBounds }), 60);
   });
 
-  hallWindow.on('move', () => schedulePersistBounds());
+  hallWindow.on('move', () => {
+    schedulePersistBounds();
+    panels.repositionAll(hallWindow, { slot: lastBounds });
+  });
 
   // 用 close 而不是 closed：closed 触发时窗口已经销毁，
   // getBounds() 拿不到东西，isDestroyed() 也是 true。
@@ -1672,6 +1708,7 @@ function createHallWindow() {
   });
 
   hallWindow.on('closed', () => {
+    panels.closeAll();
     clearTimeout(boundsSaveTimer);
     boundsSaveTimer = null;
 
@@ -2890,6 +2927,36 @@ function registerIpc() {
     } catch (err) {
       return { ok: false, message: err.message };
     }
+  });
+
+  // ---- 独立小窗口（用量 / 通知 / 招式库）----
+  // 走独立窗口而不是页面浮层：DSH 是原生视图，永远压在 HTML 上面，
+  // 页面浮层想盖住它就只能把视图藏掉，而藏视图会打断页面里正在跑的对话。
+  ipcMain.handle('hall:open-panel', async (_event, name, ctx) => {
+    if (!hallWindow || hallWindow.isDestroyed()) {
+      return { ok: false, message: '工作台没打开' };
+    }
+    const payload = Object.assign({ slot: lastBounds }, ctx || {});
+    const res = await panels.open(String(name || ''), hallWindow, payload);
+    if (res && res.ok && name === 'notices') {
+      // 打开通知窗口就算看过了，主窗口那边的红点要跟着灭
+      noticesData = notices.markAllRead(noticesData);
+      saveNoticesSoon();
+      if (hallWindow && !hallWindow.isDestroyed()) {
+        hallWindow.webContents.send('hall:notices-read-state', { unread: 0 });
+      }
+    }
+    return res;
+  });
+
+  ipcMain.on('hall:panel-close', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.close();
+  });
+
+  ipcMain.handle('hall:close-panel', (_event, name) => {
+    panels.close(String(name || ''));
+    return { ok: true };
   });
 
   ipcMain.handle('hall:get-state', () => ({ state, lastSubmitAt }));
