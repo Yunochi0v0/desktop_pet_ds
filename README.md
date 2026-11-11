@@ -39,9 +39,23 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 
 从 [Releases](https://github.com/Yunochi0v0/desktop_pet_ds/releases) 下载对应平台的安装包。
 
+### 系统要求
+
+| 平台 | 要求 |
+|---|---|
+| macOS | **13 或更高版本，Apple 芯片（M 系列）** |
+| Windows | Windows 10 或更高版本，x64（ARM 设备未测试） |
+
+**先确认一下机型，再下载。** 目前的 macOS 包只提供 `arm64` 构建：
+
+- Apple 芯片（M1 / M2 / M3 / M4）→ 可以正常用
+- Intel Mac → **跑不起来**（本项目不提供 x86_64 构建）
+
+Windows 包只有 `x64` 构建，ARM 版 Windows 未做测试。
+
 ### macOS（Apple Silicon）
 
-下载 `Prompt-Pet-0.1.1-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
+下载 `Prompt-Pet-0.2.0-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
 
 本版本**未做 Apple 公证**，首次打开会被 Gatekeeper 拦下：
 
@@ -53,14 +67,14 @@ Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
 
 两个文件任选其一：
 
-- `Prompt-Pet-0.1.1-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
-- `Prompt-Pet-0.1.1-portable-x64.exe`：免安装版，双击直接运行
+- `Prompt-Pet-0.2.0-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
+- `Prompt-Pet-0.2.0-portable-x64.exe`：免安装版，双击直接运行
 
 首次运行 Windows SmartScreen 可能提示「Windows 已保护你的电脑」（未做代码签名），点「更多信息」→「仍要运行」即可。
 
 启动后 **任务栏里没有图标、也不会弹窗口**——桌宠直接出现在屏幕角落，右下角托盘多一个图标（左键单击显示/隐藏，右键出菜单）。这是刻意设计，不是没启动。退出用托盘菜单或 `Ctrl+Alt+Q`。
 
-**工作台依赖本机已安装并登录过 `dsh`**；没装也能正常启动，只是工作台右侧为空。
+**工作台右侧需要一个会话后端（DSH）。** 没装也能正常启动：左边的时间、专注和陪伴统计照常工作，右侧会给出下载入口，装完点「我已安装，重试」即可接上，不用重启。
 
 <!-- 截图：聊天 -->
 <div align="center">
