@@ -39,6 +39,7 @@
       "category": "public.app-category.productivity",
       "icon": "build/icon.icns",
       "identity": null,
+      "artifactName": "Prompt-Pet-${version}-${arch}.${ext}",
       "extendInfo": {
         "LSUIElement": true,
         "NSHighResolutionCapable": true
