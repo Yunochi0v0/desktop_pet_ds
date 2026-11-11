@@ -1406,7 +1406,8 @@ body.settings-open .focus-hud { display: none; }
   width: min(330px, calc(100vw - 32px));
   max-height: min(56vh, 430px);
   display: flex; flex-direction: column;
-  z-index: 55;
+  /* 必须高过招式库（70）：它是底部抽屉，压上来会把卡片下半截切掉 */
+  z-index: 85;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(8, 13, 21, 0.95);
@@ -1575,7 +1576,7 @@ body.settings-open .focus-hud { display: none; }
   width: min(360px, calc(100vw - 32px));
   max-height: min(64vh, 540px);
   display: flex; flex-direction: column;
-  z-index: 55;
+  z-index: 85;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(8, 13, 21, 0.96);

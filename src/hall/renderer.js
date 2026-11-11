@@ -42,11 +42,20 @@ let raf = null;
 function sendBounds() {
   if (!window.hallAPI) return;
   const r = slot.getBoundingClientRect();
+  let height = r.height;
+  // 招式库是贴着屏幕下沿往下展开的。窗口矮的时候它会顶到屏幕，
+  // 而视图是原生的，压在抽屉上会把抽屉切掉一块 —— 所以把视图裁到抽屉上沿。
+  // 不整个隐藏：屏幕里还看得见 DSH，不至于打开抽屉就一片黑。
+  const sheet = document.getElementById('plays');
+  if (sheet && !sheet.hidden) {
+    const sheetTop = sheet.getBoundingClientRect().top;
+    height = Math.max(0, Math.min(height, sheetTop - 4 - r.top));
+  }
   window.hallAPI.setDshBounds({
     x: r.left,
     y: r.top,
     width: r.width,
-    height: r.height,
+    height,
   });
 }
 
@@ -390,6 +399,40 @@ function restoreDsh() {
   if (dshSuppressCount <= 0) return;
   dshSuppressCount -= 1;
   if (dshSuppressCount === 0) setDshVisible(true);
+}
+
+// -----------------------------------------------------------------------------
+// 浮层与 DSH 视图的互斥
+// HTML 永远画不到原生 WebContentsView 上面：用量卡 / 通知卡 / 招式库只要跟屏幕
+// 有一块重叠，那一块就会被视图切掉。这里统一盯 [hidden]，谁开谁把视图收起来，
+// 全关掉再放回去 —— 不依赖每个浮层自己记得调用。
+// -----------------------------------------------------------------------------
+const overlayEls = [];
+let overlayHidden = false;
+let overlaySyncQueued = false;
+
+function trackOverlay(el) {
+  if (!el) return;
+  overlayEls.push(el);
+  new MutationObserver(queueOverlaySync).observe(el, {
+    attributes: true,
+    attributeFilter: ['hidden'],
+  });
+}
+
+function queueOverlaySync() {
+  // 点通知会同时关掉用量卡：两条记录挤在同一帧里，合并一次再判断，
+  // 否则视图会先亮一下再被收起。
+  if (overlaySyncQueued) return;
+  overlaySyncQueued = true;
+  requestAnimationFrame(() => {
+    overlaySyncQueued = false;
+    const anyOpen = overlayEls.some((el) => !el.hidden);
+    if (anyOpen === overlayHidden) return;
+    overlayHidden = anyOpen;
+    if (anyOpen) suppressDsh();
+    else restoreDsh();
+  });
 }
 
 let onboardDshSuppressed = false;
@@ -2264,6 +2307,7 @@ $('dnd-end')?.addEventListener('change', (e) => saveDnd({ end: e.target.value, o
 // -----------------------------------------------------------------------------
 const NOTICE_KIND_LABEL = { done: '答完', break: '休息', error: '异常', memory: '记忆', focus: '专注' };
 const noticePop = $('notice-pop');
+trackOverlay(noticePop);
 const noticeList = $('notice-list');
 const noticeEmpty = $('notice-empty');
 const noticeDot = $('notice-dot');
@@ -2741,6 +2785,7 @@ function wsBoardText(w) {
 // 本地用量
 // -----------------------------------------------------------------------------
 const usagePop = $('usage-pop');
+trackOverlay(usagePop);
 let usageData = null;
 
 function fmtTokens(value) {
@@ -3083,6 +3128,7 @@ if (window.hallAPI && window.hallAPI.onHooksResult) {
 // 左边是按「卡在哪」分组的列表，右边推荐常驻：列表本身很长，推荐藏起来等于没有。
 // =============================================================================
 const playsEl = $('plays');
+// 招式库不挂 trackOverlay：它靠 sendBounds 裁剪视图让位，见 sendBounds 里的注释。
 const playsSub = $('plays-sub');
 const playsList = $('plays-list');
 const playsReco = $('plays-reco');

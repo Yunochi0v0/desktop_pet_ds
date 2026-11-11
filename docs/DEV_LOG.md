@@ -2454,3 +2454,19 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - 诊断「dsh 来源」未找到时补「已试 N 处」，下次报障可判断是没装还是找错。
 - 实测：`npm test` 166 pass；mac 上 `resolveDshBinary({})` 仍 `candidate` 命中
   `.app` 内 CLI（tried 1）。Windows 待用户真机确认。
+
+## 2026-11-11 · 0.2.4：三处遮挡
+
+- 现象：① 本地用量卡被横切一块；② 招式库抽屉下半截被压住；③ 通知卡底部被盖。
+- 根因：`WebContentsView` 是原生图层，永远在渲染层之上；原来只有设置/引导/
+  说明三个面板会 `suppressDsh()`，用量、通知、招式库都没有。
+- 改：
+  - 新增 `trackOverlay(el)`：用 MutationObserver 盯 `[hidden]`，自动
+    suppress/restore；同一帧里多次变化合并成一次判断，避免视图闪一下。
+    挂在 `#notice-pop`、`#usage-pop` 上。
+  - 招式库不走隐藏：`sendBounds()` 里按抽屉上沿裁剪视图高度，
+    屏幕保持可见，抽屉不再被压住。
+  - `.notice-pop` / `.usage-pop` z-index 55 → 85，高于抽屉的 70。
+- 实测（macOS，CDP 驱动工作台）：三个浮层分别打开截图，均完整无切口；
+  抽屉打开时屏幕仍显示 DSH；`npm test` 166 pass。
+- Windows 待真机确认。
