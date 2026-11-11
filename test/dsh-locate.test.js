@@ -122,6 +122,8 @@ test('Windows 候选位包含 npm 全局垫片与官方安装目录', () => {
 test('macOS 候选位包含 Homebrew 与用户级 bin', () => {
   const list = locate.expandCandidates('darwin', {}, '/Users/me');
   assert.ok(list.includes('/opt/homebrew/bin/dsh'));
-  assert.ok(list.includes('/Users/me/.local/bin/dsh'));
+  // 期望值也要用 path.join：在 Windows 上跑测试时 '/' 拼出来的是 '\\'，
+  // 直接写死 POSIX 字符串会红（这条在 CI 上真红过一次）。
+  assert.ok(list.includes(path.join('/Users/me', '.local', 'bin', 'dsh')));
   assert.ok(list.some((p) => p.includes('DeepSeek Harness.app')));
 });
