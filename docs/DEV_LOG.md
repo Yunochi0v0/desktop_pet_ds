@@ -2508,3 +2508,31 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 实测（CDP 驱动，macOS）：抽屉开着点顶栏问号 → 抽屉窗口消失、指南完整；抽屉开着点设置 →
 窗口消失、设置表单完整；设置开着按 ⌘J → 设置关闭、抽屉打开（`settingsHidden:true`）。
 `npm test` 166 pass。
+
+### 2026-11-11 补：快捷键文案按平台显示
+
+问题：指南、命令面板、顶栏按钮 title、桌宠输入框提示里全是 ⌘ ⌃ ⌥ ⇧，
+Windows 用户看不到 Ctrl / Alt，对着说明按不出来。
+
+改：
+
+- 新增 `src/shared/platform-keys.js`：`toPlatformKeys()` 把 mac 符号换成
+  `Ctrl+ / Alt+ / Shift+`（先处理「⌘/Ctrl」双写，避免变成 `Ctrl+Ctrl`），
+  `localizeShortcuts()` 遍历 DOM 文本节点和 `title` 属性做一次性替换。
+- 两个 preload 暴露 `platform`（读 `process.platform`，可用 `PET_FORCE_PLATFORM`
+  覆盖，只为调试）；两侧 renderer 据此决定是否替换。
+- 静态文案（指南表格、顶栏 title、桌宠窗口提示）在脚本末尾统一替换；
+  命令面板 hint、专注布局 toast、指南正文（从 md 渲染）在生成处替换。
+- 新增 5 条单测覆盖替换规则（含 `⌘/Ctrl` 边界）。
+
+实测：
+
+- `PET_FORCE_PLATFORM=win32` 起实例：指南显示 `Ctrl+J` / `Ctrl+,` / `Ctrl+Shift+F`，
+  顶栏 title 为「招式库（Ctrl+J）」，命令面板为 `Ctrl+1/2/3`、`Ctrl+R`、`Ctrl+Shift+F`，
+  桌宠输入框为「↩ 换行 · Ctrl+↵ 发送」；两个窗口遍历文本与 title，mac 符号残留 0。
+- 正常启动（darwin）：仍显示 `⌘J` / `⌘,` / `⌘⇧F`，未被误替换。
+- `npm test` 171 pass。
+
+注意：按键盘的功能本来就兼容两平台（`e.metaKey || e.ctrlKey`），这次只改显示。
+Windows 上 `Ctrl+Alt+P/H/Q` 是全局快捷键，个别输入法会占用 `Ctrl+Alt` 组合，
+真机若发现冲突再议。

@@ -2,6 +2,21 @@
 
 const $ = (id) => document.getElementById(id);
 
+// -----------------------------------------------------------------------------
+// 快捷键文案：macOS 用 ⌘ ⌥ ⌃ ⇧，Windows / Linux 用 Ctrl / Alt / Shift
+//
+// 规则本身在 src/shared/platform-keys.js（两个渲染进程和单测共用一份），
+// 这里只把"当前平台"固定下来，调用点保持 toPlatformKeys(...)。
+// -----------------------------------------------------------------------------
+const PLATFORM = (window.hallAPI && window.hallAPI.platform) || '';
+const IS_MAC = PLATFORM ? PLATFORM === 'darwin' : /mac/i.test(navigator.platform);
+const PlatformKeys = window.PlatformKeys || {
+  toPlatformKeys: (text) => String(text),
+  localizeShortcuts: () => {},
+};
+const toPlatformKeys = (text) => PlatformKeys.toPlatformKeys(text, IS_MAC);
+const localizeShortcuts = (root) => PlatformKeys.localizeShortcuts(root, IS_MAC);
+
 const slot = $('dsh-slot');
 const settings = $('settings');
 const settingsMsg = $('settings-msg');
@@ -1651,6 +1666,8 @@ async function openGuide() {
     const res = await window.hallAPI.guide();
     if (!res || !res.ok) throw new Error((res && res.message) || '打不开使用说明');
     guideBody.innerHTML = res.html;
+    // 文档里如果写了 ⌘ 之类，也换成当前平台的写法
+    localizeShortcuts(guideBody);
     guideBody.scrollTop = 0;
     // 焦点给正文，翻页键/方向键可以直接滚
     guideBody.focus({ preventScroll: true });
@@ -1773,7 +1790,7 @@ let focusLayout = false;
 function toggleFocusLayout() {
   focusLayout = !focusLayout;
   document.body.classList.toggle('focus-layout', focusLayout);
-  showToast(focusLayout ? '专注布局已开启，再按 ⌘⇧F 恢复。' : '已恢复完整布局。', 2600);
+  showToast(focusLayout ? toPlatformKeys('专注布局已开启，再按 ⌘⇧F 恢复。') : '已恢复完整布局。', 2600);
   setTimeout(sendBounds, 80);
 }
 
@@ -1865,7 +1882,7 @@ function renderCmdk(query) {
     if (cmd.hint) {
       const key = document.createElement('span');
       key.className = 'cmdk-key';
-      key.textContent = cmd.hint;
+      key.textContent = toPlatformKeys(cmd.hint);
       li.appendChild(key);
     }
     li.addEventListener('click', () => runCmdk(cmd));
@@ -3414,3 +3431,6 @@ if (playsEl) {
   const btnPlays = $('btn-plays');
   if (btnPlays) btnPlays.addEventListener('click', togglePlays);
 }
+
+// 静态文案里的 ⌘ 换成当前平台的写法（指南、顶栏 title 都在 document 里）
+localizeShortcuts(document.body);

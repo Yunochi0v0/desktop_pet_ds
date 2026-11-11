@@ -545,7 +545,17 @@ const SYSTEM_PROMPT = `你是 DeepSeek 鲸鱼娘，常驻在用户桌面的 Q �
 const BAD_KEY_MESSAGE = '这个饭卡（API key）用不了=（';
 
 /** 输入框下方那行小字（默认态） */
-const TAG_HINT = '↩ 换行 · ⌘/Ctrl+↵ 发送';
+// 快捷键文案按平台显示；规则在 src/shared/platform-keys.js，和单测共用
+const PET_PLATFORM = (window.petAPI && window.petAPI.platform) || '';
+const IS_MAC = PET_PLATFORM ? PET_PLATFORM === 'darwin' : /mac/i.test(navigator.platform);
+const PlatformKeys = window.PlatformKeys || {
+  toPlatformKeys: (text) => String(text),
+  localizeShortcuts: () => {},
+};
+const toPlatformKeys = (text) => PlatformKeys.toPlatformKeys(text, IS_MAC);
+const localizeShortcuts = (root) => PlatformKeys.localizeShortcuts(root, IS_MAC);
+
+const TAG_HINT = toPlatformKeys('↩ 换行 · ⌘/Ctrl+↵ 发送');
 
 // -----------------------------------------------------------------------------
 // Phase 3.5：思考深度 → 立绘差分
@@ -10403,3 +10413,6 @@ if (api && typeof api.onRecommend === 'function') {
     handleRecommendRequest(msg);
   });
 }
+
+// 静态文案里的 ⌘ ⌃⌥ 换成当前平台写法（桌宠桌面窗口的提示也在 document 里）
+localizeShortcuts(document.body);

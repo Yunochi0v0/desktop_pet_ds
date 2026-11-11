@@ -3,6 +3,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('hallAPI', {
+  /** 真实平台，渲染层据此决定快捷键显示 Ctrl/Alt 还是 ⌘/⌥ */
+  platform: process.env.PET_FORCE_PLATFORM || process.platform,
+
   /** 把显示器屏幕区域的矩形告诉主进程，用来放置 WebContentsView */
   setDshBounds(rect) {
     ipcRenderer.send('hall:set-dsh-bounds', rect);

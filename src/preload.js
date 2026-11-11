@@ -51,6 +51,9 @@ try {
 }
 
 contextBridge.exposeInMainWorld('petAPI', {
+  /** 真实平台，渲染层据此决定快捷键显示 Ctrl/Alt 还是 ⌘/⌥ */
+  platform: process.env.PET_FORCE_PLATFORM || process.platform,
+
   /**
    * P0-4：文件存储。语义与 localStorage 一致（getItem / setItem / removeItem），
    * 但数据落在 userData/state.json，清 Chromium 缓存不会丢。
