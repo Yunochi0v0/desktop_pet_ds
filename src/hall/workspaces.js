@@ -82,7 +82,10 @@ function encodeSegment(segment) {
 }
 
 function sessionKey(dir) {
-  const abs = path.resolve(dir).replace(/\/+$/, '') || '/';
+  // 只做字符串归一化，**不要** path.resolve：
+  //   resolve 是平台相关的，Windows 上会把 /Users/... 变成 C:\Users\...
+  //   同一个工作区在两台机器上就会算出两个不同的 key，会话数永远读成 0。
+  const abs = String(dir).replace(/\\/g, '/').replace(/\/+$/, '') || '/';
   const body = abs.replace(/^\/+/, '').split('/').map(encodeSegment).join('-');
   return `--${body}--`;
 }
