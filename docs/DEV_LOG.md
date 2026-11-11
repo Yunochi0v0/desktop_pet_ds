@@ -2435,6 +2435,8 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 
 **怎么验的**
 - `npm test` → 163 pass（新增 describeView 用例）
+- macOS 实测：启动后按 ⌃⌥H 打开工作台，笔记本屏幕里正常渲染 DSH 页面（截图确认）；
+  dsh 由 `candidate` 级找到（app 内置 CLI），无手填路径
 - Windows 端只有 CI 构建，真机待确认；若仍空，诊断「视图」一行会直接指出
   是「没有位置」「尺寸异常」还是「加载失败」——
   这一条是本次特意加的，下一次报障不必再猜
