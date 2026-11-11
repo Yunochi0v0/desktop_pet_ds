@@ -2536,3 +2536,30 @@ Windows 用户看不到 Ctrl / Alt，对着说明按不出来。
 注意：按键盘的功能本来就兼容两平台（`e.metaKey || e.ctrlKey`），这次只改显示。
 Windows 上 `Ctrl+Alt+P/H/Q` 是全局快捷键，个别输入法会占用 `Ctrl+Alt` 组合，
 真机若发现冲突再议。
+
+### 2026-11-11 0.2.5 出包
+
+内容：设置页白块修复 + 0.2.4 之后的三项改动（独立小窗口 / 招式库从下方抽出 /
+快捷键文案按平台显示）。
+
+设置白块：`fitSettingsHeight()` 原来只压视图（max-height 230～280px），气泡在放大态
+却是固定 86vh（745px），多出来的部分就是那块白底。现在视图 `flex: 1 1 auto` 撑满
+气泡，气泡高度统一交给 `reflowBubble()` 的 `--bubble-fit-h`。
+
+实测（macOS，本机）：
+
+- 放大态点齿轮进设置：inner 745.6 / 视图 683.6 / 滚动区 631，内容 684 → 无空档，
+  底部只差 padding（截图 `.deepworks/tmp/p-settings-fix-s.png`）。
+- 手动把 `--bubble-fit-h` 压到 352：inner 352 / 视图 290 / 滚动区 239，
+  设置区跟着气泡一起缩，不再留白。
+- 默认态（--bubble-h auto）同理，气泡被 `--bubble-max-h` 卡住后视图撑满。
+
+出包：
+
+- `npm run pack` + `npm run dist` → `dist/Prompt-Pet-0.2.5-arm64.dmg`（115 MB）。
+  挂载校验：版本 0.2.5、appId `com.katzegott.promptpet`、含 `src/shared/platform-keys.js`。
+- CI `build-windows` 跑 commit `c4e621c` 成功（2 分 42 秒），
+  产物 `Prompt-Pet-0.2.5-setup-x64.exe`（122.7 MB）。
+- Release `v0.2.5` 已发布，两个安装包都挂上；顺手删掉 electron-builder 多建的
+  空 draft（只有一个 blockmap 的那个）。
+- 本地留档：`outputs/Prompt-Pet-0.2.5-arm64.dmg`、`outputs/Prompt-Pet-0.2.5-setup-x64.exe`。
