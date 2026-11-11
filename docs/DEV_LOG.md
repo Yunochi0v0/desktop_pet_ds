@@ -2356,3 +2356,35 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 **已知局限**
 - 本机装了 dsh，`missing` 只能靠强制注入状态验证，没有端到端跑过「全新机器没有 dsh」的完整启动路径。
   逻辑分支很短（`!bin && !manual`），风险低，但真机分发前建议在一台没装过的 Mac 上过一遍。
+
+## 2026-11-11 · Windows 适配与 CI 出包
+
+**背景**：macOS 上打 NSIS 安装器需要 wine，本机没有、也不打算装。
+改为 GitHub Actions 的 `windows-latest` 出包，产物回本地发给对方。
+
+**代码适配（4 处，都是 Windows 上会静默出错的）**
+- `app.setAppUserModelId('com.katzegott.promptpet')`：不设的话 toast 显示成 `electron.app.Electron`，
+  点击通知也拉不起窗口。值必须与 `build.appId` 一致。
+- 系统通知补 `icon`：Windows toast 用这个图标，macOS 忽略。
+- `hall/main.js` 的 hook 在 Windows 走 `cmd.exe /d /s /c`：原来固定 `spawn(process.env.SHELL || '/bin/sh', ['-lc', …])`，
+  Windows 上没有 `/bin/sh`，直接 ENOENT。
+- `workspaces.sessionKey` 去掉 `path.resolve`：它是平台相关的，Windows 上把 `/Users/...` 解析成 `C:\Users\...`，
+  同一个工作区算出两个 key，会话数永远读成 0。改为纯字符串归一化，macOS 结果不变。
+
+已确认不需要改的：`setIgnoreMouseEvents(true, { forward: true })` 在 Electron 45 的 d.ts 里标了
+`@platform darwin,win32`，动态穿透在 Windows 上成立；快捷键本来就是 `Control+Alt+P/H/Q`；
+托盘尺寸与字体已有 `IS_WIN` 分支。
+
+**CI 三次才通过**
+1. 第一次：`workspaces.test.js` 的「会话目录名按 DSH 规则转义」在 Windows 上失败 —— 就是上面那条 `path.resolve`。
+2. 第二次：测试全绿、两个 exe 都打出来了，最后一步 `⨯ GitHub Personal Access Token is not set` ——
+   CI 环境下 electron-builder 会隐式 publish。
+3. 第三次：加 `--publish never`，success。
+
+**产物（都在工作区 `outputs/`）**
+- `Prompt-Pet-0.2.0-setup-x64.exe` 123 MB（NSIS，可选目录、建快捷方式）
+- `Prompt-Pet-0.2.0-portable-x64.exe` 113 MB（免安装）
+- `Prompt-Pet-0.2.0-arm64.dmg` 115 MB（macOS，本机打）
+
+**局限**：没有 Windows 机器，exe 只验证了「CI 构建成功 + 产物解出」，
+没实际双击运行过。首次真机测试要重点看：托盘图标、点击穿透、工作台能否拉起 `dsh`。
