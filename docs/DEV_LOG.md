@@ -2327,3 +2327,32 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - 入口显隐：`store.setItem('pet_letter_seen','0')` → `quick-letter.hidden === true`，
   抽屉里只剩 0 个多余空位；置回 `'1'` → 恢复显示。
 - 抽屉布局实测无截断：四个胶囊 `scrollWidth === clientWidth === 126`。
+
+## 2026-11-11 · 工作台缺后端的下载引导
+
+**改了什么**
+- `src/hall/backend-meta.js`（新）：后端名字、官网下载页、`allowedHosts` 白名单都只在这里写一次。
+- `src/hall/main.js`：`ensureDshServer()` 找不到命令时不再一律报错 ——
+  填过地址就直接连（服务可能在另一台机器上），从没配过才是 `missing`；
+  新增 `hall:open-backend-download`（`shell.openExternal` + 失败写剪贴板）和 `hall:recheck-backend`（重探，不重启）；
+  `hall:get-config` 下发 `backend` 字段，渲染层不硬编码名字。
+- `src/hall/preload.js`：暴露 `openBackendDownload()` / `recheckBackend()`。
+- `src/hall/index.html` + `style.css`：占位页按钮包进 `.ph-actions`，加 ghost 次要按钮 `.ph-btn--ghost`。
+- `src/hall/renderer.js`：`applyDshStatus` 增 `missing` 分支（文案 + 两个按钮），
+  `phBtn` 按 `dataset.mode` 分派「打开设置 / 打开下载页」，`phBtn2` 走重探并给 2 秒「正在检查…」。
+
+**怎么验的**
+- 先核实链接再动手：`dsh-latest-macos-arm64.dmg` 200 / 269 MB、`macos-x64.dmg` 200、
+  `windows-x64.exe` 200 / 293 MB、`windows-arm64.exe` 404；`www.deepseek.com/download` 200 且正文有 DSH 桌面端与 macOS 13+ 要求。
+- 起测试实例（`--user-data-dir=/tmp/pp-hall --remote-debugging-port=9335`），用 CDP 调 `petAPI.openHall()` 打开工作台；
+  本机装了 dsh 会直接 ready，所以强制 `applyDshStatus({status:'missing'})` 看占位页。
+- 文案与按钮：`ph-title` = 「这半边需要一个会话工具」，`ph-btn` = 「下载 DSH」（`dataset.mode='download'`），
+  `ph-btn-2` 可见、文案「我已安装，重试」。
+- 点下载：`window.hallAPI.openBackendDownload()` → `{ok:true, url:'https://www.deepseek.com/download'}`，系统浏览器正常拉起。
+- 点重试：`body.dataset.dsh` 从 `missing` 变 `ready`，`#placeholder` 隐藏，按钮文案复位。
+- `npm test` 152 pass / 0 fail；`node --check` 四个改动文件均通过。
+- 清理：停测试实例、删 `/tmp/pp-hall`、确认无残留 `dsh web --no-open` 进程。
+
+**已知局限**
+- 本机装了 dsh，`missing` 只能靠强制注入状态验证，没有端到端跑过「全新机器没有 dsh」的完整启动路径。
+  逻辑分支很短（`!bin && !manual`），风险低，但真机分发前建议在一台没装过的 Mac 上过一遍。

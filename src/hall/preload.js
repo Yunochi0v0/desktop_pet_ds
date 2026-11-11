@@ -16,6 +16,16 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:set-dsh-url', String(url || ''));
   },
 
+  /** 打开工作台后端（DSH）的官网下载页 */
+  openBackendDownload() {
+    return ipcRenderer.invoke('hall:open-backend-download');
+  },
+
+  /** 装完回来重新探测，不用重启应用 */
+  recheckBackend() {
+    return ipcRenderer.invoke('hall:recheck-backend');
+  },
+
   /** 检查是否已有可用的 DeepSeek 凭证 */
   getOnboarding() {
     return ipcRenderer.invoke('hall:get-onboarding');

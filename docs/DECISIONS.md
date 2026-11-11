@@ -642,3 +642,30 @@
 - **CSS**：`.quick-more-panel .quick-action[hidden] { display: none }` 必须显式写。
   `.quick-action` 上有 flex 声明，UA 的 `[hidden]{display:none}` 会被作者样式盖掉，
   不写这一条，按钮「隐藏」了但还占一格，抽屉里留一个空位。
+
+## D41 · 工作台缺后端时给下载入口，而不是报「连接失败」
+
+- **背景**：`ensureDshServer()` 找不到 `dsh` 命令时走 `setDshStatus('error', '没找到 dsh 命令…')`。
+  对你自己没问题（你知道那是什么）；对第一次打开的人，这是一句他看不懂的失败，
+  而且「打开设置里的连接诊断」把他往更深的开发者面板里推。
+- **决定**：新增 `missing` 状态 —— **找不到命令，且从来没填过地址**。只有这一种走下载引导。
+  填过地址的仍然走原来的连通检查（服务可能跑在另一台机器上，这时缺命令不是错误）。
+- **为什么不把工作台整块藏起来**：左栏（时间 / 状态 / 今日陪伴 / 本周专注）完全不依赖 dsh。
+  藏入口会把一个能用的东西一起藏掉，用户只会认为这软件功能少。
+- **为什么不降级成"空房间"**：工作台的初衷就是接一个会话后端。
+  说清楚缺什么、给一条能走的路，比假装不需要更好。
+- **名字与地址只写一处**：`src/hall/backend-meta.js`（`name` / `fullName` / `downloadUrl` / `allowedHosts`）。
+  比赛版换 DeepWorks 时改这一个文件；文案里不出现写死的「DSH」。
+- **两个按钮**：
+  - 「下载 DSH」→ `shell.openExternal('https://www.deepseek.com/download')`，
+    失败退回剪贴板 + toast（不允许静默失效）；域名走白名单，防止这个字段以后被配成任意链接。
+  - 「我已安装，重试」→ `hall:recheck-backend`，重置退避计数后重新探测，**不要求重启应用**。
+    装完必须能一键接上，这是这类引导最容易掉人的地方。
+- **实测（2026-11-11）**：
+  - `download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg` 200 / 269 MB；
+    `...-macos-x64.dmg` 200；`...-windows-x64.exe` 200 / 293 MB；`...-windows-arm64.exe` 404；
+  - `https://www.deepseek.com/download` 200，页面正文有「DeepSeek Harness 全新桌面端」，标注 macOS 13+ / Apple 芯片；
+  - 强制 `applyDshStatus({status:'missing'})` 后占位页文案与两按钮正确；点「下载 DSH」返回 `{ok:true}` 并拉起浏览器；
+    点「我已安装，重试」后 `body.dataset.dsh` 从 `missing` 变回 `ready`，占位页收起。
+- **不选：应用内下载**。269 MB 在 Electron 里下容易断，用户也看不到进度，交给浏览器。
+- **已知局限**：桌宠自己只打 `arm64`，Intel Mac 能装 DSH 但跑不了桌宠 —— 机型要求写进仓库简介，不做 universal 包（用户决定）。

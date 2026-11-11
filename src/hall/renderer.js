@@ -11,6 +11,10 @@ const placeholder = $('placeholder');
 const phTitle = $('ph-title');
 const phDesc = $('ph-desc');
 const phBtn = $('ph-btn');
+const phBtn2 = $('ph-btn-2');
+
+// 后端名字由主进程下发（见 hall/backend-meta.js），这里不硬编码
+let backendMeta = { name: 'DSH', fullName: 'DeepSeek Harness' };
 const onboardEl = $('onboard');
 const apiKeyInput = $('api-key');
 const onboardMsg = $('onboard-msg');
@@ -253,6 +257,8 @@ function applyDshStatus(payload) {
 
   placeholder.hidden = false;
   phBtn.hidden = false;
+  phBtn.dataset.mode = 'settings';
+  phBtn2.hidden = true;
 
   if (status === 'loading') {
     phTitle.textContent = starting ? '正在启动 DSH…' : '正在连接 DSH…';
@@ -260,6 +266,21 @@ function applyDshStatus(payload) {
       ? '用你自己的登录态拉起工作台，通常几秒'
       : (url || '等待地址');
     phBtn.hidden = true;
+    return;
+  }
+
+  // 本机没装后端、也从没配过地址：第一次打开的人看到的是这条路，
+  // 所以不给「连接失败」，直接告诉他要装什么、不装会失去什么。
+  if (status === 'missing') {
+    phTitle.textContent = '这半边需要一个会话工具';
+    phDesc.textContent = backendMeta.name
+      + ' 是 DeepSeek 官方的桌面端，装上之后右边才会亮。'
+      + '不装也能用：左边的时间、专注和陪伴统计照常工作。';
+    phBtn.textContent = '下载 ' + backendMeta.name;
+    phBtn.dataset.mode = 'download';
+    phBtn2.hidden = false;
+    phBtn2.disabled = false;
+    phBtn2.textContent = '我已安装，重试';
     return;
   }
 
@@ -287,6 +308,7 @@ if (window.hallAPI) {
     if (!c) return;
     currentUrl = c.dshUrl || '';
     if (typeof c.autoStart === 'boolean') autoStart = c.autoStart;
+    if (c.backend && c.backend.name) backendMeta = c.backend;
     applyDshStatus({ status: 'unconfigured', url: currentUrl, autoStart });
 
     applyTheme(c.theme || 'night', { silent: true });
@@ -675,7 +697,32 @@ async function saveUrl() {
 }
 
 $('btn-settings').addEventListener('click', openSettings);
-phBtn.addEventListener('click', openSettings);
+phBtn.addEventListener('click', () => {
+  if (phBtn.dataset.mode === 'download') {
+    window.hallAPI.openBackendDownload()
+      .then((r) => {
+        if (!r || r.ok) return;
+        showToast(r.copied ? '下载链接已复制，去浏览器打开' : '打不开下载页，请手动访问 deepseek.com');
+      })
+      .catch(() => showToast('打不开下载页，请手动访问 deepseek.com'));
+    return;
+  }
+  openSettings();
+});
+
+phBtn2.addEventListener('click', async () => {
+  phBtn2.disabled = true;
+  phBtn2.textContent = '正在检查…';
+  try {
+    await window.hallAPI.recheckBackend();
+  } catch {
+    /* 探测失败时保持占位页，不用额外提示 */
+  }
+  setTimeout(() => {
+    phBtn2.disabled = false;
+    phBtn2.textContent = '我已安装，重试';
+  }, 2000);
+});
 $('btn-cancel').addEventListener('click', closeSettings);
 $('btn-save').addEventListener('click', saveUrl);
 urlInput.addEventListener('keydown', (e) => {

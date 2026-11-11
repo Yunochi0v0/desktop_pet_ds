@@ -472,6 +472,22 @@ body[data-state="eat"] .screen-glow { opacity: 0.55; }
 }
 .ph-btn:hover { filter: brightness(1.06); }
 
+/* 占位页的动作区：主按钮（下载 / 打开设置）+ 次要按钮（装完重试） */
+.ph-actions {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  align-items: center; justify-content: center;
+  margin-top: 6px;
+}
+.ph-actions .ph-btn { margin-top: 0; }
+.ph-btn--ghost {
+  background: transparent;
+  color: var(--a1);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  box-shadow: none;
+}
+.ph-btn--ghost:hover { background: rgba(56, 189, 248, 0.1); filter: none; }
+.ph-btn[disabled] { opacity: 0.55; cursor: default; }
+
 body[data-dsh="loading"] .ph-mark { animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 

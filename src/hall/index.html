@@ -140,10 +140,13 @@
               <div class="screen">
                 <div class="dsh-slot" id="dsh-slot">
                   <div class="placeholder" id="placeholder">
-                    <div class="ph-mark">DS</div>
+                    <div class="ph-mark" id="ph-mark">DS</div>
                     <div class="ph-title" id="ph-title">连接你的 DSH</div>
                     <div class="ph-desc" id="ph-desc">在终端运行 dsh web --no-open，把带 token 的地址粘贴进来</div>
-                    <button class="ph-btn" id="ph-btn">配置地址</button>
+                    <div class="ph-actions">
+                      <button class="ph-btn" id="ph-btn">配置地址</button>
+                      <button class="ph-btn ph-btn--ghost" id="ph-btn-2" hidden>我已安装，重试</button>
+                    </div>
                   </div>
                 </div>
               </div>

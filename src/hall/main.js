@@ -38,6 +38,7 @@ const pack = require('./pack');
 const lifecycle = require('./lifecycle');
 const workspaces = require('./workspaces');
 const guide = require('./guide');
+const { BACKEND } = require('./backend-meta');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
 const stats = require('./stats');
@@ -635,7 +636,16 @@ function ensureDshServer() {
 
   const bin = resolveDshBinary();
   if (!bin) {
-    setDshStatus('error', '没找到 dsh 命令，可手动填地址，或在设置里指定 dsh 路径');
+    // 本机没有 dsh 命令有两种情况，别混成一种「连接失败」：
+    //   · 填过地址 → 直接连那个地址（服务可能跑在另一台机器上）
+    //   · 从没配过 → 他是第一次打开，给下载入口，不要吓他
+    const manual = (config.manualDshUrl || '').trim();
+    if (manual) {
+      config.dshUrl = manual;
+      createDshView();
+      return;
+    }
+    setDshStatus('missing');
     return;
   }
 
@@ -1849,7 +1859,41 @@ function registerIpc() {
     pomodoroMinutes: config.pomodoroMinutes,
     focus: focusSnapshot(),
     unreadNotices: notices.unreadCount(noticesData),
+    // 工作台依赖的后端名字与下载页：渲染层不硬编码，比赛版换掉 backend-meta.js 即可
+    backend: { name: BACKEND.name, fullName: BACKEND.fullName, downloadUrl: BACKEND.downloadUrl },
   }));
+
+  /** 打开后端的官网下载页；失败时退回剪贴板，避免按钮静默失效 */
+  ipcMain.handle('hall:open-backend-download', async () => {
+    const url = BACKEND.downloadUrl;
+    let ok = false;
+    try {
+      const u = new URL(url);
+      ok = u.protocol === 'https:'
+        && BACKEND.allowedHosts.some((d) => u.hostname === d || u.hostname.endsWith('.' + d));
+    } catch {
+      ok = false;
+    }
+    if (!ok) return { ok: false, url };
+
+    try {
+      await shell.openExternal(url);
+      return { ok: true, url };
+    } catch {
+      clipboard.writeText(url);
+      return { ok: false, copied: true, url };
+    }
+  });
+
+  /** 装完回来点「我已安装，重试」：不重启应用，直接重新探测一遍 */
+  ipcMain.handle('hall:recheck-backend', () => {
+    restartAttempt = 0;
+    cancelRestart();
+    config.dshUrl = (config.manualDshUrl || '').trim();
+    if (config.autoStart) ensureDshServer();
+    else if (config.manualDshUrl) createDshView();
+    return true;
+  });
 
   ipcMain.handle('hall:get-onboarding', () => {
     const file = credentialsPath();
