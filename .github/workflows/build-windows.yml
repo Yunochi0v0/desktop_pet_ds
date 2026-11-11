@@ -25,7 +25,9 @@ jobs:
         run: npm test
 
       - name: 打包 Windows 安装包
-        run: npx electron-builder --win nsis portable --x64
+        # --publish never：CI 环境下 electron-builder 默认会隐式发布，
+        # 没配 GH_TOKEN 就直接失败（产物其实已经打出来了）。
+        run: npx electron-builder --win nsis portable --x64 --publish never
         env:
           # 没有代码签名证书，别让它去找
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
