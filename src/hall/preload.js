@@ -338,6 +338,11 @@ contextBridge.exposeInMainWorld('hallAPI', {
     ipcRenderer.send('hall:close');
   },
 
+  /** 主进程要矩形时回调：视图刚创建、窗口从隐藏变可见都会问一次 */
+  onRequestBounds(cb) {
+    ipcRenderer.on('hall:request-bounds', () => cb());
+  },
+
   /** 打开设置面板时临时隐藏 DSH 视图，避免原生层盖住面板 */
   setDshVisible(visible) {
     ipcRenderer.send('hall:set-dsh-visible', Boolean(visible));

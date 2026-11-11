@@ -86,6 +86,7 @@ let getPetWindow = () => null;
 let hallWindow = null;
 let dshView = null;
 let lastBounds = null;
+let lastLoadError = '';
 
 let config = {
   dshUrl: DEFAULT_DSH_URL,
@@ -736,12 +737,27 @@ function destroyDshView() {
 }
 
 function applyDshBounds() {
-  if (!dshView || !lastBounds) return;
+  if (!dshView) return;
+  // 可见性也用 bounds 表达，不再调 setVisible：
+  // Windows 上 setVisible(false) → (true) 来回切几次之后，原生视图可能不再绘制，
+  // 表现就是「打开过一次设置，之后再也没见过 DSH 窗口」。置零对两个平台都可靠。
+  const rect =
+    dshViewHidden || !lastBounds
+      ? { x: 0, y: 0, width: 0, height: 0 }
+      : lastBounds;
   try {
-    dshView.setBounds(lastBounds);
+    dshView.setBounds(rect);
   } catch (err) {
     console.warn('[Hall] 设置视图 bounds 失败：' + err.message);
   }
+}
+
+// 窗口从隐藏变可见时 rAF 可能停过，矩形不会自己刷新。主动要一次。
+function requestDshBounds() {
+  if (!hallWindow || hallWindow.isDestroyed()) return;
+  try {
+    hallWindow.webContents.send('hall:request-bounds');
+  } catch {}
 }
 
 // DSH 每次启动都会新发一个 dsh-auth-<随机名> cookie，旧的不回收。
@@ -786,6 +802,7 @@ function createDshView() {
   // 新视图会重新注入探针，busy 信号从干净的 false 起算。
   // 不清的话，旧视图最后一刻的 busy=true 会一直挂在新视图头上。
   dshBusy = false;
+  lastLoadError = '';
 
   dshView = new WebContentsView({
     webPreferences: {
@@ -810,11 +827,8 @@ function createDshView() {
     hallWindow.contentView.addChildView(dshView);
   }
   applyDshBounds();
-  if (dshViewHidden) {
-    try {
-      dshView.setVisible(false);
-    } catch {}
-  }
+  // 视图可能是窗口隐藏时创建的（那时 slot 还没量过），主动问前端要一次矩形
+  requestDshBounds();
 
   dshView.webContents.on('did-finish-load', () => {
     if (dshStartAt) {
@@ -833,6 +847,7 @@ function createDshView() {
     'did-fail-load',
     (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame) return;
+      lastLoadError = `${errorCode} ${errorDescription}`;
       setDshStatus('error', `加载失败 ${errorCode}：${errorDescription}`);
       destroyDshView();
     }
@@ -1643,6 +1658,12 @@ function createHallWindow() {
     persistHallBounds();
   });
 
+  hallWindow.on('show', () => {
+    // 窗口从隐藏到可见，渲染进程可能被节流过，矩形不会自己更新
+    requestDshBounds();
+    applyDshBounds();
+  });
+
   hallWindow.on('closed', () => {
     clearTimeout(boundsSaveTimer);
     boundsSaveTimer = null;
@@ -2032,6 +2053,14 @@ function registerIpc() {
         dshBin: bin,
         dshBinSource: dshBinSource(),
         configuredDshBin: config.dshBin,
+        dshView: dshView && !dshView.webContents.isDestroyed()
+          ? {
+            bounds: lastBounds,
+            hidden: dshViewHidden,
+            url: dshView.webContents.getURL(),
+            failed: lastLoadError,
+          }
+          : null,
         dshVersion: dshVersionCache.version,
         status: dshStatus,
         message: dshMessage,
@@ -2222,12 +2251,7 @@ function registerIpc() {
   ipcMain.on('hall:close', () => close());
   ipcMain.on('hall:set-dsh-visible', (_event, visible) => {
     dshViewHidden = !visible;
-    if (!dshView) return;
-    try {
-      dshView.setVisible(Boolean(visible));
-    } catch (err) {
-      console.warn('[Hall] 切换 DSH 可见性失败：' + err.message);
-    }
+    applyDshBounds();
   });
 
   // ---- 人格系统（第一阶段：注入 + 开关）----

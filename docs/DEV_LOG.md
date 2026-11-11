@@ -2418,3 +2418,23 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - 本机实测：自动查找命中 app 内的 dsh；填 `/Applications/DeepSeek Harness.app` 命中 `configured-dir`
 - `npm start` 起一次，托盘 / 快捷键 / 渲染进程就绪，无异常
 - 局限：Windows 端只有 CI 构建，运行时行为仍需真机确认
+
+## 2026-11-11 · 修「用量有、工作台看不到 DSH 窗口」（0.2.2）
+
+**报障**：Windows 用户能看到 DSH 用量，但笔记本屏幕区域是空的。用量来自主进程
+直接读 DSH 的 HTTP 接口，与视图无关 —— 所以这条恰恰证明服务是好的，问题在原生视图。
+
+**改动**
+- `applyDshBounds()` 接管可见性：`dshViewHidden` 或没有矩形时置 `{0,0,0,0}`，
+  否则设回 `lastBounds`；不再调用 `setVisible()`（Windows 上反复切会停止绘制）。
+- `hall:set-dsh-visible` 只改标志 + `applyDshBounds()`。
+- 新增 `requestDshBounds()`：视图创建后、窗口 `show` 时各问前端要一次矩形；
+  preload 暴露 `onRequestBounds`，前端用 `scheduleBounds` 回应。
+- `lastLoadError` 记录 `did-fail-load`，诊断里显示。
+- 诊断新增「视图」行（`diagnostics.describeView` + 前端 `diagViewLabel`）。
+
+**怎么验的**
+- `npm test` → 163 pass（新增 describeView 用例）
+- Windows 端只有 CI 构建，真机待确认；若仍空，诊断「视图」一行会直接指出
+  是「没有位置」「尺寸异常」还是「加载失败」——
+  这一条是本次特意加的，下一次报障不必再猜

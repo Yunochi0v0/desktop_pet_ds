@@ -55,7 +55,7 @@ Windows 包只有 `x64` 构建，ARM 版 Windows 未做测试。
 
 ### macOS（Apple Silicon）
 
-下载 `Prompt-Pet-0.2.1-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
+下载 `Prompt-Pet-0.2.2-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
 
 本版本**未做 Apple 公证**，首次打开会被 Gatekeeper 拦下：
 
@@ -65,7 +65,7 @@ Windows 包只有 `x64` 构建，ARM 版 Windows 未做测试。
 
 ### Windows（x64）
 
-- `Prompt-Pet-0.2.1-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
+- `Prompt-Pet-0.2.2-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
 
 首次运行 Windows SmartScreen 可能提示「Windows 已保护你的电脑」（未做代码签名），点「更多信息」→「仍要运行」即可。
 

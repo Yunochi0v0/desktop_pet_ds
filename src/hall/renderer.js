@@ -62,6 +62,10 @@ if (window.ResizeObserver) {
   new ResizeObserver(scheduleBounds).observe(slot);
 }
 window.addEventListener('resize', scheduleBounds);
+// 主进程在视图创建 / 窗口重新显示时主动来要，避免原生视图停在 0×0
+if (window.hallAPI && window.hallAPI.onRequestBounds) {
+  window.hallAPI.onRequestBounds(scheduleBounds);
+}
 window.addEventListener('load', () => {
   scheduleBounds();
   setTimeout(sendBounds, 120);
@@ -748,6 +752,19 @@ function diagRow(label, value, tone) {
     + escapeHtml(value == null || value === '' ? '—' : String(value)) + '</b></div>';
 }
 
+// Windows 用户报过「用量有、窗口看不到」：这一行把三种原因分开
+// —— 被面板挡着 / 页面没上报矩形 / 页面加载失败。
+function diagViewLabel(v) {
+  if (!v) return ['未创建', ''];
+  if (v.hidden) return ['隐藏中（有面板打开）', ''];
+  if (!v.bounds) return ['没有位置：页面没上报矩形', 'bad'];
+  const w = Number(v.bounds.width) || 0;
+  const h = Number(v.bounds.height) || 0;
+  if (w < 2 || h < 2) return ['尺寸异常 ' + w + '×' + h, 'bad'];
+  if (v.failed) return ['加载失败：' + v.failed, 'bad'];
+  return [v.bounds.x + ',' + v.bounds.y + ' ' + w + '×' + h, 'good'];
+}
+
 function renderDiagnostics(data) {
   if (!data || data.ok === false) {
     if (diagState) {
@@ -767,6 +784,7 @@ function renderDiagnostics(data) {
   }
 
   if (diagGrid) {
+    const view = diagViewLabel(data.dshView);
     diagGrid.innerHTML = [
       diagRow('dsh 路径', data.dshBin || '未找到', data.dshBinExists ? 'good' : 'bad'),
       diagRow('dsh 版本', data.dshVersion || '未知'),
@@ -777,6 +795,7 @@ function renderDiagnostics(data) {
       diagRow('重连计数', String(data.restartAttempt || 0)),
       diagRow('凭证文件', data.hasCredentials ? '已就绪' : '缺失',
         data.hasCredentials ? 'good' : 'bad'),
+      diagRow('视图', view[0], view[1]),
     ].join('');
   }
 

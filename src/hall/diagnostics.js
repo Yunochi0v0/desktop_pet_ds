@@ -97,6 +97,7 @@ function build(input) {
     'dsh 存在: ' + (exists ? '是' : '否'),
     'dsh 版本: ' + (data.dshVersion || '未知'),
     'dsh 来源: ' + (SOURCE_LABEL[data.dshBinSource] || '—'),
+    '视图: ' + describeView(data.dshView),
     '服务进程: ' + (data.dshProc ? '运行中' : '未运行') + (data.dshStarting ? '（启动中）' : ''),
     '端口: ' + (port || '—'),
     '自动启动: ' + (data.autoStart ? '开' : '关'),
@@ -119,6 +120,7 @@ function build(input) {
     configuredDshBin: String(data.configuredDshBin || ''),
     dshBinExists: exists,
     dshBinSource: data.dshBinSource || '',
+    dshView: data.dshView || null,
     dshVersion: data.dshVersion || '',
     status: data.status || 'unconfigured',
     port,
@@ -132,4 +134,15 @@ function build(input) {
   };
 }
 
-module.exports = { build, readVersion, safePort };
+function describeView(view) {
+  if (!view) return '未创建';
+  if (view.hidden) return '隐藏中（有面板打开）';
+  if (!view.bounds) return '没有位置：页面没上报矩形';
+  const w = Number(view.bounds.width) || 0;
+  const h = Number(view.bounds.height) || 0;
+  if (w < 2 || h < 2) return `尺寸异常 ${w}×${h}`;
+  if (view.failed) return `加载失败：${view.failed}`;
+  return `${view.bounds.x},${view.bounds.y} ${w}×${h}`;
+}
+
+module.exports = { build, readVersion, safePort, describeView };
