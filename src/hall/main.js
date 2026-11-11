@@ -2252,6 +2252,9 @@ function registerIpc() {
   ipcMain.on('hall:set-dsh-visible', (_event, visible) => {
     dshViewHidden = !visible;
     applyDshBounds();
+    // 遮罩是浮层，收起它通常不改变 slot 的几何，ResizeObserver 不会触发。
+    // 首次引导面板盖着时创建的视图若没量到矩形，这一步不主动要就一直是空的。
+    if (!dshViewHidden) requestDshBounds();
   });
 
   // ---- 人格系统（第一阶段：注入 + 开关）----
