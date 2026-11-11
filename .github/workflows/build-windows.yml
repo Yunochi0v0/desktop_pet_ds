@@ -1,0 +1,37 @@
+name: build-windows
+
+# 为什么放在 CI 里：electron-builder 在 macOS 上打 NSIS 安装器需要 wine，
+# 本机没有；Windows runner 原生就能出 setup/dmg 对应的 .exe 安装包。
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 跑单元测试
+        run: npm test
+
+      - name: 打包 Windows 安装包
+        run: npx electron-builder --win nsis portable --x64
+        env:
+          # 没有代码签名证书，别让它去找
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prompt-pet-windows-x64
+          path: dist/*.exe
+          if-no-files-found: error

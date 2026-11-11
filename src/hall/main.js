@@ -1201,12 +1201,21 @@ function runHook(hook, ctx) {
 
     let child;
     try {
-      child = spawn(process.env.SHELL || '/bin/sh', ['-lc', hook.command], {
-        cwd,
-        env: hooks.buildEnv(process.env, ctx),
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
+      // Windows 上没有 SHELL / /bin/sh，走 cmd.exe；否则 spawn 直接抛 ENOENT，
+      // hook 会永远失败（之前就是这条，Windows 用户看到的是「命令不存在」）。
+      child = process.platform === 'win32'
+        ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', hook.command], {
+          cwd,
+          env: hooks.buildEnv(process.env, ctx),
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        })
+        : spawn(process.env.SHELL || '/bin/sh', ['-lc', hook.command], {
+          cwd,
+          env: hooks.buildEnv(process.env, ctx),
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
     } catch (err) {
       hookBusy.delete(hook.id);
       const result = {

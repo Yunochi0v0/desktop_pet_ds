@@ -2122,7 +2122,12 @@ function pushReminderFired(items) {
     try {
       if (Notification.isSupported()) {
         const body = items.map((it) => it.text).join('；');
-        new Notification({ title: 'Prompt Pet 提醒', body }).show();
+        new Notification({
+          title: 'Prompt Pet 提醒',
+          body,
+          // Windows 的 toast 用这个图标；macOS 会忽略，走应用自身图标
+          icon: path.join(__dirname, 'assets', 'icon.png'),
+        }).show();
       }
     } catch (err) {
       console.warn('[PromptPet] 系统通知失败：' + err.message);
@@ -2887,6 +2892,11 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    // Windows：Toast 通知的归属和任务栏分组都靠 AppUserModelID。
+    //   不设的话通知会显示成 "electron.app.Electron"，点击也无法把窗口拉到前面。
+    //   值必须与 package.json 的 build.appId 一致，否则 NSIS 安装的快捷方式对不上。
+    if (IS_WIN) app.setAppUserModelId('com.katzegott.promptpet');
+
     // macOS 的 skipTaskbar 不生效，要显式隐藏 Dock 图标
     if (process.platform === 'darwin' && app.dock) {
       app.dock.hide();
