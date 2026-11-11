@@ -17,6 +17,7 @@ const SOURCE_LABEL = {
   configured: '手动指定的文件',
   'configured-dir': '手动指定的目录里找到',
   candidate: '已知安装位置',
+  'candidate-dir': '安装目录内扫描到',
   path: 'PATH',
   system: '系统命令探测',
   none: '未找到',
@@ -77,6 +78,19 @@ function safePort(raw) {
  * @param {object} input 主进程当前的运行状态
  * @returns {{ok:boolean, text:string, port:string, dshBinExists:boolean}}
  */
+/**
+ * 「未找到」时补一句试过多少处 —— 用户把这张诊断发过来，
+ * 一眼就能判断是他机器上真的没装，还是我们找的地方不对。
+ */
+function describeSource(data) {
+  const label = SOURCE_LABEL[data.dshBinSource] || '—';
+  const tried = Number(data.dshTried) || 0;
+  if (data.dshBinSource === 'none' && tried > 0) {
+    return label + '（已试 ' + tried + ' 处）';
+  }
+  return label;
+}
+
 function build(input) {
   const data = input || {};
   const bin = String(data.dshBin || '');
@@ -96,7 +110,7 @@ function build(input) {
     'dsh 路径: ' + (bin || '(未找到)'),
     'dsh 存在: ' + (exists ? '是' : '否'),
     'dsh 版本: ' + (data.dshVersion || '未知'),
-    'dsh 来源: ' + (SOURCE_LABEL[data.dshBinSource] || '—'),
+    'dsh 来源: ' + describeSource(data),
     '视图: ' + describeView(data.dshView),
     '服务进程: ' + (data.dshProc ? '运行中' : '未运行') + (data.dshStarting ? '（启动中）' : ''),
     '端口: ' + (port || '—'),
@@ -120,6 +134,7 @@ function build(input) {
     configuredDshBin: String(data.configuredDshBin || ''),
     dshBinExists: exists,
     dshBinSource: data.dshBinSource || '',
+    dshTried: Number(data.dshTried) || 0,
     dshView: data.dshView || null,
     dshVersion: data.dshVersion || '',
     status: data.status || 'unconfigured',

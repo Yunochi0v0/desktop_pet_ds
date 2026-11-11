@@ -152,24 +152,36 @@ function expandCandidates(platform, env, home) {
   const envv = env || {};
 
   if (isWin(platform)) {
-    const bases = [
-      [envv.LOCALAPPDATA, 'Programs', 'DeepSeek Harness'],
-      [envv.LOCALAPPDATA, 'Programs', 'deepseek-harness'],
-      [envv.LOCALAPPDATA, 'DeepSeek Harness'],
-      [envv.ProgramFiles, 'DeepSeek Harness'],
-      [envv['ProgramFiles(x86)'], 'DeepSeek Harness'],
-    ];
-    const tails = [
-      ['runtime', 'cli', 'bin', 'dsh.cmd'],
-      ['resources', 'runtime', 'cli', 'bin', 'dsh.cmd'],
-      ['cli', 'bin', 'dsh.cmd'],
-      ['bin', 'dsh.cmd'],
+    // 后缀必须两个都试：Windows 版桌面端内置的是 dsh.exe，
+    // npm / pnpm 全局装的是 dsh.cmd。只写 .cmd 会漏掉装官方安装包的人 ——
+    // 现象就是「明明装了、也登录了，右边还是让我下载」。
+    const struts = [
+      ['dsh.exe'],
       ['dsh.cmd'],
+      ['dsh.bat'],
+      ['bin', 'dsh.exe'],
+      ['bin', 'dsh.cmd'],
+      ['cli', 'bin', 'dsh.exe'],
+      ['cli', 'bin', 'dsh.cmd'],
+      ['runtime', 'cli', 'bin', 'dsh.exe'],
+      ['runtime', 'cli', 'bin', 'dsh.cmd'],
+      ['resources', 'runtime', 'cli', 'bin', 'dsh.exe'],
+      ['resources', 'runtime', 'cli', 'bin', 'dsh.cmd'],
+      ['node_modules', '.bin', 'dsh.cmd'],
     ];
-    for (const base of bases) {
-      if (!base[0]) continue;
-      for (const tail of tails) {
-        out.push(path.join(base[0], ...base.slice(1), ...tail));
+    const roots = [
+      [envv.LOCALAPPDATA, 'Programs'],
+      [envv.ProgramFiles],
+      [envv['ProgramFiles(x86)']],
+      [envv.LOCALAPPDATA],
+    ];
+    const names = ['DeepSeek Harness', 'DeepSeekHarness', 'deepseek-harness', 'DSH'];
+    for (const root of roots) {
+      if (!root[0]) continue;
+      for (const n of names) {
+        for (const s of struts) {
+          out.push(path.join(root[0], ...root.slice(1), n, ...s));
+        }
       }
     }
     const push = (...parts) => {
@@ -215,6 +227,38 @@ function expandCandidates(platform, env, home) {
         out.push(path.join(root, v, 'bin', 'dsh'));
       }
     } catch {}
+  }
+  return out;
+}
+
+/**
+ * 固定路径全落空时的兜底：把候选根目录下「名字像 DSH」的一级目录找出来扫。
+ * 官方改了安装名、或者用户装到了自定义目录，上面的拼接就一个也命中不了。
+ */
+function expandCandidateDirs(platform, env, home, fsx = fs) {
+  if (!isWin(platform)) return [];
+  const envv = env || {};
+  const roots = [
+    [envv.LOCALAPPDATA, 'Programs'],
+    [envv.ProgramFiles],
+    [envv['ProgramFiles(x86)']],
+  ];
+  const looksLikeDsh = /deepseek|dsh|harness/i;
+  const out = [];
+  for (const root of roots) {
+    if (!root[0]) continue;
+    const base = path.join(root[0], ...root.slice(1));
+    let entries;
+    try {
+      entries = fsx.readdirSync(base, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      if (!looksLikeDsh.test(e.name)) continue;
+      out.push(path.join(base, e.name));
+    }
   }
   return out;
 }
@@ -298,6 +342,15 @@ function resolveDshBinary(opts = {}) {
     }
   }
 
+  for (const dir of expandCandidateDirs(platform, env, home, fsx)) {
+    const found = findInDir(dir, { platform, fs: fsx, maxDepth: 3, maxDirs: 150 });
+    if (found) {
+      tried.push({ from: 'candidate-dir', path: found });
+      return { bin: found, source: 'candidate-dir', tried };
+    }
+    tried.push({ from: 'candidate-dir', path: `${dir}（目录内未找到）` });
+  }
+
   const names = isWin(platform) ? WIN_NAMES : POSIX_NAMES;
   const pathValue = env.PATH || env.Path || env.path || '';
   for (const dir of String(pathValue).split(path.delimiter)) {
@@ -326,5 +379,6 @@ module.exports = {
   resolveDshBinary,
   findInDir,
   expandCandidates,
+  expandCandidateDirs,
   isExecutableFile,
 };

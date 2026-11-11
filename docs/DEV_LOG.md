@@ -2440,3 +2440,17 @@ transition: transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
 - Windows 端只有 CI 构建，真机待确认；若仍空，诊断「视图」一行会直接指出
   是「没有位置」「尺寸异常」还是「加载失败」——
   这一条是本次特意加的，下一次报障不必再猜
+
+## 2026-11-11 · 0.2.3：Windows 装了 DSH 仍提示没装
+
+- 现象：用户在设置里登录成功（浏览器显示「登录成功」），工作台右侧仍是
+  「这半边需要一个会话工具 / 下载 DSH」——不是空白，是 `missing` 状态。
+- 根因：`expandCandidates` 的 Windows 候选只拼了 `dsh.cmd`，而官方桌面端
+  装的是 `resources\runtime\cli\bin\dsh.exe`，四级兜底里的「已知安装位置」
+  等于没覆盖安装包用户。
+- 改：候选同时试 `.exe`/`.cmd`/`.bat`；新增 `expandCandidateDirs`，
+  扫 `Programs` / `Program Files` 下名字含 deepseek|dsh|harness 的目录，
+  安装目录改名也能命中（source=`candidate-dir`）。
+- 诊断「dsh 来源」未找到时补「已试 N 处」，下次报障可判断是没装还是找错。
+- 实测：`npm test` 166 pass；mac 上 `resolveDshBinary({})` 仍 `candidate` 命中
+  `.app` 内 CLI（tried 1）。Windows 待用户真机确认。

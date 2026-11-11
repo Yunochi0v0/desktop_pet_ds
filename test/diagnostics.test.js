@@ -78,3 +78,13 @@ test('describeView：三种「看不到窗口」要能区分开', () => {
     '加载失败：-105 ERR_CONNECTION_RESET'
   );
 });
+
+test('未找到 dsh 时注明试过几处，方便判断是没装还是找错地方', () => {
+  const out = diagnostics.build({
+    status: 'missing',
+    dshBinSource: 'none',
+    dshTried: 12,
+    dshBin: '',
+  });
+  assert.match(out.text, /dsh 来源: 未找到（已试 12 处）/);
+});

@@ -471,6 +471,8 @@ function resolveDshBinary() {
     at: now,
     bin: res.bin,
     source: res.source,
+    // 「未找到」时靠这个数让用户知道我们试过多少处，而不是只说一句没找到
+    tried: Array.isArray(res.tried) ? res.tried.length : 0,
     configured: config.dshBin,
   };
   if (res.bin) console.log('[Hall] dsh 路径（' + res.source + '）：' + res.bin);
@@ -480,6 +482,11 @@ function resolveDshBinary() {
 function dshBinSource() {
   resolveDshBinary();
   return dshBinCache ? dshBinCache.source : 'none';
+}
+
+function dshBinTried() {
+  resolveDshBinary();
+  return dshBinCache ? dshBinCache.tried || 0 : 0;
 }
 
 function clearDshBinCache() {
@@ -2052,6 +2059,7 @@ function registerIpc() {
       return diagnostics.build({
         dshBin: bin,
         dshBinSource: dshBinSource(),
+        dshTried: dshBinTried(),
         configuredDshBin: config.dshBin,
         dshView: dshView && !dshView.webContents.isDestroyed()
           ? {

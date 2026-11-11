@@ -117,6 +117,40 @@ test('Windows 候选位包含 npm 全局垫片与官方安装目录', () => {
   );
   assert.ok(list.some((p) => p.endsWith(path.join('npm', 'dsh.cmd'))));
   assert.ok(list.some((p) => p.includes('DeepSeek Harness')));
+  // 官方桌面端内置的是 dsh.exe，漏掉这个后缀等于漏掉装安装包的人
+  assert.ok(list.includes(path.join('C:\\Users\\me\\AppData\\Local', 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.exe')));
+});
+
+test('官方安装目录里的 dsh.exe 也能找到（旧代码只试 .cmd）', () => {
+  const root = tmp();
+  const local = path.join(root, 'AppData', 'Local');
+  const exe = touch(
+    path.join(local, 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.exe')
+  );
+  const r = locate.resolveDshBinary({
+    platform: 'win32',
+    env: { LOCALAPPDATA: local, PATH: '' },
+    home: root,
+    systemProbe: false,
+  });
+  assert.equal(r.bin, exe);
+  assert.equal(r.source, 'candidate');
+});
+
+test('安装目录被改名时，仍能在 Programs 下扫到 dsh.exe', () => {
+  const root = tmp();
+  const local = path.join(root, 'AppData', 'Local');
+  const exe = touch(
+    path.join(local, 'Programs', 'DeepSeek-Harness-Custom', 'runtime', 'cli', 'bin', 'dsh.exe')
+  );
+  const r = locate.resolveDshBinary({
+    platform: 'win32',
+    env: { LOCALAPPDATA: local, PATH: '' },
+    home: root,
+    systemProbe: false,
+  });
+  assert.equal(r.bin, exe);
+  assert.equal(r.source, 'candidate-dir');
 });
 
 test('macOS 候选位包含 Homebrew 与用户级 bin', () => {
