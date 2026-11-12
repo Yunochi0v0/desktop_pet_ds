@@ -2463,6 +2463,14 @@ function closeBubble() {
   setMoreOpen(false);
 
   document.body.classList.remove('bubble-open');
+
+  // 先移走焦点再标 aria-hidden：Chromium 发现「隐藏元素的子孙还持有焦点」会打印
+  // "Blocked aria-hidden on an element because its descendant retained focus"，
+  // 于是键盘用户（和读屏器）会卡在一个已经看不见的按钮上。
+  // 焦点可能落在齿轮 / 保存按钮上，不只输入框，所以按容器判断。
+  if (bubble.contains(document.activeElement) && document.activeElement.blur) {
+    document.activeElement.blur();
+  }
   bubble.setAttribute('aria-hidden', 'true');
 
   if (bubbleInput) bubbleInput.blur();

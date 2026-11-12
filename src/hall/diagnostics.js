@@ -99,6 +99,12 @@ function build(input) {
   const credentialsFile = String(data.credentialsFile || '');
   const credentialsExists = Boolean(credentialsFile && fs.existsSync(credentialsFile));
 
+  const triedPaths = Array.isArray(data.dshTriedPaths) ? data.dshTriedPaths.slice(0, 12) : [];
+  const triedText = triedPaths
+    .map((t) => (t && t.from ? t.from + ': ' : '') + ((t && t.path) || ''))
+    .filter(Boolean)
+    .join('  |  ');
+
   const logTail = logger.tail(60);
   const lines = [
     'Prompt Pet · 连接诊断',
@@ -111,6 +117,7 @@ function build(input) {
     'dsh 存在: ' + (exists ? '是' : '否'),
     'dsh 版本: ' + (data.dshVersion || '未知'),
     'dsh 来源: ' + describeSource(data),
+    '找过的地方: ' + (triedText || '—'),
     '视图: ' + describeView(data.dshView),
     '服务进程: ' + (data.dshProc ? '运行中' : '未运行') + (data.dshStarting ? '（启动中）' : ''),
     '端口: ' + (port || '—'),
@@ -135,6 +142,7 @@ function build(input) {
     dshBinExists: exists,
     dshBinSource: data.dshBinSource || '',
     dshTried: Number(data.dshTried) || 0,
+    dshTriedPaths: triedPaths,
     dshView: data.dshView || null,
     dshVersion: data.dshVersion || '',
     status: data.status || 'unconfigured',

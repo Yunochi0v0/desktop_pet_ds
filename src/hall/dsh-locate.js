@@ -110,7 +110,12 @@ function findInDir(dir, opts = {}) {
   }
 
   const names = new Set((isWin(platform) ? WIN_NAMES : POSIX_NAMES).map((n) => n.toLowerCase()));
-  const maxDepth = opts.maxDepth == null ? 3 : opts.maxDepth;
+  // 深度要按「目录层数」数：官方桌面端是
+  //   <安装目录>\resources\runtime\cli\bin\dsh.exe        （bin 在第 4 层）
+  //   <安装目录>\app-1.2.3\resources\runtime\cli\bin\dsh.exe（多一层版本目录）
+  // 取 5 才能覆盖带版本目录的排布。旧值 3 连 bin/ 都进不去，
+  // 只能靠「固定结构」的 path.join 蒙中。
+  const maxDepth = opts.maxDepth == null ? 5 : opts.maxDepth;
   const maxDirs = opts.maxDirs == null ? 300 : opts.maxDirs;
   const queue = [[dir, 0]];
   let visited = 0;
@@ -238,12 +243,18 @@ function expandCandidates(platform, env, home) {
 function expandCandidateDirs(platform, env, home, fsx = fs) {
   if (!isWin(platform)) return [];
   const envv = env || {};
+  // ⚠️ %LOCALAPPDATA% 本身必须扫：新版桌面端可能是
+  //    %LOCALAPPDATA%\DeepSeek Harness\app-1.2.3\resources\runtime\cli\bin\dsh.exe，
+  //    中间那一层版本目录会让「产品名目录 + 固定结构」的拼接全部落空，
+  //    而这里如果只看 Programs 子目录，就再也没有兜底能碰到它。
   const roots = [
     [envv.LOCALAPPDATA, 'Programs'],
     [envv.ProgramFiles],
     [envv['ProgramFiles(x86)']],
+    [envv.LOCALAPPDATA],
+    [envv.APPDATA],
   ];
-  const looksLikeDsh = /deepseek|dsh|harness/i;
+  const looksLikeDsh = /deepseek|deepexi|dsh|harness/i;
   const out = [];
   for (const root of roots) {
     if (!root[0]) continue;
@@ -268,8 +279,7 @@ function expandCandidateDirs(platform, env, home, fsx = fs) {
  * Windows：`where dsh`。macOS：跑一次登录 shell 的 `command -v dsh` ——
  * 这一步能捞到 nvm / pnpm / asdf 这些只写在 .zshrc 里的路径。
  */
-function systemProbe(platform, env) {
-  try {
+function systemProbe(platform, env) {  try {
     if (isWin(platform)) {
       const out = execFileSync('where.exe', ['dsh'], {
         timeout: 2500,
@@ -299,6 +309,40 @@ function systemProbe(platform, env) {
       if (lines[i].startsWith('/')) return lines[i];
     }
     return '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 最后一级兜底（仅 Windows）：从进程表里捞正在运行的 dsh。
+ *
+ * 为什么需要它：桌面版装到哪儿取决于安装器版本（Programs / LOCALAPPDATA /
+ * 自定义盘符都见过），静态目录穷举总有漏。但用户点开工作台那一刻，
+ * 十有八九 dsh 正开着 —— 进程的可执行路径就是标准答案，比猜目录可靠。
+ *
+ * 用 PowerShell 而不是 wmic：Win11 已经移除 wmic，PowerShell 全版本都在。
+ * 失败一律返回空串：这一级不该让「找不到」变成「报错」。
+ */
+function probeRunningProcesses(platform) {
+  if (!isWin(platform)) return '';
+  try {
+    const out = execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "Get-CimInstance Win32_Process -Filter \"Name='dsh.exe'\" | Select-Object -First 1 -ExpandProperty ExecutablePath",
+      ],
+      { timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+    ).toString();
+    return (
+      out
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .find(Boolean) || ''
+    );
   } catch {
     return '';
   }
@@ -335,15 +379,20 @@ function resolveDshBinary(opts = {}) {
     }
   }
 
-  for (const p of expandCandidates(platform, env, home)) {
+  const candidates = expandCandidates(platform, env, home);
+  for (const p of candidates) {
     if (isExecutableFile(p, platform, fsx)) {
       tried.push({ from: 'candidate', path: p });
       return { bin: p, source: 'candidate', tried };
     }
   }
+  // 已知位置全落空也留一条记录：诊断面板至少要能说「我拼过这 30 多个路径」
+  if (candidates.length) {
+    tried.push({ from: 'candidate', path: `（${candidates.length} 个已知安装位均不存在）` });
+  }
 
   for (const dir of expandCandidateDirs(platform, env, home, fsx)) {
-    const found = findInDir(dir, { platform, fs: fsx, maxDepth: 3, maxDirs: 150 });
+    const found = findInDir(dir, { platform, fs: fsx, maxDepth: 5, maxDirs: 300 });
     if (found) {
       tried.push({ from: 'candidate-dir', path: found });
       return { bin: found, source: 'candidate-dir', tried };
@@ -370,6 +419,13 @@ function resolveDshBinary(opts = {}) {
     if (found && isExecutableFile(found, platform, fsx)) {
       return { bin: found, source: 'system', tried };
     }
+
+    // 第 5 级：正在跑的 dsh 进程。安装位置穷举不到时，这是最可靠的一条。
+    const fromProc = probeRunningProcesses(platform);
+    tried.push({ from: 'process', path: fromProc || '（没有正在运行的 dsh.exe）' });
+    if (fromProc && isExecutableFile(fromProc, platform, fsx)) {
+      return { bin: fromProc, source: 'process', tried };
+    }
   }
 
   return { bin: '', source: 'none', tried };
@@ -381,4 +437,5 @@ module.exports = {
   expandCandidates,
   expandCandidateDirs,
   isExecutableFile,
+  probeRunningProcesses,
 };

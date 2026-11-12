@@ -161,3 +161,51 @@ test('macOS 候选位包含 Homebrew 与用户级 bin', () => {
   assert.ok(list.includes(path.join('/Users/me', '.local', 'bin', 'dsh')));
   assert.ok(list.some((p) => p.includes('DeepSeek Harness.app')));
 });
+
+test('桌面端装在 %LOCALAPPDATA% 下（不在 Programs）也能扫到', () => {
+  // 新版安装器会把产品目录直接放进 AppData\Local，中间还夹一层版本目录。
+  // 旧代码只看 LOCALAPPDATA\Programs，这条路径无论怎么拼都碰不到。
+  const root = tmp();
+  const local = path.join(root, 'AppData', 'Local');
+  const exe = touch(
+    path.join(local, 'DeepSeek Harness', 'app-1.2.3', 'resources', 'runtime', 'cli', 'bin', 'dsh.exe')
+  );
+  const r = locate.resolveDshBinary({
+    platform: 'win32',
+    env: { LOCALAPPDATA: local, PATH: '' },
+    home: root,
+    systemProbe: false,
+  });
+  assert.equal(r.bin, exe);
+  assert.equal(r.source, 'candidate-dir');
+});
+
+test('递归兜底够深：带版本目录的 resources/runtime/cli/bin 仍能找到', () => {
+  const dir = tmp();
+  const exe = touch(
+    path.join(dir, 'app-9.9.9', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd')
+  );
+  assert.equal(locate.findInDir(dir, { platform: 'win32' }), exe);
+});
+
+test('「未找到」时把试过的位置带回去，诊断面板才有东西可看', () => {
+  const root = tmp();
+  const local = path.join(root, 'AppData', 'Local');
+  fs.mkdirSync(path.join(local, 'Programs', 'DeepSeek Harness'), { recursive: true });
+  const r = locate.resolveDshBinary({
+    platform: 'win32',
+    env: { LOCALAPPDATA: local, PATH: '' },
+    home: root,
+    systemProbe: false,
+  });
+  assert.equal(r.bin, '');
+  assert.ok(Array.isArray(r.tried) && r.tried.length > 0);
+  assert.ok(r.tried.some((t) => t.from === 'candidate-dir'));
+});
+
+test('进程表兜底只在 Windows 生效，且失败不抛错', () => {
+  assert.equal(locate.probeRunningProcesses('darwin'), '');
+  assert.equal(locate.probeRunningProcesses('linux'), '');
+  // win32 在 mac 上跑：powershell 不存在，必须安静返回空串
+  assert.equal(locate.probeRunningProcesses('win32'), '');
+});

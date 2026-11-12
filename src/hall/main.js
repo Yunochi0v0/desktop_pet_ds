@@ -461,9 +461,12 @@ let dshBinCache = null;
 
 function resolveDshBinary() {
   const now = Date.now();
+  // 找到的路径缓存 60 秒；「没找到」只缓存 10 秒 ——
+  // 用户刚装好 / 刚把路径填进设置，不该还要等一分钟才认。
+  const cacheMs = dshBinCache && dshBinCache.bin ? 60 * 1000 : 10 * 1000;
   if (
     dshBinCache &&
-    now - dshBinCache.at < 60 * 1000 &&
+    now - dshBinCache.at < cacheMs &&
     dshBinCache.configured === config.dshBin
   ) {
     return dshBinCache.bin;
@@ -475,6 +478,8 @@ function resolveDshBinary() {
     source: res.source,
     // 「未找到」时靠这个数让用户知道我们试过多少处，而不是只说一句没找到
     tried: Array.isArray(res.tried) ? res.tried.length : 0,
+    // 具体试过哪些位置：诊断面板要能一条条看，不然只能干瞪眼
+    triedPaths: Array.isArray(res.tried) ? res.tried.slice(0, 12) : [],
     configured: config.dshBin,
   };
   if (res.bin) console.log('[Hall] dsh 路径（' + res.source + '）：' + res.bin);
@@ -489,6 +494,11 @@ function dshBinSource() {
 function dshBinTried() {
   resolveDshBinary();
   return dshBinCache ? dshBinCache.tried || 0 : 0;
+}
+
+function dshBinTriedPaths() {
+  resolveDshBinary();
+  return dshBinCache && Array.isArray(dshBinCache.triedPaths) ? dshBinCache.triedPaths : [];
 }
 
 function clearDshBinCache() {
@@ -2097,6 +2107,7 @@ function registerIpc() {
         dshBin: bin,
         dshBinSource: dshBinSource(),
         dshTried: dshBinTried(),
+        dshTriedPaths: dshBinTriedPaths(),
         configuredDshBin: config.dshBin,
         dshView: dshView && !dshView.webContents.isDestroyed()
           ? {

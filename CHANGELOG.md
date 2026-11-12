@@ -1,5 +1,28 @@
 # 更新日志
 
+## [未发布]
+
+### Fixed
+
+- **Windows 工作台一直显示「dsh 路径 未找到 / 服务 missing」**：探测链路有两个洞。
+  ① 候选目录扫描只看 `%LOCALAPPDATA%\Programs`，产品目录直接放在
+  `%LOCALAPPDATA%` 下（中间还夹版本目录）时一处也碰不到；现在把
+  `%LOCALAPPDATA%`、`%APPDATA%` 也纳入扫描根。
+  ② 目录递归默认深度 3，而官方结构 `resources\runtime\cli\bin\` 在第 4 层，
+  带版本目录时在第 5 层；现在默认 5。
+  另外新增第 5 级兜底：直接问进程表（`Get-CimInstance Win32_Process`），
+  dsh 正在运行时直接拿到它的可执行路径。
+- **诊断面板看不到「找过哪些地方」**：现在 `dsh 路径` 未找到时会显示试过多少处，
+  「复制诊断」里也逐条列出（含 configured / candidate / candidate-dir / path / system / process）。
+- **「未找到」结果被缓存 60 秒**：改成 10 秒，装好 dsh 或填好路径后不用干等一分钟。
+- **关闭桌宠气泡时的 `aria-hidden` 警告**：现在先把焦点从气泡里移走再隐藏，
+  避免 Chromium 报 "descendant retained focus"。
+
+### Changed
+
+- 「用量」数字来自 `~/.dsh/storages/` 里的历史缓存文件，**不依赖 DSH 服务是否在跑**；
+  面板上「服务状态 missing」和「能看到用量」并不矛盾。诊断面板保持两项分开显示。
+
 ## [0.2.5] - 2026-11-11
 
 ### Fixed
