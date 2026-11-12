@@ -32,6 +32,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const credentials = require('./credentials');
 const dshLogin = require('./dsh-login');
+const syncProfile = require('./sync-profile');
 const persona = require('./persona');
 const memory = require('./memory');
 const pack = require('./pack');
@@ -2087,6 +2088,37 @@ function registerIpc() {
     saveConfig();
     pushDshStatus();
     return { ok: true, autoStart: config.autoStart };
+  });
+
+  // 把桌面版的插件与模型配置搬到工作台用的 profile。
+  // 桌面版 profile 被 Electron 独占（CLI 起不来），只能复制过去。
+  let syncingProfile = false;
+  ipcMain.handle('hall:sync-desktop-profile', async () => {
+    if (syncingProfile) return { ok: false, message: '正在同步，稍等一下' };
+
+    const bin = resolveDshBinary();
+    if (!bin) return { ok: false, message: '没找到 dsh，先在上面填路径再同步' };
+
+    const push = (payload) => {
+      if (hallWindow && !hallWindow.isDestroyed()) {
+        hallWindow.webContents.send('hall:sync-progress', payload);
+      }
+    };
+
+    syncingProfile = true;
+    try {
+      // 先停服务再动 node_modules：安装会替换目录，跑着的进程最好别掺和。
+      // 停完不管成败都要重新拉起来（失败时用的是回滚后的旧配置）。
+      stopDshServer();
+      config.dshUrl = '';
+      pushDshStatus();
+
+      const result = await syncProfile.syncDesktopProfile({ dshBin: bin, onProgress: push });
+      setTimeout(() => ensureDshServer(), 600);
+      return result;
+    } finally {
+      syncingProfile = false;
+    }
   });
 
   ipcMain.handle('hall:open-dsh-devtools', () => {

@@ -885,6 +885,29 @@ $('btn-diag-save-bin')?.addEventListener('click', async () => {
   setTimeout(refreshDiagnostics, 900);
 });
 
+$('btn-diag-sync')?.addEventListener('click', async () => {
+  const btn = $('btn-diag-sync');
+  if (!btn || btn.disabled) return;
+  const original = btn.textContent;
+  const stop = window.hallAPI.onSyncProgress?.((payload) => {
+    if (!payload || payload.step === 'install') return;
+    const text = String(payload.message || '');
+    if (text) btn.textContent = text.length > 16 ? `${text.slice(0, 16)}…` : text;
+  });
+  btn.disabled = true;
+  btn.textContent = '同步中…';
+  try {
+    const res = await window.hallAPI.syncDesktopProfile();
+    showToast((res && res.message) || (res && res.ok ? '已同步' : '同步失败'));
+  } catch (err) {
+    showToast(`同步失败：${err.message}`);
+  } finally {
+    if (typeof stop === 'function') stop();
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+});
+
 $('btn-diag-devtools')?.addEventListener('click', async () => {
   try {
     const res = await window.hallAPI.openDshDevTools();

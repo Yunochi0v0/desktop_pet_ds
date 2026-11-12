@@ -24,6 +24,17 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:open-backend-download');
   },
 
+  /** 把 DSH 桌面版的插件与模型配置同步到工作台用的 profile */
+  syncDesktopProfile() {
+    return ipcRenderer.invoke('hall:sync-desktop-profile');
+  },
+
+  onSyncProgress(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:sync-progress', fn);
+    return () => ipcRenderer.removeListener('hall:sync-progress', fn);
+  },
+
   /** 打开 DSH 页面的开发者工具（看 Network / Console） */
   openDshDevTools() {
     return ipcRenderer.invoke('hall:open-dsh-devtools');

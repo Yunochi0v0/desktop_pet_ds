@@ -2678,3 +2678,50 @@ codesign --verify --deep --strict
 
 老版本用户自救：拖进「应用程序」后执行
 `xattr -cr "/Applications/Prompt Pet.app"`，再打开。
+
+### 2026-11-12 工作台看不到桌面版新加的模型 / 插件（profile 隔离）
+
+现象：用户在 DSH 桌面版里加了两个模型（moonshotai-cn、智谱 GLM）并装了若干插件，
+Prompt Pet 工作台里的 DSH 完全看不到，点「重启服务」也没用。
+
+查证：
+
+```
+dsh --profile desktop web --no-open --port 0
+→ error: profile "desktop" is managed exclusively by the Electron application
+```
+
+- 桌面版 = `~/.dsh/profiles/desktop`：`package.json` 的 `dsh.profile.bundles`
+  有 11 个 bundle、13 个插件依赖（dshmarket / dsh-context / boot-suite /
+  whale-widget / media-gen / …），`cordis.patch.yml` 里配了 `llm-pi-ai` 的
+  providers（moonshotai-cn、glm 全家桶）和 `agent-default-model`。
+- 工作台跑的是 `dsh web` = `~/.dsh/profiles/web`：bundles 只有
+  `dsh-base` + `dsh-web-app`，`dependencies` 为空，patch 只有主题/横幅。
+- 官方明确禁止 CLI boot `desktop` profile（上面的报错），所以「刷新」不可能跨过去。
+
+处理（已在本机执行，非代码改动）：
+1. 备份 web profile → `.deepworks/tmp/web-profile-bak`
+2. `web/package.json` 的 bundles/dependencies 对齐 desktop
+3. `dsh plugin --profile web install`（1m11s，102 个包）
+4. `web/cordis.patch.yml` 合并 desktop 的配置（保留 web 的 ui-theme=dark）
+5. 实测 `dsh --profile web --no-open --port 0`：303 带 token / 401 不带，
+   插件日志正常（billion-context、chat-wallpaper 等加载）
+
+注意：这是"复制"不是"引用"，桌面版以后再加模型/装插件，需要重新同步一次。
+
+### 2026-11-12 工作台「同步桌面版配置」（0.2.9）
+
+把上面那次手工同步做成按钮：`src/hall/sync-profile.js`。
+
+- `splitPatchBlocks()`：只认行首 `- id:`，块内原样保留，不解析 YAML
+  （避免把 `!!js` 之类的标记吃掉，也不引第三方依赖）。
+- `mergePatch()`：桌面版为基准，工作台独有条目（如 ui-theme=dark）追加在后；
+  同 id 以桌面版为准——模型是在桌面版加的，那边才是真相。
+- `buildProfilePackage()`：bundles 去重、依赖照搬，name 固定 `dsh-profile-web`。
+- 每次同步先备份到 `profiles/web/.sync-backup/<时间>/`；`dsh plugin --profile web
+  install` 失败时整段回滚。
+- 主进程先 `stopDshServer()` 再改 node_modules（安装会替换目录），
+  完事不管成败都 `ensureDshServer()` 重新拉起。
+
+实测（本机真实 profile）：备份 → 合并 → 安装 → 完成，0.4s（依赖已装，幂等）；
+返回「已同步 11 个 bundle、13 个插件依赖」。测试 193 pass（新增 6 条）。

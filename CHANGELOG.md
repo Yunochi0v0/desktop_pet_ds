@@ -1,5 +1,24 @@
 # 更新日志
 
+## [0.2.9] - 2026-11-12
+
+### Added
+
+- **工作台新增「同步桌面版配置」**（连接诊断区）。DSH 用 profile 隔离配置：
+  桌面版是 `~/.dsh/profiles/desktop`，工作台跑的是 `dsh web` = `profiles/web`，
+  两边互不相通；而且桌面版 profile 被 Electron 壳独占（`dsh --profile desktop`
+  直接报 `managed exclusively by the Electron application`），没法"刷新"过去。
+  这个按钮把桌面版的配置搬过来：
+
+  1. 备份工作台原有配置到 `profiles/web/.sync-backup/<时间>/`
+  2. `package.json` 的 bundles 与插件依赖对齐桌面版
+  3. 合并 `cordis.patch.yml`——模型 provider（如智谱 GLM、Kimi）就在这一份里
+  4. 跑 `dsh plugin --profile web install` 装依赖
+  5. 重启 DSH 服务
+
+  失败会自动回滚，不会留下半套配置。同步是"复制"不是"引用"：桌面版以后再
+  加模型/装插件，再点一次即可。
+
 ## [0.2.8] - 2026-11-12
 
 ### Fixed
