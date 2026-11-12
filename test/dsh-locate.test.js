@@ -209,3 +209,38 @@ test('进程表兜底只在 Windows 生效，且失败不抛错', () => {
   // win32 在 mac 上跑：powershell 不存在，必须安静返回空串
   assert.equal(locate.probeRunningProcesses('win32'), '');
 });
+
+test('macOS：app 被改名 / 装在 ~/Applications 时也能扫到', () => {
+  const root = tmp();
+  const resources = path.join(
+    root, 'Applications', 'DeepSeek Harness 2.app', 'Contents', 'Resources'
+  );
+  const exe = touch(path.join(resources, 'runtime', 'cli', 'bin', 'dsh'));
+  const dirs = locate.expandCandidateDirs('darwin', {}, root);
+  assert.ok(dirs.includes(resources), '应该把改名后的 .app/Contents/Resources 列为扫描根');
+  assert.equal(locate.findInDir(resources, { platform: 'darwin' }), exe);
+});
+
+test('reg query 输出能取出路径（真实格式带 4 空格缩进）', () => {
+  const out = [
+    '',
+    'HKEY_CURRENT_USER\\Software\\DeepSeekHarness\\Command',
+    '    Directory    REG_SZ    C:\\Users\\me\\AppData\\Local\\DeepSeek Harness\\resources\\runtime\\cli\\bin',
+    '',
+  ].join('\r\n');
+  assert.equal(
+    locate.parseRegQuery(out),
+    'C:\\Users\\me\\AppData\\Local\\DeepSeek Harness\\resources\\runtime\\cli\\bin'
+  );
+});
+
+test('REG_EXPAND_SZ 也能取出来；没有值行时返回空串', () => {
+  const out = '    Path    REG_EXPAND_SZ    %LOCALAPPDATA%\\Programs\\x\r\n';
+  assert.equal(locate.parseRegQuery(out), '%LOCALAPPDATA%\\Programs\\x');
+  assert.equal(locate.parseRegQuery('错误: 系统找不到指定的注册表项或值。'), '');
+});
+
+test('注册表探测只在 Windows 生效（mac/linux 直接返回空）', () => {
+  assert.equal(locate.probeRegistry('darwin', {}), '');
+  assert.equal(locate.probeRegistry('linux', {}), '');
+});

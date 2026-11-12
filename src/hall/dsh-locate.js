@@ -241,8 +241,33 @@ function expandCandidates(platform, env, home) {
  * 官方改了安装名、或者用户装到了自定义目录，上面的拼接就一个也命中不了。
  */
 function expandCandidateDirs(platform, env, home, fsx = fs) {
-  if (!isWin(platform)) return [];
   const envv = env || {};
+  const looksLikeDsh = /deepseek|deepexi|dsh|harness/i;
+  const out = [];
+
+  if (!isWin(platform)) {
+    // macOS 也有同一个洞：固定路径只写死 /Applications/DeepSeek Harness.app。
+    // 用户把 app 改名（"DeepSeek Harness 2.app"）、或装到 ~/Applications，
+    // 整条链路就断了。这里扫一层 .app，直接返回 Contents/Resources ——
+    // 不要从 .app 根往下递归，Frameworks 里的几千个文件会瞬间吃光配额。
+    const roots = ['/Applications'];
+    if (home) roots.push(path.join(home, 'Applications'));
+    for (const base of roots) {
+      let entries;
+      try {
+        entries = fsx.readdirSync(base, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) {
+        if (!e.name.endsWith('.app')) continue;
+        if (!looksLikeDsh.test(e.name)) continue;
+        out.push(path.join(base, e.name, 'Contents', 'Resources'));
+      }
+    }
+    return out;
+  }
+
   // ⚠️ %LOCALAPPDATA% 本身必须扫：新版桌面端可能是
   //    %LOCALAPPDATA%\DeepSeek Harness\app-1.2.3\resources\runtime\cli\bin\dsh.exe，
   //    中间那一层版本目录会让「产品名目录 + 固定结构」的拼接全部落空，
@@ -254,8 +279,6 @@ function expandCandidateDirs(platform, env, home, fsx = fs) {
     [envv.LOCALAPPDATA],
     [envv.APPDATA],
   ];
-  const looksLikeDsh = /deepseek|deepexi|dsh|harness/i;
-  const out = [];
   for (const root of roots) {
     if (!root[0]) continue;
     const base = path.join(root[0], ...root.slice(1));
@@ -279,7 +302,8 @@ function expandCandidateDirs(platform, env, home, fsx = fs) {
  * Windows：`where dsh`。macOS：跑一次登录 shell 的 `command -v dsh` ——
  * 这一步能捞到 nvm / pnpm / asdf 这些只写在 .zshrc 里的路径。
  */
-function systemProbe(platform, env) {  try {
+function systemProbe(platform, env) {
+  try {
     if (isWin(platform)) {
       const out = execFileSync('where.exe', ['dsh'], {
         timeout: 2500,
@@ -312,6 +336,82 @@ function systemProbe(platform, env) {  try {
   } catch {
     return '';
   }
+}
+
+/**
+ * 解析 `reg query` 的输出，取出某个值的字符串内容。
+ * 输出长这样（值名前是 4 个空格，分隔符是 4 个空格）：
+ *     Directory    REG_SZ    C:\Users\me\AppData\Local\DeepSeek Harness\resources\runtime\cli\bin
+ * 单独抽出来是因为这段解析最容易在真实机器上出偏差，必须能单测。
+ */
+function parseRegQuery(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  for (const line of lines) {
+    const m = line.match(/^\s+\S+\s+(REG_SZ|REG_EXPAND_SZ|REG_MULTI_SZ)\s+(.*)$/);
+    if (m) return m[2].trim();
+  }
+  return '';
+}
+
+/** 把 %LOCALAPPDATA% 这类占位符换成真实路径（reg 的 REG_EXPAND_SZ 原样存着）。 */
+function expandEnvVars(value, env) {
+  return String(value || '').replace(/%([^%]+)%/g, (all, name) => {
+    const hit = Object.keys(env || {}).find((k) => k.toLowerCase() === String(name).toLowerCase());
+    return hit ? env[hit] : all;
+  });
+}
+
+/**
+ * 第 5 级兜底（仅 Windows）：问注册表。
+ *
+ * 这一级的价值不在「多一个猜测」，而在于绕开一个真实存在的坑：
+ * 装 DSH 时安装器会把自己的命令目录写进 `HKCU\Environment` 的 Path，
+ * 然后广播 WM_SETTINGCHANGE。但**已经启动的进程不会因此更新自己的环境变量** ——
+ * 如果 Prompt Pet 在那之前就开着了，process.env.PATH 里永远没有 dsh，
+ * `where dsh` 也一样查不到，用户看到的就只有「未找到」。
+ * 注册表里存的是最新值，所以这里直接读它。
+ *
+ * 另一个更直接的来源：DSH 自己会把命令目录写在
+ * `HKCU\Software\DeepSeekHarness\Command` 的 `Directory` 值里
+ * （见其 runtime/cli/command-path.ps1），里面一定有 dsh.cmd。
+ */
+function probeRegistry(platform, env) {
+  if (!isWin(platform)) return '';
+
+  const read = (key, name) => {
+    try {
+      const out = execFileSync('reg.exe', ['query', key, '/v', name], {
+        timeout: 3000,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).toString();
+      return expandEnvVars(parseRegQuery(out), env);
+    } catch {
+      return '';
+    }
+  };
+
+  const tryDir = (dir) => {
+    const d = String(dir || '').trim().replace(/^"|"$/g, '');
+    if (!d) return '';
+    for (const name of WIN_NAMES) {
+      const p = path.join(d, name);
+      if (isExecutableFile(p, platform, fs)) return p;
+    }
+    return '';
+  };
+
+  // ① DSH 自己记录的命令目录
+  const owned = tryDir(read('HKCU\\Software\\DeepSeekHarness\\Command', 'Directory'));
+  if (owned) return owned;
+
+  // ② 用注册表里的最新 PATH 重扫一遍（覆盖进程 env 陈旧的情况）
+  const pathValue = read('HKCU\\Environment', 'Path');
+  for (const part of String(pathValue).split(';')) {
+    const hit = tryDir(part);
+    if (hit) return hit;
+  }
+  return '';
 }
 
 /**
@@ -414,6 +514,11 @@ function resolveDshBinary(opts = {}) {
   }
 
   if (opts.systemProbe !== false) {
+    // 注册表比 where 更可信：它不受「进程 env 陈旧」影响，见 probeRegistry 注释
+    const fromReg = probeRegistry(platform, env);
+    tried.push({ from: 'registry', path: fromReg || '（注册表里没有记录）' });
+    if (fromReg) return { bin: fromReg, source: 'registry', tried };
+
     const found = systemProbe(platform, env);
     tried.push({ from: 'system', path: found || '（系统命令没给出结果）' });
     if (found && isExecutableFile(found, platform, fsx)) {
@@ -438,4 +543,6 @@ module.exports = {
   expandCandidateDirs,
   isExecutableFile,
   probeRunningProcesses,
+  probeRegistry,
+  parseRegQuery,
 };

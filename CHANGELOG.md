@@ -10,10 +10,23 @@
   `%LOCALAPPDATA%`、`%APPDATA%` 也纳入扫描根。
   ② 目录递归默认深度 3，而官方结构 `resources\runtime\cli\bin\` 在第 4 层，
   带版本目录时在第 5 层；现在默认 5。
-  另外新增第 5 级兜底：直接问进程表（`Get-CimInstance Win32_Process`），
+  另外新增两级兜底：注册表（见下）与进程表（`Get-CimInstance Win32_Process`），
   dsh 正在运行时直接拿到它的可执行路径。
 - **诊断面板看不到「找过哪些地方」**：现在 `dsh 路径` 未找到时会显示试过多少处，
-  「复制诊断」里也逐条列出（含 configured / candidate / candidate-dir / path / system / process）。
+  「复制诊断」里也逐条列出（含 configured / candidate / candidate-dir / path / registry / system / process）。
+- **Windows 上 `.cmd` 路径含空格时根本起不来**：npm 全局垫片
+  （`...\DeepSeek Harness\...\dsh.cmd`）交给 `cmd.exe` 时，旧的
+  `['/c', bin, ...args]` 会被 cmd 剥掉首尾引号再拆词，
+  `C:\Program` / `Files\...` 两段直接报「不是内部或外部命令」。
+  改成 `cmd.exe /d /s /c ""<cmd>" "<arg>"..."` + `windowsVerbatimArguments`。
+- **新增注册表兜底（Windows）**：读
+  `HKCU\Software\DeepSeekHarness\Command` 的 `Directory`（DSH 自己写的命令目录），
+  再用 `HKCU\Environment` 里的**最新** PATH 重扫。这解决「装完 DSH 但桌宠
+  早就开着」的情况 —— 进程里的 PATH 是旧的，`where dsh` 永远查不到。
+- **macOS 也补了目录兜底**：`/Applications`、`~/Applications` 下被改名或
+  挪位置的 `*Harness*.app` 现在能扫到（之前只认一条写死的绝对路径）。
+- 调试截图 `PET_HALL_SHOT` 的延迟 2.2 秒 → 4.5 秒：DSH 前端加载慢，早截
+  会得到黑图，容易被误判成「视图没渲染」。
 - **「未找到」结果被缓存 60 秒**：改成 10 秒，装好 dsh 或填好路径后不用干等一分钟。
 - **关闭桌宠气泡时的 `aria-hidden` 警告**：现在先把焦点从气泡里移走再隐藏，
   避免 Chromium 报 "descendant retained focus"。

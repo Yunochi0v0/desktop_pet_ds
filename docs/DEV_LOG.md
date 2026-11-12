@@ -2563,3 +2563,36 @@ Windows 上 `Ctrl+Alt+P/H/Q` 是全局快捷键，个别输入法会占用 `Ctrl
 - Release `v0.2.5` 已发布，两个安装包都挂上；顺手删掉 electron-builder 多建的
   空 draft（只有一个 blockmap 的那个）。
 - 本地留档：`outputs/Prompt-Pet-0.2.5-arm64.dmg`、`outputs/Prompt-Pet-0.2.5-setup-x64.exe`。
+
+### 2026-11-12 dsh 接入链路复查（Windows 静态 / macOS 实测）
+
+用户反馈「dsh 自检测好像没用」。分两路查：Windows 只能静态审 + 单测，macOS 直接跑。
+
+先纠正一个前提：上一轮加的修复**没有发到用户手上** —— push 时 GitHub token 已失效
+（401），0.2.6 没出包。用户装的是 0.2.5，里面仍是旧探测逻辑，所以"看不到变化"是必然的。
+
+macOS 实测（本机 DSH 0.2.2-rc.1）：
+
+- `resolveDshBinary()` 命中 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，0ms，source=candidate。
+- 手动跑 `dsh web --no-open --port 0`，输出 `dsh web: http://127.0.0.1:50837/?token=…`；带 token 请求 303，不带 token 401 → 鉴权链路正常。
+- `PET_HALL_AUTO=1 PET_HALL_SHOT=… electron .`：日志依次出现
+  `[Hall] dsh 路径（candidate）` → `[Hall] 启动 DSH` → `[Hall] DSH 已就绪`，4.5 秒后截图右侧已渲染出 DSH 主界面。
+  **结论：mac 侧接入没有 bug**（2.2 秒那张黑图只是 SPA 没加载完，已把调试截图延迟改成 4.5 秒）。
+
+Windows 静态审查，找到两个真问题：
+
+1. `expandCandidateDirs` 有 `if (!isWin) return []`，mac 完全没有目录兜底；Windows 则漏了
+   `%LOCALAPPDATA%`/`%APPDATA%` 根（上一轮已补）。`findInDir` 深度 3 不够第 4/5 层（已改 5）。
+2. `spawn('cmd.exe', ['/c', bin, ...args])` 对含空格的 `.cmd` 路径不可靠 —— cmd 会剥掉
+   首尾引号再按空格拆词。`C:\Program Files\...` 必挂。改成 `/d /s /c ""<cmd>" "<arg>"…"`
+   + `windowsVerbatimArguments: true`（`src/hall/cmd-shim.js`，有单测）。
+
+3. 新增注册表兜底：读 `HKCU\Software\DeepSeekHarness\Command` 的 `Directory`
+   （依据是 DSH 自带的 `runtime/cli/command-path.ps1`，它把命令目录写在这个 key 下，
+   并且该目录里一定有 `dsh.cmd`）。再用 `HKCU\Environment` 的最新 PATH 重扫 ——
+   进程启动后 PATH 不会跟着系统更新，这是「装完 DSH、桌宠早就开着」时查不到的根因之一。
+
+测试：183 pass / 0 fail（新增 cmd-shim 4 条、darwin 目录扫描 1 条、reg 解析 3 条、
+LOCALAPPDATA 根 / 深度 / tried 明细 / 进程探测各 1 条）。
+
+遗留：Windows 真实安装路径仍待用户机器确认（`(Get-Command dsh).Source`）。

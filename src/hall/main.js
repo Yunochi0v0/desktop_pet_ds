@@ -39,6 +39,7 @@ const lifecycle = require('./lifecycle');
 const workspaces = require('./workspaces');
 const guide = require('./guide');
 const dshLocate = require('./dsh-locate');
+const cmdShim = require('./cmd-shim');
 const { BACKEND } = require('./backend-meta');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
@@ -655,10 +656,16 @@ function ensureDshServer() {
       // Windows 上 detached 可能带出控制台窗口，这里显式隐藏
       windowsHide: true,
     };
-    // Windows 的 npm 全局垫片是 .cmd，Node 不能直接执行，必须交给 cmd.exe
+    // Windows 的 npm 全局垫片是 .cmd，Node 不能直接执行，必须交给 cmd.exe。
+    // 引号规则见 cmd-shim.js：路径里一有空格（"Program Files"、"DeepSeek Harness"），
+    // 朴素的 ['/c', bin, ...args] 就会被 cmd 拆开，静默变成「不是内部或外部命令」。
     const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
     child = isCmdShim
-      ? spawn('cmd.exe', ['/c', bin, ...args], opts)
+      ? spawn('cmd.exe', cmdShim.windowsShellArgs(bin, args), {
+        ...opts,
+        // 命令行已经拼好了，别再让 Node 加一层引号
+        windowsVerbatimArguments: true,
+      })
       : spawn(bin, args, opts);
   } catch (err) {
     dshStarting = false;
@@ -1672,6 +1679,8 @@ function createHallWindow() {
 
     // 调试：PET_HALL_SHOT=/path.png 时把大厅页面截下来，方便验证布局
     if (process.env.PET_HALL_SHOT) {
+      // 4500ms 才截：DSH 前端是个不小的单页应用，2.2 秒时常常还停在黑底，
+      // 截出来的图看着像「视图没加载」，白白排查一轮。
       setTimeout(async () => {
         try {
           const image = await hallWindow.webContents.capturePage();
@@ -1680,7 +1689,7 @@ function createHallWindow() {
         } catch (err) {
           console.warn('[Hall] 截图失败：' + err.message);
         }
-      }, 2200);
+      }, 4500);
     }
   });
 
