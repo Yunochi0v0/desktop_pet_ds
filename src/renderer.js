@@ -1970,7 +1970,8 @@ async function init() {
   //    刻意不依赖 HTML 里那个 hidden 属性，让 JS 成为唯一的事实来源 ——
   //    否则一旦有人改 index.html 时漏了 hidden，两个视图就会叠在一起显示。
   setPanel('chat');
-  refreshKeyStatus();
+  // 启动时只「有没有钥匙」，不解密 —— 解密在 macOS 旧格式下会触发钥匙串授权框。
+  refreshKeyStatus({ light: true });
 
   // 7.5) Phase 3.12：把上次的记忆和好感度读回来（重启后接着聊）
   // Phase 3.32/3.33：情绪、上次互动时间、情节记忆、画像也一起恢复。
@@ -2044,7 +2045,8 @@ async function init() {
   if (api && api.reportReady) {
     api.reportReady({
       localStorage: hasLocalStorage(),
-      hasKey: Boolean(readKey()),
+      hasKey:
+        api.secret && typeof api.secret.has === 'function' ? api.secret.has() : Boolean(readKey()),
       cspConnect: readCspConnectSrc(),
     });
   }
@@ -7060,9 +7062,20 @@ function showKeyStatus(text, kind) {
   }
 }
 
-/** 有 key 时显示打码后的确认信息，没有时给出引导 */
-function refreshKeyStatus() {
+/**
+ * 有 key 时显示打码后的确认信息，没有时给出引导。
+ * light = 启动时用：只问「有没有」，不读明文（避免触发系统授权弹窗）。
+ */
+function refreshKeyStatus(options = {}) {
   if (!keyStatus) return;
+  if (options.light && api && api.secret && typeof api.secret.has === 'function') {
+    if (!api.secret.has()) {
+      showKeyStatus('还没填钥匙：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
+    } else {
+      showKeyStatus('已保存（设置里可以换一把新的）', 'ok');
+    }
+    return;
+  }
   const key = readKey();
   if (key) {
     // Phase 3.20：一句话说完「存了什么」+「怎么改」，不再啰嗦「点保存可以换一张」

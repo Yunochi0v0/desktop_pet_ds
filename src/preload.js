@@ -71,11 +71,20 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /**
-   * P0-4：API Key。存在 userData/secret.bin，用系统能力加密
-   * （macOS 钥匙串 / Windows DPAPI）。渲染进程拿到的永远是明文，
-   * 但磁盘上不是 —— 其它进程读文件也读不出钥匙。
+   * P0-4：API Key。存在 userData/secret.bin。
+   * Windows 用 DPAPI；macOS / Linux 用本机派生的 AES-GCM 密钥
+   * （不用钥匙串，所以不会每次启动都弹授权框）。
+   * 渲染进程拿到的永远是明文，但磁盘上不是。
    */
   secret: {
+    /** 只问「有没有存过」，不解密 —— 启动时用它，不会触发系统弹窗 */
+    has: () => {
+      try {
+        return ipcRenderer.sendSync('pet-secret:has') === true;
+      } catch (err) {
+        return false;
+      }
+    },
     get: () => {
       try {
         return String(ipcRenderer.sendSync('pet-secret:get') || '');

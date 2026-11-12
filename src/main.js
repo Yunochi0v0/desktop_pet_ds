@@ -41,7 +41,7 @@ const {
   powerMonitor, // [AI-GEN] Phase 5：锁屏 / 休眠感知
   Notification, // [AI-GEN] Phase 5.1：窗口不可见时的提醒兜底
   shell, // [AI-GEN] Phase 4：系统回收箱 / 打开网页
-  safeStorage, // P0-4：API Key 加密（系统钥匙串 / DPAPI）
+  safeStorage, // P0-4：API Key 加密（Windows 走 DPAPI；macOS 见 secret-store.js）
   dialog, // P0-4：导出 / 导入人格的保存与打开对话框
 } = require('electron');
 const path = require('node:path');
@@ -51,6 +51,7 @@ const { spawn } = require('node:child_process'); // [AI-GEN] Phase 4：打开 Ma
 // [HALL] 工作台大厅：独立窗口 + DSH WebContentsView + 状态机。
 //        放在独立模块里，避免把 1800 行的桌宠主进程继续撑大。
 const hall = require('./hall/main');
+const secretStore = require('./secret-store');
 // 小结里的「工作台」一栏：复用工作台自己的会话缓存解析，
 // 不重复实现一遍（两份代码读同一个目录，格式一变就要改两处）。
 const usage = require('./hall/usage');
@@ -2577,16 +2578,61 @@ ipcMain.on('pet-state:write', (event, payload) => {
 
 // --- API Key：safeStorage 加密 -------------------------------------------------
 
-function readSecretKey() {
+// 本地密钥惰性派生：启动时不碰它，也就不会阻塞启动。
+let localSecretKey = null;
+function getLocalSecretKey() {
+  if (!localSecretKey) {
+    localSecretKey = secretStore.deriveKey(secretStore.machineMaterial());
+  }
+  return localSecretKey;
+}
+
+/** 只判断「有没有存过」，不解密 —— 启动时用它，避免触发任何系统授权弹窗 */
+function hasSecretKey() {
   try {
-    const buf = fs.readFileSync(secretFilePath());
-    if (safeStorage.isEncryptionAvailable()) {
-      return safeStorage.decryptString(buf);
-    }
-    // 系统没有钥匙串（少数 Linux 桌面）→ 退化为 0600 明文文件，并在日志里说清楚
-    return buf.toString('utf8');
+    return fs.statSync(secretFilePath()).size > 0;
+  } catch (err) {
+    return false;
+  }
+}
+
+function readSecretKey() {
+  let buf;
+  try {
+    buf = fs.readFileSync(secretFilePath());
   } catch (err) {
     return '';
+  }
+
+  // ① 新格式：本地 AES-GCM，与签名无关，不弹窗
+  if (secretStore.isLocalFormat(buf)) {
+    try {
+      return secretStore.decryptLocal(buf, getLocalSecretKey());
+    } catch (err) {
+      console.warn('[PromptPet] 本地密钥解密失败（可能换了机器）：' + err.message);
+      return '';
+    }
+  }
+
+  // ② 旧格式：safeStorage 密文。Windows 上是 DPAPI，直接读；
+  //    macOS 上这一步会让系统弹一次「访问钥匙串」，读完立刻迁移成新格式。
+  try {
+    const text = safeStorage.decryptString(buf);
+    try {
+      fs.writeFileSync(secretFilePath(), secretStore.encryptLocal(text, getLocalSecretKey()), {
+        mode: 0o600,
+      });
+    } catch (err) {
+      /* 迁移失败不影响本次使用 */
+    }
+    return text;
+  } catch (err) {
+    // ③ 极少数没有加密能力的系统：历史上存的是明文
+    try {
+      return buf.toString('utf8');
+    } catch (err2) {
+      return '';
+    }
   }
 }
 
@@ -2597,11 +2643,12 @@ function writeSecretKey(value) {
     const file = secretFilePath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     let buf;
-    if (safeStorage.isEncryptionAvailable()) {
+    if (IS_WIN && safeStorage.isEncryptionAvailable()) {
+      // Windows 的 DPAPI 绑定当前登录用户，不弹窗，比自派生密钥更合适
       buf = safeStorage.encryptString(text);
     } else {
-      buf = Buffer.from(text, 'utf8');
-      console.warn('[PromptPet] 系统没提供加密能力，Key 以 0600 权限明文保存');
+      // macOS / Linux：本地加密，避免钥匙串 / libsecret 的授权弹窗
+      buf = secretStore.encryptLocal(text, getLocalSecretKey());
     }
     fs.writeFileSync(file, buf, { mode: 0o600 });
     try {
@@ -2631,6 +2678,14 @@ ipcMain.on('pet-secret:get', (event) => {
     return;
   }
   event.returnValue = readSecretKey();
+});
+
+ipcMain.on('pet-secret:has', (event) => {
+  if (!isTrustedSender(event)) {
+    event.returnValue = false;
+    return;
+  }
+  event.returnValue = hasSecretKey();
 });
 
 ipcMain.on('pet-secret:set', (event, value) => {

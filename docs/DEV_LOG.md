@@ -2744,3 +2744,17 @@ dsh --profile desktop web --no-open --port 0
 
 实测：4 个音源全部解码成功（21.8s / 60s / 9.5s / 60s），RMS 0.029—0.068，
 说明不是静音且响度接近。测试 193 pass。
+
+### 2026-11-12 macOS 钥匙串弹窗 + 启动无响应（0.3.1）
+
+用户在 0.3.0 截图里有三个叠在一起的框：Gatekeeper 两个（未公证，属预期）、
+外加一个「应用没有响应」。第三个不是 Gatekeeper 造成的。
+
+真凶：`safeStorage` 在 macOS 把密钥存 Keychain，ACL 绑定签名；ad-hoc 每次打包
+都变，于是每次启动都要输登录密码。而启动路径 `refreshKeyStatus()` → `readKey()`
+→ `ipcRenderer.sendSync('pet-secret:get')`，主进程卡在等密码，渲染进程同步阻塞，
+macOS 就报「启动无响应」。
+
+改：`secret-store.js`（AES-256-GCM + PBKDF2 of IOPlatformUUID），Windows 保留 DPAPI；
+新增 `pet-secret:has`（只 stat）；启动用 light 模式不解密；旧密文迁移到新格式。
+测试 201 pass。
