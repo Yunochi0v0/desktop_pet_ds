@@ -2596,3 +2596,18 @@ Windows 静态审查，找到两个真问题：
 LOCALAPPDATA 根 / 深度 / tried 明细 / 进程探测各 1 条）。
 
 遗留：Windows 真实安装路径仍待用户机器确认（`(Get-Command dsh).Source`）。
+
+### 2026-11-12 0.2.6 出包（本地直发，未走 GitHub）
+
+用户要求先不上传 GitHub，直接给安装包。
+
+- `version` 0.2.5 → 0.2.6，CHANGELOG 的 `[未发布]` 段落改为 `[0.2.6] - 2026-11-12`。
+- macOS：`npm run pack` + `npm run dist`，产出 `Prompt-Pet-0.2.6-arm64.dmg`（115 MB）。
+  挂载校验：`CFBundleShortVersionString=0.2.6`、`CFBundleIdentifier=com.katzegott.promptpet`、
+  asar 内含 `src/hall/cmd-shim.js` 与 `src/shared/platform-keys.js`。
+- Windows：本机没有 wine，`--win nsis` 默认走 rcedit 会失败。改用
+  `-c.win.signExecutable=false`（只跳过签名，保留图标与版本信息；electron-builder 26 的
+  rcedit 是跨平台二进制，不需要 wine）。产出 `Prompt-Pet-0.2.6-setup-x64.exe`（123.5 MB）。
+  校验：安装器 PE 元数据含 `ProductName=Prompt Pet`、`FileVersion=0.2.6`、`CompanyName`；
+  `win-unpacked` 的 `Prompt Pet.exe` 同样带元数据；asar 内新文件齐全。
+- 两个包都复制到 `outputs/`（会话产物目录）直发，不走 Release。
