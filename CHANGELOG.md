@@ -1,5 +1,27 @@
 # 更新日志
 
+## [0.2.8] - 2026-11-12
+
+### Fixed
+
+- **macOS 用户从 dmg 打开报「"Prompt Pet" 已损坏，无法打开。你应该推出磁盘映像」**。
+  根因：没有开发者证书时 `mac.identity: null` 会跳过签名，但 Electron 自带的
+  可执行文件是 linker-signed（`Identifier=Electron`、`flags=0x20002 adhoc,linker-signed`），
+  我们往 bundle 里写了 asar、改了 Info.plist，签名与内容不再匹配：
+
+  ```
+  codesign --verify --deep --strict
+  → code has no resources but signature indicates they must be present
+  ```
+
+  Gatekeeper 把"签名无效"判成最严重的那一档，给的就是"已损坏"，连
+  「仍要打开」都不给。
+
+  现在打包结束自动 ad-hoc 重签（`scripts/after-pack.js`）：
+  `codesign --verify` 通过、Identifier 正确变成 `com.katzegott.promptpet`，
+  用户侧提示降级为「无法验证开发者」，可在「系统设置 → 隐私与安全性」放行。
+  有 Developer ID 证书时该脚本自动让路，不影响将来的公证流程。
+
 ## [0.2.7] - 2026-11-12
 
 ### Fixed

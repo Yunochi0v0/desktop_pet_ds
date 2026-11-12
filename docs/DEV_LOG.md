@@ -2644,3 +2644,37 @@ LOCALAPPDATA 根 / 深度 / tried 明细 / 进程探测各 1 条）。
 
 测试：187 pass / 0 fail（新增 `test/dsh-login.test.js` 4 条）。
 实测：用修好的 `clientHeaders()` 真发 `auth_init` → 200 且拿到 `authorize_url`。
+
+### 2026-11-12 macOS「已损坏，无法打开」真因（0.2.5 用户反馈）
+
+截图报错：`"Prompt Pet" 已损坏，无法打开。你应该推出磁盘映像。`
+（dmg 名 `Prompt-Pet-0.2.5-arm64.dmg`，微信下载）
+
+查证（直接对 0.2.5 / 0.2.7 的 dmg 做签名校验）：
+
+```
+codesign -dv --verbose=4  → Identifier=Electron
+                            flags=0x20002(adhoc,linker-signed)
+codesign --verify --deep --strict
+  → code has no resources but signature indicates they must be present
+```
+
+结论：**不是"没打签名"，是签名和内容不匹配**。
+
+- `mac.identity: null`（本机无开发者证书）让 electron-builder 跳过重签；
+- app 里那个可执行文件仍是 Electron 出厂的 linker-signed 版本，Identifier
+  还是 `Electron`；
+- 我们把 app.asar、Info.plist、图标写进去之后，签名覆盖的内容变了，
+  codesign 判定签名无效；
+- Gatekeeper 对"签名损坏"给的是最狠的文案「已损坏」，连
+  「仍要打开」的入口都没有，用户只能"推出磁盘映像"。
+
+修复（0.2.8）：新增 `scripts/after-pack.js`，打包结束时做一次 ad-hoc 重签
+（`codesign --force --deep --sign -`），并当场 `codesign --verify --deep --strict`。
+实测新 dmg：verify 通过、`Identifier=com.katzegott.promptpet`、`flags=0x2(adhoc)`。
+这不会让 Gatekeeper 完全放行（那需要 Developer ID + 公证），但报错从
+「已损坏」降级为「无法验证开发者」，用户在「系统设置 → 隐私与安全性」
+可以放行。
+
+老版本用户自救：拖进「应用程序」后执行
+`xattr -cr "/Applications/Prompt Pet.app"`，再打开。
