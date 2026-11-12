@@ -2121,6 +2121,16 @@ function registerIpc() {
     }
   });
 
+  // 环境音走主进程读文件：hall 是 file:// 页面，<audio> 接 Web Audio 会被 CORS
+  // 判成零输出（Chrome 的 "outputs zeroes due to CORS access restrictions"），
+  // 只有走 IPC 拿字节再 decodeAudioData 才稳。
+  const SOUND_FILES = new Set(['rain', 'waves', 'noise', 'fire']);
+  ipcMain.handle('hall:read-sound', (_event, kind) => {
+    const name = String(kind || '');
+    if (!SOUND_FILES.has(name)) throw new Error('未知的环境音');
+    return fs.readFileSync(path.join(__dirname, '..', 'assets', 'sounds', `${name}.mp3`));
+  });
+
   ipcMain.handle('hall:open-dsh-devtools', () => {
     if (!dshView || dshView.webContents.isDestroyed()) {
       return { ok: false, message: 'DSH 视图还没创建' };

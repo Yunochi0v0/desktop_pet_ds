@@ -2725,3 +2725,22 @@ dsh --profile desktop web --no-open --port 0
 
 实测（本机真实 profile）：备份 → 合并 → 安装 → 完成，0.4s（依赖已装，幂等）；
 返回「已同步 11 个 bundle、13 个插件依赖」。测试 193 pass（新增 6 条）。
+
+### 2026-11-12 语言统一 + 环境音换实录（0.3.0）
+
+语言：`CHARACTER.md` 定的是白熊娘（搭档、不撒娇、句子短、无鲸鱼元素），
+但代码里还留着鲸鱼娘那套 —— 离线台词 66 句、`SYSTEM_PROMPT`、好感度四档、
+问答/引导/托盘/气泡标题。全部重写；情绪词表去掉「大肥鱼 / 白米饭」。
+`offline-persona.js` 的桶名与 id 语义不变，renderer 逻辑一行没动。
+
+环境音：原来是 filtered noise + LFO 合成。换成 moodist 的实录素材
+（同目录 README 有来源与许可标注），ffmpeg 做了响度归一（-21/-22/-24 LUFS）
+与单声道压缩，总 1.2 MB。
+
+两个坑记一下：
+1. hall 是 `loadFile` 的 file:// 页面，`fetch` 读不了本地文件；
+2. `<audio>` 接 `createMediaElementSource` 在 file:// 下会被判 CORS 零输出（静音）。
+   所以改成主进程 `fs.readFileSync` 经 IPC 回传字节，渲染层 `decodeAudioData`。
+
+实测：4 个音源全部解码成功（21.8s / 60s / 9.5s / 60s），RMS 0.029—0.068，
+说明不是静音且响度接近。测试 193 pass。

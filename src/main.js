@@ -1604,7 +1604,7 @@ function createTray() {
   }
 
   tray = new Tray(image);
-  tray.setToolTip('吃白饭的大肥鱼');
+  tray.setToolTip('Prompt Pet · 白熊娘');
 
   // Windows 用户习惯左键点托盘图标：直接切换桌宠显示/隐藏。
   // macOS 保持原样（菜单栏图标在部分系统版本上可能不绘制）。

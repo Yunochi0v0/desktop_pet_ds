@@ -1156,7 +1156,7 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   border: 1px solid #f6d6d3;
 }
 
-/* 提示（比如「要先给大肥鱼买白饭吃的饭卡」）：中性偏暖，是引导不是报错 */
+/* 提示（比如「要先填好 API key」）：中性偏暖，是引导不是报错 */
 .msg--notice {
   align-self: stretch;
   color: #7a5a20;
@@ -2852,7 +2852,7 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
      ② 聊天流里的「吐槽」消息（.msg--roast）：她自己在旁边嘀咕的话，
         和「助手回答」要一眼区分开，所以用虚线边 + 斜体，不给复制按钮。
    另外给设置页加了「按角色头顶可用高度封顶 + 内部滚动」（见 renderer 的
-   fitSettingsHeight），屏幕小的时候不至于把鲸鱼盖住。
+   fitSettingsHeight），屏幕小的时候不至于把她盖住。
    ============================================================================= */
 
 /* 行式字段：标签固定宽度，控件吃掉剩下的宽度，两行之间靠卡片的 gap 撑开 */
@@ -3226,7 +3226,7 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 }
 
 .todo-say::before {
-  content: '大肥鱼：';
+  content: '白熊娘：';
   color: #b9c7ff;
   font-weight: 600;
 }

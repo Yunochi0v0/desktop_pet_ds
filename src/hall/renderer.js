@@ -2097,10 +2097,12 @@ document.querySelectorAll('#theme-swatches button').forEach((btn) => {
 });
 
 // -----------------------------------------------------------------------------
-// 环境音（Web Audio 合成，不加载任何音频文件）
+// 环境音
 //
-// 雨声 / 白噪音用白噪声滤波；海浪 / 壁炉用布朗噪声 + 慢速 LFO。
-// 全部本地生成，没有版权素材，也不联网。
+// 优先播放 src/assets/sounds 下的实录素材（按 loudnorm 统一过响度），
+// 文件缺失或解码失败时回退到 Web Audio 实时合成 —— 打包漏文件也不会静音。
+// 合成路径：雨 / 白噪音用白噪声滤波；海浪 / 壁炉用布朗噪声 + 慢速 LFO。
+// 两条路径都接同一个 masterGain，所以音量、睡眠降噪、淡入淡出完全共用。
 // -----------------------------------------------------------------------------
 const SOUND_LABELS = { rain: '雨声', waves: '海浪', noise: '白噪音', fire: '壁炉' };
 const SOUND_KINDS = Object.keys(SOUND_LABELS);
@@ -2150,7 +2152,95 @@ function stopSoundGraph() {
   soundSources = [];
 }
 
-function buildSoundGraph(kind) {
+/** kind → PlayingAudioBuffer，解码一次就够了 */
+const soundBuffers = new Map();
+/** 正在解码的 promise，避免连点两次重复解码 */
+const soundLoading = new Map();
+/** 异步加载期间的「代次」：切走之后旧的加载结果不能再往扬声器上接 */
+let soundToken = 0;
+
+/**
+ * 把首尾各 0.4s 交叉淡化，循环点就不会「咔」一下。
+ * 做法：开头那段逐渐被结尾的内容替换，播放到结尾接回开头时正好连续。
+ */
+function loopify(ctx, buffer, fadeSec = 0.4) {
+  const fadeLen = Math.min(
+    Math.floor(buffer.sampleRate * fadeSec),
+    Math.floor(buffer.length / 4)
+  );
+  if (fadeLen <= 1) return buffer;
+
+  const out = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+  for (let ch = 0; ch < buffer.numberOfChannels; ch += 1) {
+    const src = buffer.getChannelData(ch);
+    const dst = out.getChannelData(ch);
+    dst.set(src);
+    for (let i = 0; i < fadeLen; i += 1) {
+      const w = i / fadeLen;
+      dst[i] = src[i] * w + src[src.length - fadeLen + i] * (1 - w);
+    }
+  }
+  return out;
+}
+
+async function loadSoundBuffer(kind) {
+  if (soundBuffers.has(kind)) return soundBuffers.get(kind);
+  if (soundLoading.has(kind)) return soundLoading.get(kind);
+
+  const ctx = ensureAudio();
+  if (!ctx) return null;
+
+  const promise = (async () => {
+    try {
+      // hall 是 file:// 页面，fetch 读不了本地文件；走 IPC 拿字节再解码。
+      if (!window.hallAPI || !window.hallAPI.readSound) return null;
+      const raw = await window.hallAPI.readSound(kind);
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+      if (!bytes.byteLength) return null;
+      const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const decoded = await ctx.decodeAudioData(ab);
+      const buffer = loopify(ctx, decoded);
+      soundBuffers.set(kind, buffer);
+      return buffer;
+    } catch {
+      return null;
+    } finally {
+      soundLoading.delete(kind);
+    }
+  })();
+
+  soundLoading.set(kind, promise);
+  return promise;
+}
+
+async function buildSoundGraph(kind) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const token = (soundToken += 1);
+  stopSoundGraph();
+
+  const buffer = await loadSoundBuffer(kind);
+  // 等解码的这几百毫秒里用户可能已经换了别的音源
+  if (token !== soundToken) return;
+
+  if (buffer) {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    // 素材本身已有动态，这里只补一点点呼吸感，不要像合成路径那样夸张
+    const breathe = ctx.createGain();
+    breathe.gain.value = { rain: 0.95, waves: 1, noise: 0.85, fire: 0.95 }[kind] || 0.95;
+    src.connect(breathe);
+    breathe.connect(masterGain);
+    src.start();
+    soundSources = [src];
+    return;
+  }
+
+  buildSynthGraph(kind);
+}
+
+function buildSynthGraph(kind) {
   const ctx = ensureAudio();
   if (!ctx) return;
   stopSoundGraph();
@@ -2206,7 +2296,7 @@ function startSound() {
   if (ctx.state === 'suspended') {
     ctx.resume().catch(() => {});
   }
-  buildSoundGraph(soundCfg.kind);
+  buildSoundGraph(soundCfg.kind).catch(() => {});
   applySoundGain(true);
 }
 

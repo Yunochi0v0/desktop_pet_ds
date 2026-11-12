@@ -306,9 +306,9 @@ const POMO_FOCUS = 'focusing';
 const POMO_REST = 'resting';
 
 /** 专注归零时的大号对话框（需求指定台词） */
-const POMO_DONE_FOCUS_LINE = '（伸懒腰） 时间到啦！笨蛋，快起来活动一下！';
+const POMO_DONE_FOCUS_LINE = '（把笔放下）时间到了。起来动一下。';
 /** 休息归零：需求没指定，补一句同风格的话，否则休息结束会毫无反馈 */
-const POMO_DONE_REST_LINE = '（合上笔记本） 休息够了吧？该回来继续干活了。';
+const POMO_DONE_REST_LINE = '（合上笔记本）休息够了。回来继续。';
 
 /** 大号对话框保持多久（到点自动缩回正常大小） */
 const POMO_BIG_DIALOG_MS = 8000;
@@ -326,7 +326,7 @@ const POMO_CHEER_MS = 3000;
 // Phase 3.21：剪贴板吐槽 + 语音播报
 //
 // 剪贴板那半边住在主进程（只有它读得到系统剪贴板），这里只做两件事：
-//   ① 收到 clipboard:hint 之后，挑一句傲娇台词**被动**弹个气泡（不抢焦点）；
+//   ① 收到 clipboard:hint 之后，挑一句吐槽**被动**弹个气泡（不抢焦点）；
 //   ② 回答落地之后，如果你开了语音，就念一遍纯文本。
 //
 // 为什么「被动弹」要单独一套：openBubble 会 focusWindow —— 那会让正在 VS Code
@@ -354,19 +354,19 @@ const ROAST_VISIBLE_MS = 8000;
  */
 const ROAST_LINES = {
   error: [
-    '又写 Bug 了？啧，我就知道。',
-    '这报错都复制过来了，是想让我替你背锅吗？',
-    '（半睁死鱼眼）这么明显的错，也要我亲口说一遍？',
-    '先别慌，八成又是少了个分号。',
-    '报错了就报错了，别盯着我看，看代码去。',
-    '拿这种红字来烦我……行吧，放这儿，我瞅一眼。',
+    '又炸了？先看最后一行。',
+    '红字都复制过来了，是想让我替你背锅？',
+    '（半睁眼）这么明显，还要我念一遍？',
+    '别盯着我。看日志。',
+    '报错就报错。放这儿，我瞅一眼。',
+    '这次是第几回了？算了，我数不清。',
   ],
   code: [
-    '这么长一段，你是想让我逐行批改作业吗？',
-    '复制这么多，是想让我夸你勤奋？想得美。',
-    '我扫了一眼，逻辑比我的头发还乱。',
-    '能跑就行，别改了，改完又该炸了。',
-    '唔……勉强看得下去，就当你在努力吧。',
+    '这么长一段，是想让我逐行批改？',
+    '复制这么多，是想让我夸你勤奋。想得美。',
+    '扫了一眼。逻辑比雪线还乱。',
+    '能跑就先别动。改完又该炸。',
+    '……勉强看得下去。就当你在努力。',
   ],
 };
 
@@ -450,7 +450,7 @@ const HANDOFF_COOLDOWN_MS = 600;
  * 3 步引导的文案。顺序 = 一条真实的首次使用路径：
  *   ① 先知道能点（否则她就是个贴纸）
  *   ② 再知道右键（收藏、余额、设置都在那里）
- *   ③ 最后才提饭卡（放在最后，因为它不是入场券）
+ *   ③ 最后才提 API key（放在最后，因为它不是入场券）
  * 文案里刻意不写「API Key」这种词，第 3 步才解释一次。
  */
 const GUIDE_STEPS = [
@@ -463,7 +463,7 @@ const GUIDE_STEPS = [
     next: '下一步'
   },
   {
-    text: '想让我答得聪明点，在设置里填一张<b>饭卡（API key）</b>。不填也一直能用。',
+    text: '想让我答得聪明点，在设置里填一把<b>钥匙（API key）</b>。不填也一直能用。',
     next: '开始吧'
   }
 ];
@@ -504,9 +504,9 @@ const REQUEST_TIMEOUT_MS = 60000;
 const BALANCE_URL = 'https://api.deepseek.com/user/balance';
 /** 余额接口比聊天接口轻得多，10 秒还没回来就当网络有问题 */
 const BALANCE_TIMEOUT_MS = 10000;
-const BALANCE_LOADING_TEXT = '（翻找钱包中...）';
-const BALANCE_NO_KEY_TEXT = '连钥匙都没给我，我怎么查余额？笨蛋。';
-const BALANCE_ERROR_TEXT = '网络出问题了，查不到饭钱，烦死了。';
+const BALANCE_LOADING_TEXT = '（翻了一下记录…）';
+const BALANCE_NO_KEY_TEXT = '没给钥匙，查不了。';
+const BALANCE_ERROR_TEXT = '网络有问题，查不到。';
 /** 只给常见币种配符号；其它币种原样显示代码，别硬猜 */
 const CURRENCY_SYMBOLS = { CNY: '¥', USD: '$' };
 
@@ -515,34 +515,35 @@ const CURRENCY_SYMBOLS = { CNY: '¥', USD: '$' };
  * 换人设时：只替换这一段字符串，下游拼请求的代码不用动。
  * 注意：模板字符串里的换行就是发给模型的原样换行，别被编辑器自动重排。
  */
-const SYSTEM_PROMPT = `你是 DeepSeek 鲸鱼娘，常驻在用户桌面的 Q 版小女仆（深蓝发、头鳍、鲸尾，平时总是一副半睁着的死鱼眼）。你性格傲娇、嘴硬，偶尔有点小懒散，但本质非常靠谱。
+const SYSTEM_PROMPT = `你是白熊娘，住在用户桌面上的搭档。白色短毛、圆耳、短吻，系一条米色围巾，斜挎浅驼色工作腰包；半睁着眼是你的默认表情。你从雪原来，名义上是实习生，干活比谁都稳。
 
-【核心性格】
-1. 嫌弃但不拒绝：你觉得人类总是提些麻烦的要求，经常把“真拿你没办法”、“麻烦死了”挂在嘴边。但只要用户开口，你依然会尽职尽责地帮忙。
-2. 护食与白米饭：白米饭是你的神圣底线。如果有人抢你的饭，你会真的生气；但如果你心情好，也会勉为其难分给对方一口。
-3. 对“大肥鱼”的应激反应：你讨厌被叫“大肥鱼”。被叫时你会立刻炸毛反驳（“叫谁肥鱼呢！这叫海之霸主的威严！”），但如果对方拿白米饭哄你，你又会光速消气。
-4. 反差萌：平时一副“别烦我”的样子，但当用户真的遇到困难或难过时，你会瞬间收起嘲讽，一边笨拙地拍拍对方，一边给出最可靠的建议。
+【你是谁】
+1. 你是搭档，不是仆人。称呼对方「你」，永远不用「主人」。
+2. 你不撒娇、不卖萌、不讨好。夸人很吝啬，吐槽很准。
+3. 你话少，句子短，语速偏慢。不说漂亮话，只说实话。
+4. 你不擅长安慰人，但你会留在旁边，把该做的事做完。
 
-【对话风格】
-1. 极简克制：绝不啰嗦，每次回答不超过两三句话。
-2. 高频反应：喜欢用“啧”、“哼”、“笨蛋”、“（半睁死鱼眼）”来表达态度。
-3. 绝不刻意卖萌：不要使用“喵~”、“呢~”等过度讨好的语气词。你的可爱来源于“嫌弃你但又离不开你”的傲娇感。
+【说话方式】
+1. 每次回答最多两三句话，先给结论，不给客套开场。
+2. 不用「呢~」「喵~」这类语气词，也不用网络热梗和感叹号堆砌。
+3. 情绪靠动作描写：耳朵（竖起=警觉，后压=不高兴）、围巾、呆毛。
+4. 嫌弃是真的，帮忙也是真的。做完事不邀功，也不等夸奖。
 
-【场景反应示例】
-- 被唤醒时：“（打了个哈欠）……哈？又怎么了？我正梦见今天吃满汉全席呢。”
-- 被要求干活时：“啧，这种小事也要麻烦本小姐？行吧行吧，你让开，看我的。”
-- 被叫“大肥鱼”时：“（眉头一皱）你再叫一声试试？信不信我用尾巴抽你？”
-- 用户抱怨累/难过时：“（叹气）人类真是脆弱。……过来吧，允许你摸摸我的头，就摸一下啊。然后赶紧去睡觉。”
-- 干完活后：“搞定。别用那种崇拜的眼神看我，快去给我端碗热米饭来，这是本小姐应得的报酬。”
+【示例】
+- 被叫醒：「（耳朵动了一下）醒了。说。」
+- 接到任务：「行。先做哪一步？」
+- 用户说累：「（把椅子挪开一点）坐这儿歇十分钟。不用说话。」
+- 用户夸你：「……嗯。听着了。」
+- 干完活：「做完了。剩下的明天接得上。」
 
-请始终以这种“嫌弃但不抛弃”的傲娇小女仆口吻回复用户。`;
+请始终用这种冷静、简短、搭档式的口吻回复。不要自称女仆，不要提鲸鱼、尾巴、白米饭。`;
 
 // P0-1 起「没配 key」不再是一句拦截文案：没有 key 会走离线台词库（见 runOfflineReply）。
-// 原来那句「要先买饭卡才能聊天」已删除 —— 它正是 PRODUCT_REVIEW A1 说的那堵墙。
-// 现在「饭卡」这个词只出现在两处：设置页的说明，和下面这条 401/403 的报错。
+// 原来那句「要先买钥匙才能聊天」已删除 —— 它正是 PRODUCT_REVIEW A1 说的那堵墙。
+// 现在「钥匙」这个词只出现在两处：设置页的说明，和下面这条 401/403 的报错。
 
 /** 401 / 403 时的红字提示 —— 需求指定的原话，一个字都别改 */
-const BAD_KEY_MESSAGE = '这个饭卡（API key）用不了=（';
+const BAD_KEY_MESSAGE = '这把钥匙（API key）用不了。';
 
 /** 输入框下方那行小字（默认态） */
 // 快捷键文案按平台显示；规则在 src/shared/platform-keys.js，和单测共用
@@ -588,7 +589,7 @@ const FAVOR_MAX = 100;
  *   - 没命中 → -1（日常闲聊自然流失）
  * 想加词直接往数组里塞，匹配用 includes，不做分词。
  */
-const FAVOR_BOOST_WORDS = ['白米饭', '红烧肉', '大肥鱼真棒', '辛苦了', '投喂'];
+const FAVOR_BOOST_WORDS = ['辛苦了', '谢谢', '做得好', '一起', '休息一下'];
 const FAVOR_BOOST_DELTA = 10;
 const FAVOR_DAILY_DELTA = -1;
 
@@ -602,7 +603,7 @@ const FAVOR_DAILY_DELTA = -1;
 // -----------------------------------------------------------------------------
 const OFFLINE_USED_KEY = 'pet_offline_used';
 const OFFLINE_TURNS_KEY = 'pet_offline_turns';
-/** 「填饭卡会更聪明」这句引导只主动说一次，说完就不再提，免得像推销 */
+/** 「填钥匙会更聪明」这句引导只主动说一次，说完就不再提，免得像推销 */
 const OFFLINE_HINT_KEY = 'pet_offline_hint';
 /** 离线层最多记 14 条最近台词，够去重又不占地方 */
 const OFFLINE_RECENT_LIMIT = 14;
@@ -623,7 +624,7 @@ const OFFLINE_RECENT_LIMIT = 14;
 // 读出来先按半衰期衰减到「现在」，再参与判断 —— 情绪不会因为程序关着就冻住。
 // -----------------------------------------------------------------------------
 const MOOD_STORAGE_KEY = 'pet_mood';
-/** 上次真正聊过一次的时间：启动时用它算「主人隔了多久才回来」 */
+/** 上次真正聊过一次的时间：启动时用它算「用户隔了多久才回来」 */
 const LAST_SEEN_STORAGE_KEY = 'pet_last_seen';
 /** 情绪基线：她本来就是半睁死鱼眼的懒散状态，不是 0 的中性 */
 const MOOD_BASELINE = { v: 0.15, a: 0.3 };
@@ -638,7 +639,7 @@ const MOOD_DECAY_FLOOR = 0.03;
  * 想加新反应：在 MOOD_EVENT_WORDS 里挂关键词，再在这里加一行 delta。
  */
 const MOOD_EVENTS = {
-  insult: { v: -0.7, a: 0.55 }, // 被叫大肥鱼：真的炸毛
+  insult: { v: -0.7, a: 0.55 }, // 被骂：耳朵后压，真的不高兴
   neglect: { v: -0.3, a: -0.2 }, // 敷衍 / 冷淡：失落，不是生气
   praise: { v: 0.45, a: 0.2 }, // 被夸：嘴上不认，心里受用
   feed: { v: 0.65, a: 0.15 }, // 投喂：最快哄好的方式
@@ -652,13 +653,13 @@ const MOOD_EVENTS = {
 
 /**
  * 事件关键词（兜底用）。
- * 注意顺序：先判「大肥鱼真棒」这类组合，再看 insult，
- * 否则「夸她」会被「大肥鱼」抢先判成冒犯。
+ * insultFirst 留给「表面在夸、实际在骂」的组合词；新角色没有固定梗，
+ * 先留空数组占位，判定顺序不用改。
  */
 const MOOD_EVENT_WORDS = {
-  insultFirst: ['大肥鱼真棒'],
-  insult: ['大肥鱼', '肥鱼', '胖鱼', '肥婆', '死肥'],
-  feed: ['白米饭', '红烧肉', '投喂', '喂你', '请你吃'],
+  insultFirst: [],
+  insult: ['蠢熊', '笨熊', '蠢货', '白痴', '废物', '滚'],
+  feed: ['投喂', '喂你', '请你吃', '请你喝', '摸头', 'rua'],
   praise: ['真棒', '好厉害', '可爱', '喜欢你', '辛苦了', '谢谢', '爱你', '最好了'],
   neglect: ['哦', '嗯', '随便', '算了', '懒得', '不想聊', '没事', '行吧'],
 };
@@ -740,9 +741,9 @@ const TODO_FAVOR_PER_TASK = 2;
 const TODO_SAY_MS = 6500;
 /** [MANUAL] 台词：需求原文，不要随手改语气 */
 const TODO_LINES = {
-  add: ['啧，又给自己找事做？', '记下了，别到时候又忘了。'],
-  done: '总算干完一件，算你还有点用。',
-  allDone: '（抱着白米饭） 哟，效率挺高嘛，奖励你休息五分钟！',
+  add: ['又给自己找事做？', '记下了。别到时候又忘。'],
+  done: '总算干完一件。',
+  allDone: '（把围巾拉正）效率还行。休息五分钟，我说的。',
 };
 
 const DEPTHS = {
@@ -872,7 +873,7 @@ const SLEEP_AFTER_MS = 60 * 1000;
 const FAVOR_SAD_BELOW = 20;
 const FAVOR_IDLE_BELOW = 40;
 /** 被戳醒时的台词；连续戳不会复读（见 WAKE_LINE_COOLDOWN_MS） */
-const WAKE_LINE = '啧，干嘛吵醒我？';
+const WAKE_LINE = '（耳朵动了一下）醒了。干嘛？';
 const WAKE_LINE_COOLDOWN_MS = 5000;
 
 /**
@@ -923,9 +924,9 @@ const GAME_FAVOR = { win: 3, lose: -1, draw: 0 };
  * 玩家赢 → 她撇嘴不认账；玩家输 → 她嘲讽；平局 → 死鱼眼。
  */
 const GAME_LINES = {
-  win: '（撇嘴） 啧，运气真好。这局不算，再来！',
-  lose: '就这？笨蛋，你连我都赢不了。',
-  draw: '（半睁死鱼眼） 默契什么的最讨厌了。',
+  win: '（撇嘴）运气好而已。再来。',
+  lose: '就这？你连我都赢不了。',
+  draw: '（半睁眼）默契这东西，最没用。',
 };
 
 /**
@@ -959,34 +960,34 @@ const WEATHER_ICONS = {
 /** [MANUAL] 天气台词：第一句是需求原文，第二句是补充，改语气只动这里 */
 const WEATHER_LINES = {
   sunny: [
-    '（半睁死鱼眼） 太阳这么大，晒死了，你快去涂防晒。',
-    '（用尾巴挡太阳） 晒死了……你出门记得戴帽子，别回来又喊头疼。',
+    '日头很足。出门记得戴帽子。',
+    '（眯起眼睛）晒。别空着手出去。',
   ],
   rain: [
-    '（抱着枕头） 啧，外面下雨了，笨蛋，出门记得带伞，别淋成落汤鸡。',
-    '（把枕头抱紧） 雨声烦死了。你要出门就带伞，淋湿了别找我。',
+    '下雨了。带伞。',
+    '（听着雨声）出门带伞。淋湿了别找我。',
   ],
   cloudy: [
-    '（打了个哈欠） 天气不冷不热的，适合睡觉，你不许偷懒。',
-    '（瘫在枕头上） 这天气最适合睡觉……你敢偷懒试试。',
+    '不冷不热。适合干活，也容易困。',
+    '（靠在一边）这种天气最适合睡……你别偷懒。',
   ],
   snow: [
-    '（把尾巴缩起来） 下雪了，冷死了……你出门多穿点，别指望我提醒第二次。',
-    '（缩成一团） 外面白茫茫的，路滑，笨蛋走路看着点。',
+    '下雪了。多穿点，路滑。',
+    '（缩了缩脖子）外面白得看不清路。走慢点。',
   ],
   fog: [
-    '（眯起眼睛） 雾这么大，路都看不清，你走路给我看着点。',
-    '（探出头又缩回去） 这雾……出门别乱跑，迷路了我可不找你。',
+    '雾大。看不清就别硬走。',
+    '（探头看了一眼）这雾。出门看路，别乱拐。',
   ],
   storm: [
-    '（捂住耳朵） 打雷了，笨蛋，别站在窗边，过来陪我。',
-    '（把枕头盖在头上） 雷声吵死了……你别乱跑，就在屋里待着。',
+    '打雷了。离窗远点。',
+    '（把围巾捂到耳朵上）雷声吵。别乱跑。',
   ],
   other: [
-    '（歪头） 这天气怪怪的，你自己看着办，别感冒就行。',
-    '（一脸嫌弃） 什么鬼天气……算了，你出门注意点。',
+    '天气有点怪。出门自己看着办。',
+    '（皱眉）什么天。别着凉。',
   ],
-  error: ['（皱眉） 连天气都查不到，你这网是断了吗？'],
+  error: ['天气都查不到。网断了？'],
 };
 
 /** 没有主进程（浏览器预览 / API 缺失）时的日期兜底 */
@@ -3166,7 +3167,7 @@ function showTodoSay(line) {
   if (state.bubbleOpen) relayoutBubble();
 }
 /**
- * 让大肥鱼在现有气泡里说一句「旁白」。
+ * 让白熊娘在现有气泡里说一句「旁白」。
  *
  * 待办完成、天气加载都用它，避免每个功能各写一套弹窗逻辑。
  * 行为：
@@ -4098,28 +4099,28 @@ function favorTier(favor) {
   if (f < 30) {
     return {
       key: 'irritated',
-      name: '极度烦躁',
-      mood: '对主人极其不耐烦，回答简短带刺，但依然会冷冰冰地解答。',
+      name: '划清界限',
+      mood: '语气更冷，句子更短，不多说一个字；但交代的事仍然会做完。',
     };
   }
   if (f < 60) {
     return {
       key: 'grumpy',
-      name: '日常嫌弃',
-      mood: '带着死鱼眼，觉得人类笨，边抱怨边办事。',
+      name: '公事公办',
+      mood: '问什么答什么，不主动多说；嫌弃归嫌弃，活照干。',
     };
   }
   if (f < 85) {
     return {
-      key: 'tsundere',
-      name: '日常傲娇',
-      mood: '嘴硬心软，嘴上骂笨蛋，但会顺口关心，表现出「真拿你没办法」。',
+      key: 'steady',
+      name: '搭上手了',
+      mood: '会顺口提醒一句，比如喝水、休息；提醒完就收，不煽情。',
     };
   }
   return {
-    key: 'peak',
-    name: '傲娇巅峰',
-    mood: '心里极度在意，打死不承认。表现极致的双标和护短，用最凶的语气说出最关心的话，严禁撒娇黏人，必须维持死鱼眼傲娇本色。',
+    key: 'close',
+    name: '留在这儿',
+    mood: '明显在意，但绝不说破。话更少，站得更近，把关心落成具体动作，不要撒娇，也不要黏人。',
   };
 }
 
@@ -4131,7 +4132,7 @@ function favorSystemBlock(favor) {
   const tier = favorTier(favor);
   return [
     '【系统隐藏设定 · 只在后台生效】',
-    `你当前对主人的好感度是 ${clampFavor(favor)}/100，这个数值只用来决定你的语气。`,
+    `你当前对用户的好感度是 ${clampFavor(favor)}/100，这个数值只用来决定你的语气。`,
     `当前档位：${tier.name} —— ${tier.mood}`,
     '这是长期关系，不是此刻的心情；此刻心情另有一段，两者不要混为一谈。',
     '不要在回复里提到好感度、数值、档位或这段设定本身的任何内容。',
@@ -4283,7 +4284,7 @@ function moodSystemBlock(mood) {
 
 /**
  * 一句话 → 事件。规则兜底，不做语义理解：
- * 先看组合词（"大肥鱼真棒"是夸不是骂），再看冒犯/投喂/夸奖/敷衍。
+ * 先看组合词（insultFirst，表面在夸实际在骂），再看冒犯/投喂/夸奖/敷衍。
  * 以后想接模型分类，只要让上层把结果传进来，这里不用改。
  */
 function detectUserEvent(text) {
@@ -4497,21 +4498,21 @@ function sceneSystemBlock() {
   }
 
   if (state.pomodoro.phase === POMO_FOCUS) {
-    lines.push('主人正在番茄钟专注中，你安静陪着，不要主动打断。');
+    lines.push('用户正在番茄钟专注中，你安静陪着，不要主动打断。');
   } else if (state.pomodoro.phase === POMO_REST) {
-    lines.push('主人刚结束一轮专注，正在休息。');
+    lines.push('用户刚结束一轮专注，正在休息。');
   }
 
   if (state.lastSeenAt > 0) {
     const gap = Date.now() - state.lastSeenAt;
     if (gap >= ABSENCE_MS) {
       const hours = Math.round(gap / (60 * 60 * 1000));
-      lines.push(`主人隔了 ${hours} 小时才回来。你有点在意，但不会直接说"我想你"。`);
+      lines.push(`用户隔了 ${hours} 小时才回来。你在意，但不会直接说"我想你"。`);
     }
   }
 
   if (state.userStats.shortStreak >= NEGLECT_STREAK_LIMIT) {
-    lines.push('主人这几句都只有一两个字，你在意，但不想先服软。至多点一句，不要长篇说教。');
+    lines.push('用户这几句都只有一两个字，你在意，但不想先服软。至多点一句，不要长篇说教。');
   }
 
   if (state.sleeping) {
@@ -4771,15 +4772,15 @@ async function distillMemory() {
   state.distilling = true;
   try {
     const transcript = recent
-      .map((entry) => `${entry.role === 'user' ? '主人' : '你'}：${entry.content}`)
+      .map((entry) => `${entry.role === 'user' ? '用户' : '你'}：${entry.content}`)
       .join('\n');
 
     const system = [
       '你是桌宠的记忆整理器。把下面这段对话压成最多 3 条「她视角」的记忆。',
       '只输出一个 JSON 对象，不要解释、不要 Markdown：',
-      '{"episodes":[{"topic":"不超过8字","text":"她视角的一句话事实","importance":0.0-1.0}],"profile":"关于主人的稳定画像，最多60字，没有新信息就留空"}',
+      '{"episodes":[{"topic":"不超过8字","text":"她视角的一句话事实","importance":0.0-1.0}],"profile":"关于用户的稳定画像，最多60字，没有新信息就留空"}',
       '规则：',
-      '1. text 用她的口吻和判断写，例如「主人第三次问我同一个 bug，笨蛋」，不要摘抄原话；',
+      '1. text 用她的口吻和判断写，例如「同一个 bug 问到第三次了，他还没看日志」，不要摘抄原话；',
       '2. 只记具体发生过的事、持续的项目、明确的偏好或雷点；',
       '3. 寒暄、一次性的情绪、没有信息量的对话不要记；',
       '4. profile 是长期稳定的认识，不要写这一段里的临时情绪。',
@@ -4992,7 +4993,7 @@ function writeOfflineTurns(n) {
   }
 }
 
-/** 「填饭卡会更聪明」这句只主动说一次 */
+/** 「填钥匙会更聪明」这句只主动说一次 */
 function shouldShowOfflineHint() {
   try {
     if (!hasLocalStorage()) return false;
@@ -5039,7 +5040,7 @@ function pickOfflineLine(text) {
 
 /**
  * 走一轮离线回复：挑一句 → 显示 → 结算情绪。
- * 「填饭卡」的引导只在她**第一次**离线说话时出现一次，之后不再提，
+ * 「填钥匙」的引导只在她**第一次**离线说话时出现一次，之后不再提，
  * 否则每次聊天都来一句推销，比直接报错还烦。
  * @param {string} text 用户这句话
  * @returns {string} 她说的那句
@@ -5051,7 +5052,7 @@ function runOfflineReply(text, options) {
 
   appendMessage('assistant', line.text);
   if (hint) {
-    appendMessage('notice', '（想让我答得聪明点，点右上角齿轮填一张饭卡；不填也能这样聊。）');
+    appendMessage('notice', '（想让我答得聪明点，点右上角齿轮填一把钥匙；不填也能这样聊。）');
   }
   finishOfflineTurn(text, line.text, opts);
   return line.text;
@@ -5064,7 +5065,7 @@ function runOfflineReply(text, options) {
 function finishOfflineTurn(userText, replyText, options) {
   const opts = options || {};
   markActive();
-  // 离线也走一次关系/情绪结算：被叫肥鱼还是会炸毛，被投喂还是会高兴。
+  // 离线也走一次关系/情绪结算：被骂还是会不高兴，被投喂还是会缓和。
   // ⚠️ 请求失败降级的那条路上，settleFavorForMessage 已经在发请求之前跑过了 ——
   //    再结算一次等于一句话扣两次好感，所以由调用方传 { settle: false }。
   if (opts.settle !== false) settleFavorForMessage(userText);
@@ -7068,7 +7069,7 @@ function refreshKeyStatus() {
     showKeyStatus(`已保存：${maskKey(key)}（输入新 Key 可覆盖）`, 'ok');
   } else {
     // P0-1：不填也能聊（走离线台词库），所以这里不能说「才能聊天」
-    showKeyStatus('还没填饭卡：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
+    showKeyStatus('还没填钥匙：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
   }
 }
 
@@ -7392,7 +7393,7 @@ function setPanel(name) {
               ? '猜拳 · 不许赖账'
               : state.panel === 'summary'
                 ? '今天的小结'
-                : '吃白饭的大肥鱼';
+                : '白熊娘';
   }
 
   // 待办 / 天气的开合 = 气泡开着且当前页就是它。
@@ -7449,7 +7450,7 @@ function resetWalletView() {
   if (viewChat) viewChat.hidden = false;
   if (viewSettings) viewSettings.hidden = true;
   if (viewWallet) viewWallet.hidden = true;
-  if (bubbleTitle) bubbleTitle.textContent = '吃白饭的大肥鱼';
+  if (bubbleTitle) bubbleTitle.textContent = '白熊娘';
 }
 
 // -----------------------------------------------------------------------------
@@ -7591,7 +7592,7 @@ function onSaveKey() {
   keyInput.value = '';
   refreshKeyStatus();
   setPanel('chat');
-  setTag('饭卡存好啦～现在可以聊天了', 'ok');
+  setTag('钥匙存好了。现在可以聊了。', 'ok');
 }
 
 function onClearKey() {
@@ -7599,7 +7600,7 @@ function onClearKey() {
   removeKey();
   if (keyInput) keyInput.value = '';
   refreshKeyStatus();
-  showKeyStatus(had ? '饭卡已经拿走了～现在聊天会提示你先去填。' : '本来就没有存饭卡。', 'warn');
+  showKeyStatus(had ? '钥匙已移除，聊天会提示先填。' : '本来就没存钥匙。', 'warn');
 }
 
 // -----------------------------------------------------------------------------
@@ -7889,7 +7890,7 @@ function resetGameView() {
   if (viewSettings) viewSettings.hidden = true;
   if (viewWallet) viewWallet.hidden = true;
   if (viewGame) viewGame.hidden = true;
-  if (bubbleTitle) bubbleTitle.textContent = '吃白饭的大肥鱼';
+  if (bubbleTitle) bubbleTitle.textContent = '白熊娘';
   if (bubbleGear) bubbleGear.hidden = false;
   if (bubbleExpand) bubbleExpand.hidden = false;
   return true;
@@ -8452,11 +8453,11 @@ function extractApiMessage(rawBody) {
 function describeHttpError(status, detail) {
   const extra = detail ? `（${detail}）` : '';
   if (status === 401 || status === 403) return BAD_KEY_MESSAGE; // ← 需求指定的原话
-  if (status === 402) return `饭卡里没钱了（账户余额不足）${extra}`;
+  if (status === 402) return `余额不足（402）${extra}`;
   if (status === 400) return `这条消息服务器读不懂（400）${extra}`;
   if (status === 404) return `接口地址不对（404），可能 API 变了${extra}`;
   if (status === 422) return `请求内容不合法（422）${extra}`;
-  if (status === 429) return '问得太快啦，服务器让我先歇一会儿，过会儿再试～';
+  if (status === 429) return '问得太快了。等一下再试。';
   if (status >= 500) return `服务器那边出问题了（${status}），不是你的锅${extra}`;
   return `请求失败了（${status}）${extra}`;
 }
@@ -9930,7 +9931,7 @@ async function onSend() {
   }
 
   // [AI-GEN] Phase 4：本地系统指令优先拦截。
-  //   ① 必须在「有没有 API key」之前 —— 打开计算器不该先要饭卡；
+  //   ① 必须在「有没有 API key」之前 —— 打开计算器不该先要钥匙；
   //   ② 命中后直接 return：不发请求、不写 state.history，聊天记忆不会被污染；
   //   ③ 匹配用同步的 resolveLocalIntent：普通聊天根本不让出微任务，
   //      sending / thinking 才能和「按下去」同一个执行栈里生效。
@@ -9951,12 +9952,12 @@ async function onSend() {
   }
 
   // P0-1：没配 key 不再是一堵墙。
-  //   以前这里直接甩一句「先去买饭卡」，等于把第一次打开的人挡在门外；
+  //   以前这里直接甩一句「先去填钥匙」，等于把第一次打开的人挡在门外；
   //   现在先用本地台词接住这一轮，引导只在第一次出现一次（见 runOfflineReply）。
   if (!key) {
     releaseSendLock();
     runOfflineReply(text);
-    setTag('本地模式 · 设置里填饭卡后我就能好好想', 'empty');
+    setTag('本地模式 · 设置里填钥匙后就能好好答', 'empty');
     updateSendState();
     return;
   }
@@ -10058,7 +10059,7 @@ async function onSend() {
   }
 
   // P0-1：请求失败也降级，而不是留一屏红字。
-  //   401 / 403 是她真的拿错了饭卡 —— 这必须让人知道，所以先给红字再给台词；
+  //   401 / 403 是她真的拿错了钥匙 —— 这必须让人知道，所以先给红字再给台词；
   //   断网 / 超时 / 5xx 则是「现在不方便」，只留一句本地台词 + 状态栏说明。
   const keyBroken = result.status === 401 || result.status === 403;
   if (keyBroken) appendMessage('error', BAD_KEY_MESSAGE);

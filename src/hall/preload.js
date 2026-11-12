@@ -24,6 +24,11 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:open-backend-download');
   },
 
+  /** 读一个内置环境音的原始字节（MP3） */
+  readSound(kind) {
+    return ipcRenderer.invoke('hall:read-sound', String(kind || ''));
+  },
+
   /** 把 DSH 桌面版的插件与模型配置同步到工作台用的 profile */
   syncDesktopProfile() {
     return ipcRenderer.invoke('hall:sync-desktop-profile');

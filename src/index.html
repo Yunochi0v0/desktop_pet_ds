@@ -40,7 +40,7 @@
       两层分开的原因见 style.css 顶部说明 —— 动画和拖拽都用 transform，
       放在同一个元素上会互相覆盖。
 
-      角色立绘是已经抠好底的透明 PNG（内部白色如女仆头饰、衣领、眼睛高光都保留），
+      角色立绘是已经抠好底的透明 PNG（内部白色如围巾、腰包、眼睛高光都保留），
       由 .deepworks 里的脚本从上传的原图处理而来。
 
       ⚠️ 立绘规则（Phase 3.16 起）：
@@ -84,7 +84,7 @@
 
     <!--
       P0-2：首启引导（3 步）+ 悬停提示
-      · 首次启动、还没走过引导时出现：告诉新人「点我 / 右键 / 填饭卡」；
+      · 首次启动、还没走过引导时出现：告诉新人「点我 / 右键 / 填钥匙」；
       · 走完或点「跳过」后写入 pet_onboarded，之后不再出现；
       · #pet-hint 是悬停 800ms 出现的「点我」小标签，纯展示、不参与命中检测。
       两者都跟着球走，位置由 renderer.js 的 positionGuide / positionPetHint 维护。
@@ -135,11 +135,11 @@
       <div class="bubble-inner">
         <div class="bubble-head">
           <span class="bubble-dot" aria-hidden="true"></span>
-          <span id="bubble-title" class="bubble-title">吃白饭的大肥鱼</span>
+          <span id="bubble-title" class="bubble-title">白熊娘</span>
 
           <div class="bubble-head-actions">
             <!--
-              聊天 / 待办分页：两个都是「跟大肥鱼说话」的页面，
+              聊天 / 待办分页：两个都是「跟她说话」的页面，
               所以留在同一个 #bubble 里，不再另开悬浮面板。
             -->
             <div id="bubble-tabs" class="bubble-tabs" role="tablist" aria-label="对话框页面">
@@ -314,7 +314,7 @@
             id="bubble-input"
             class="bubble-input"
             rows="3"
-            placeholder="为什么不问问大肥鱼？"
+            placeholder="想问什么？"
             spellcheck="false"
             autocomplete="off"
             aria-label="输入内容"
@@ -435,7 +435,7 @@
               <!-- 提示语一行：左边是状态（renderer.js 写入），右边是低调的「清除」文字按钮。
                    清除 key 属于低频且有破坏性的操作，所以不做成独立按钮，只留一条文字链。 -->
               <p class="settings-note settings-note--row">
-                <span id="key-status" class="key-status">还没填饭卡：能聊，但只有几句本地台词</span>
+                <span id="key-status" class="key-status">还没填钥匙：能聊，但只有几句本地台词</span>
                 <button id="key-clear" class="settings-link" type="button" title="清除已保存的 Key">
                   清除
                 </button>
