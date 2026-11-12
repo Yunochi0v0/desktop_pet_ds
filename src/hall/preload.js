@@ -24,6 +24,11 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:open-backend-download');
   },
 
+  /** 打开 DSH 页面的开发者工具（看 Network / Console） */
+  openDshDevTools() {
+    return ipcRenderer.invoke('hall:open-dsh-devtools');
+  },
+
   /** 装完回来重新探测，不用重启应用 */
   recheckBackend() {
     return ipcRenderer.invoke('hall:recheck-backend');

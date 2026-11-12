@@ -20,6 +20,66 @@ const PLATFORM_ORIGIN = 'https://platform.deepseek.com';
 const CALLBACK_PATH = '/oauth/callback';
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 
+const APP_VERSION = (() => {
+  try {
+    return require('../../package.json').version;
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+/**
+ * 平台要求每一个 /auth-api/v0/dsh/* 请求都带客户端身份头。
+ *
+ * 2026-11 实测：`auth_exchange` 缺 `x-client-platform` 会直接返回
+ *   HTTP 422 {"detail":[{"loc":"header.x-client-platform"}]}
+ * 补齐之后同样的请求（假 code）就变成 200 + biz_msg=INVALID_CODE，
+ * 说明 422 是「缺头」而不是「code 无效」。
+ *
+ * 取值照抄 DSH 官方实现（dsh-deepseek-account）：
+ *   桌面端 desktop-win / desktop-mac，网页端 web；bundle-id 故意留空。
+ */
+function clientHeaders(platform, version, locale) {
+  const name = String(platform || '');
+  const isDesktop = /^(win32|darwin)$/i.test(name);
+  const wireLocale = String(locale || '').toLowerCase().startsWith('zh') ? 'zh_CN' : 'en_US';
+  return {
+    'x-client-bundle-id': '',
+    'x-client-platform': isDesktop ? (name === 'win32' ? 'desktop-win' : 'desktop-mac') : 'web',
+    'x-client-version': String(version || APP_VERSION),
+    'x-client-locale': wireLocale,
+    // 平台要的是「相对 UTC 的秒数」，JS 的 getTimezoneOffset() 是反的分钟数
+    'x-client-timezone-offset': String(-new Date().getTimezoneOffset() * 60),
+  };
+}
+
+/**
+ * 把平台的错误响应翻译成能看懂的句子。
+ * 以前的实现只写 `平台返回 HTTP 422`，把 body 丢了 ——
+ * 用户和我们都只能对着一个数字猜，实际上 body 里写清楚了缺哪个字段。
+ */
+function describeHttpError(status, raw) {
+  let detail = '';
+  try {
+    const payload = JSON.parse(String(raw || ''));
+    if (Array.isArray(payload.detail)) {
+      detail = payload.detail
+        .map((item) => (item && item.loc ? String(item.loc) : JSON.stringify(item)))
+        .filter(Boolean)
+        .join('、');
+    } else if (payload.detail) {
+      detail = String(payload.detail);
+    } else if (payload.message) {
+      detail = String(payload.message);
+    } else if (payload.msg) {
+      detail = String(payload.msg);
+    }
+  } catch {
+    detail = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+  return detail ? `平台返回 HTTP ${status}（${detail}）` : `平台返回 HTTP ${status}`;
+}
+
 let running = null;
 
 function base64url(buffer) {
@@ -44,15 +104,22 @@ function resultPage(ok, title, message) {
 </div></body></html>`;
 }
 
-async function platformCall(method, body, signal) {
+async function platformCall(method, body, signal, headers = {}) {
   const response = await fetch(`${PLATFORM_ORIGIN}/auth-api/v0/dsh/${method}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...clientHeaders(process.platform, APP_VERSION, body && body.locale),
+      ...headers,
+    },
     body: JSON.stringify(body),
     signal,
   });
 
-  if (!response.ok) throw new Error(`平台返回 HTTP ${response.status}`);
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '');
+    throw new Error(describeHttpError(response.status, raw));
+  }
 
   let payload;
   try {
@@ -95,6 +162,8 @@ async function authorize({ deviceId, locale = 'zh_CN', loginSource = 'web', open
   const { verifier, challenge } = createPkce();
   const state = base64url(crypto.randomBytes(16));
   const id = String(deviceId || '').trim() || crypto.randomUUID();
+  // 两次平台调用共用同一组身份头；locale 用调用方传进来的界面语言
+  const headers = clientHeaders(process.platform, APP_VERSION, locale);
 
   const { server, port } = await listen();
   running = { controller, server };
@@ -153,7 +222,7 @@ async function authorize({ deviceId, locale = 'zh_CN', loginSource = 'web', open
       redirect_uri: redirectUri,
       locale,
       login_source: loginSource,
-    }, controller.signal);
+    }, controller.signal, headers);
 
     const authorizeUrl = init && init.authorize_url;
     if (!authorizeUrl) throw new Error('平台没有返回授权地址');
@@ -172,7 +241,7 @@ async function authorize({ deviceId, locale = 'zh_CN', loginSource = 'web', open
       device_id: id,
       device_model: `${process.platform}-${process.arch}`,
       os_version: `${os.type()} ${os.release()}`,
-    }, controller.signal);
+    }, controller.signal, headers);
 
     if (!exchanged || !exchanged.token) throw new Error('平台没有返回账号令牌');
 
@@ -196,5 +265,7 @@ function cancel() {
 module.exports = {
   authorize,
   cancel,
+  clientHeaders,
+  describeHttpError,
   PLATFORM_ORIGIN,
 };

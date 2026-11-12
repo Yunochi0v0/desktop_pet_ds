@@ -2611,3 +2611,36 @@ LOCALAPPDATA 根 / 深度 / tried 明细 / 进程探测各 1 条）。
   校验：安装器 PE 元数据含 `ProductName=Prompt Pet`、`FileVersion=0.2.6`、`CompanyName`；
   `win-unpacked` 的 `Prompt Pet.exe` 同样带元数据；asar 内新文件齐全。
 - 两个包都复制到 `outputs/`（会话产物目录）直发，不走 Release。
+
+### 2026-11-12 DSH 账号登录 422 定位（真机反馈：浏览器登录回来报 HTTP 422）
+
+现象：Windows 用户在浏览器完成 DSH 授权后回到工作台，界面显示 `HTTP 422`，
+只能改装 API Key 才可用。
+
+排查路径（没有靠猜，直接问平台）：
+
+1. 先读我们自己的实现 `src/hall/dsh-login.js`：auth_init → 浏览器授权 → 本地
+   `127.0.0.1:<随机端口>/oauth/callback` 收 code → auth_exchange 换 token。
+2. 读 DSH 官方实现（`app.asar` 里的 `dsh-deepseek-account-platform`）对比字段，
+   发现两边 `auth_init` / `auth_exchange` 的 body **完全一致** —— 说明不是字段名写错。
+3. 但官方在 `dsh-deepseek-account` 里有一组 `platformClientHeaders`：
+   `x-client-bundle-id` / `x-client-platform` / `x-client-version` /
+   `x-client-locale` / `x-client-timezone-offset`。我们一个都没发。
+4. 直接对平台做对照实验（假参数，不涉及任何账号）：
+   - `auth_init` 不带这批头 → **200**（初始化不校验）
+   - `auth_exchange` 不带 → **422**，body：`{"detail":[{"loc":"header.x-client-platform"}]}`
+   - 只补上这批头，同样的假 code → **200**，`biz_msg: INVALID_CODE`
+
+结论：422 = 缺请求头。和 Cookie、partition、OAuth 回调、Origin/Referer 都无关
+（这是我们主进程 `fetch` 发的请求，压根不经过页面，DevTools 的 Network 里看不到）。
+
+修复：
+- `dsh-login.js` 新增 `clientHeaders()`，照抄官方取值（桌面端 `desktop-win` /
+  `desktop-mac`，其余 `web`；时区偏移用「相对 UTC 的秒数」）。
+- `platformCall()` 现在解析错误响应体，`describeHttpError()` 会把
+  `detail[].loc` 拼进消息，缺哪个字段直接可读。
+- 顺手补了排查设施：工作台诊断区「DSH 开发者工具」按钮 + DSH 视图内
+  `F12` / `Ctrl+Shift+I`（mac `⌘⇧I`）。
+
+测试：187 pass / 0 fail（新增 `test/dsh-login.test.js` 4 条）。
+实测：用修好的 `clientHeaders()` 真发 `auth_init` → 200 且拿到 `authorize_url`。

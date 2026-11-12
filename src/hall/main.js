@@ -924,7 +924,19 @@ function createDshView() {
     console.warn('[Hall] DSH 页面无响应');
   });
 
-  // 不再用 before-input-event：那个接口拿不到输入法状态，
+  // 只给开发者工具留一个快捷键：WebContentsView 没有菜单栏，
+  // 不铺这一层的话，用户在 DSH 页面里根本打不开 Network 面板。
+  dshView.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const key = String(input.key || '').toLowerCase();
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    if (key === 'f12' || (mod && input.shift && key === 'i')) {
+      event.preventDefault();
+      dshView.webContents.openDevTools({ mode: 'detach', activate: true });
+    }
+  });
+
+  // 不再用 before-input-event 处理回车：那个接口拿不到输入法状态，
   // 中文选词的回车会被误判成提交。现在交给 dsh-probe 判断。
   // 先清掉历史登录 cookie，否则请求头会一路涨到 431。
   (async () => {
@@ -2075,6 +2087,14 @@ function registerIpc() {
     saveConfig();
     pushDshStatus();
     return { ok: true, autoStart: config.autoStart };
+  });
+
+  ipcMain.handle('hall:open-dsh-devtools', () => {
+    if (!dshView || dshView.webContents.isDestroyed()) {
+      return { ok: false, message: 'DSH 视图还没创建' };
+    }
+    dshView.webContents.openDevTools({ mode: 'detach', activate: true });
+    return { ok: true };
   });
 
   ipcMain.handle('hall:reconnect', () => {

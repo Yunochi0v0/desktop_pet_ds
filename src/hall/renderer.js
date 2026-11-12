@@ -885,6 +885,15 @@ $('btn-diag-save-bin')?.addEventListener('click', async () => {
   setTimeout(refreshDiagnostics, 900);
 });
 
+$('btn-diag-devtools')?.addEventListener('click', async () => {
+  try {
+    const res = await window.hallAPI.openDshDevTools();
+    if (!res || !res.ok) showToast((res && res.message) || '打不开开发者工具');
+  } catch {
+    showToast('打不开开发者工具');
+  }
+});
+
 $('btn-diag-copy')?.addEventListener('click', async () => {
   if (!lastDiagnostics) return;
   const text = lastDiagnostics.text || '';

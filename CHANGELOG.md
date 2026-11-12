@@ -1,5 +1,29 @@
 # 更新日志
 
+## [0.2.7] - 2026-11-12
+
+### Fixed
+
+- **DSH 账号登录必定失败，界面报 `HTTP 422`**。根因是平台要求
+  `/auth-api/v0/dsh/*` 的每个请求都带客户端身份头，而我们一个都没发：
+  `x-client-bundle-id`、`x-client-platform`、`x-client-version`、
+  `x-client-locale`、`x-client-timezone-offset`。
+  实测对照：
+  - 不带 → `422 {"detail":[{"loc":"header.x-client-platform"}]}`
+  - 带上 → `200 {"code":0,"data":{"biz_code":1,"biz_msg":"INVALID_CODE"}}`（假 code 的正常反应）
+
+  也就是说：**422 是「缺请求头」，不是「授权码无效」，更不是 Cookie 问题**。
+  授权浏览器、本地回调、PKCE 都是好的，卡在最后一步换 token。
+- **平台报错只显示状态码**：`platformCall` 以前把响应体整个丢掉，只剩
+  「平台返回 HTTP 422」。现在会解析 `detail[].loc` 并拼进错误信息
+  （如「平台返回 HTTP 422（header.x-client-platform）」），缺字段能一眼看见。
+
+### Added
+
+- 工作台诊断区新增「DSH 开发者工具」按钮，DSH 视图里也支持 `F12` /
+  `Ctrl+Shift+I`（mac 是 `⌘⇧I`）打开。以前 WebContentsView 没有菜单栏，
+  用户根本看不到 Network 面板。
+
 ## [0.2.6] - 2026-11-12
 
 ### Fixed
