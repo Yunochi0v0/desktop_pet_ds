@@ -20,3 +20,6 @@ Thumbs.db
 
 # 图标生成的中间文件
 build/icon.iconset/
+
+# 本地临时工作目录（素材生成 / 备份）
+.deepworks/

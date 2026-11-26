@@ -91,7 +91,7 @@
 
   // 时段只用来打破「同一个状态永远同一句」的重复感，
   // 不改变状态机本身的饭点/深夜判定（那在 lifecycle 里）。
-  const PILL = { work: '工作中', eat: '吃饭中', sleep: '睡着了' };
+  const PILL = { work: 'WORKING', eat: 'EATING', sleep: 'SLEEPING' };
   const BUBBLE = {
     work: { name: '专注模式', text: '大厅已就位。右边是你的工作台，左边是我。' },
     eat: { name: '休息模式', text: '我去盛碗饭。你回来的时候，屏幕会先亮一下。' },

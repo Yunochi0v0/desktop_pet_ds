@@ -2758,3 +2758,1921 @@ macOS 就报「启动无响应」。
 改：`secret-store.js`（AES-256-GCM + PBKDF2 of IOPlatformUUID），Windows 保留 DPAPI；
 新增 `pet-secret:has`（只 stat）；启动用 light 模式不解密；旧密文迁移到新格式。
 测试 201 pass。
+
+### 2026-11-17 模型中心：多模型 / 多供应商 / 分模型人格
+
+用户要求把「填 API Key」改成「切换模型」，并让每个模型的人格、情感、记忆独立。
+六项口径已确认，写进 `PLAN_MODEL_CENTER.md` 与 `DECISIONS` D52—D59。
+
+改了什么：
+- 新增 `src/model-registry.js`（纯逻辑：条目规范化、校验、立绘回落）与
+  `src/model-store.js`（models.json + 立绘复制，原子写 0600）。
+- 新增 `src/ai-gateway.js`：请求体拼装、余额解析、错误文案；
+  聊天 / 记忆整理 / 意图解析 / 招式推荐全部改走主进程 `ai:complete`。
+- `secret.bin` 升级为多条目（`{v:2, entries:{...}}`），旧单 Key 自动迁到 `model:ds`。
+- 渲染层存储键走 `model:<id>:` 命名空间；旧键幂等迁到 `model:ds`。
+- 设置页「API Key」卡片 → 「模型」卡片 + 「管理模型」按钮；
+  「换台机器」人格卡片移入模型中心。
+- 新增独立窗口 `model-center.html/js/css` + 专用 preload：
+  切换 / 添加 / 编辑模型、Key、token、温度、余额网址、人格、三档立绘上传。
+- 余额改由主进程按供应商解析；自定义可填 `balanceUrl`，不填显示「不支持」。
+- 工作台人格面板新增「从桌宠模型导入」（快照写入 `.pet/persona.md`）。
+- Kimi / GLM 三档待机图落到 `src/assets/models/`。
+
+怎么验的：
+- `npm test` 229 pass（新增 `model-registry` 12 项、`model-store` 7 项、
+  `ai-gateway` 9 项）。
+- `PET_MODEL_CENTER_AUTO=1 npm start`：模型中心窗口打开，列表/表单/立绘区
+  文本与交互元素齐全，无渲染层 console error。
+- `PET_HALL_AUTO=1 npm start`：工作台正常拉起 DSH，人格区无报错。
+- 实查 `userData/models.json`：只有配置，无 Key；`secret.bin` 100 字节；
+  旧键已迁出 `model:ds:chat_history` / `favor` / `pet_mood`。
+
+未验（需要真人点一遍）：
+- 真实模型添加 / Key 保存 / 聊天 / 余额（需要用户自己的 Key 与网络）；
+- 三档立绘上传后的实际显示；
+- 工作台导入人格后的 AGENTS.md 内容（需要选定工作区）。
+
+---
+
+## 2026-11-17（晚）· 内置 Kimi / GLM 条目与人格
+
+改了什么：
+- 新增 `src/model-presets.js`：DS / Kimi / GLM 三条预置，含 Kimi 与 GLM 的完整
+  `persona`（≤8000 字）和 6 句 `offline` 台词。文案来源是
+  `~/Desktop/素材/Prompt-Pet-多模型多角色-实现提示词.md` §5.2.1 / §5.2.2 / §5.2.3。
+- `model-store.load()`：首次启动落三条；老 `models.json` 只补缺失条目，
+  写 `presetsSeeded: 1`，之后不再重复补。
+- `model-registry.normalizeModel()` 新增可选 `offline`（≤24 句、每句 ≤160 字）。
+- 渲染层 `pickOfflineLine()`：当前模型带 `offline` 时优先用它，
+  不再冒出白熊娘台词；跨模型用完后随机复用，尽量不连续重复。
+- 模型中心无需改代码：三条条目自动出现在列表里，Kimi / GLM 显示
+  「未配 Key」，填 Key 即可切换使用。
+- 文档：`PLAN_MODEL_CENTER` 增 §3.1.1 / §8.1 与两条验收；`DECISIONS` 增 D60。
+
+怎么验的：
+- `npm test` **238 pass**（新增 `test/model-presets.test.js` 7 项：
+  首装三条、老文件补条目不覆盖、只补一次、人格关键约束、GLM 不是狐娘、
+  预置可通过校验、立绘按月/档回落）。
+- 真实 userData 启动前只有 `ds`；跑一次 `npm start` 后变成
+  `ds / kimi / glm`，`presetsSeeded: 1`，DS 的名称与温度未被改动。
+- `PET_MODEL_CENTER_AUTO=1 npm start`：列表出现 Kimi（Moonshot ·
+  kimi-k2-0905-preview）与 GLM（智谱 · glm-4.6），均标「未配 Key」，无 console error。
+- 备份：改动前 `models.json` 已存到 `.deepworks/tmp/models.json.bak-*`。
+
+未验（需要真人点）：
+- 切到 Kimi / GLM 后的实际立绘与聊天口吻（需要先填对应 Key）。
+- DS 人格未动，仍是现有白熊娘 `SYSTEM_PROMPT`；设计稿里的「蓝发鲸鱼娘」是另一版，
+  本轮没有覆盖 DS 文案。
+
+---
+
+## 2026-11-17（深夜）· 桌宠模式去白熊娘 + 角色名跟随模型
+
+改了什么：
+- `SYSTEM_PROMPT` 改回 DS：蓝发、鲸鱼鳍耳、鲸鱼尾、深蓝白女仆裙、鲸鱼徽章；
+  动作描写从耳朵/围巾改为鳍耳/尾巴/湿发。语气与输出约束未动。
+- `offline-persona.js` 替换 8 句带围巾/耳朵的台词与 1 个「蠢熊」关键词；
+  `first-3` 的「站到长毛」改为「站到潮汐都停了」。
+- 气泡标题三处、设置页模型卡片 meta、待办旁白署名全部改走 `characterName()`；
+  角色名按 `artTemplate` 映射 DS/Kimi/GLM，自定义立绘退回条目 `name`。
+- `.todo-say::before` 改为 `attr(data-who)`，署名由 JS 写入。
+- 托盘 tooltip `Prompt Pet · 白熊娘` → `Prompt Pet`。
+- 未配 Key 时输入框提示改为「未配 Key · 现在是离线台词」；
+  切换成功提示 2.5 秒后自动回到这个常态提示。
+- `docs/CHARACTER.md` 整篇重写（DS / Kimi / GLM 三角色卡 + 命名规则 + 自检清单）。
+- `DECISIONS` 增 D61；`PLAN_MULTI_CHARACTER` §1.1 / §4-D / §7 标注执行完毕。
+
+怎么验的：
+- `npm test` 238 pass。
+- `npm start` 无 console error；气泡标题为 `DS`，托盘 tooltip 为 `Prompt Pet`。
+- `rg "白熊|雪原|围巾" src/` 只剩三处「不要提……」的禁止词，无角色残留。
+
+未验（需要真人点）：
+- 切到 Kimi / GLM 后气泡标题、待办署名是否即时变化（需要先配 Key 才能聊）。
+- 未配 Key 时输入框提示的实际观感。
+
+---
+
+## 2026-11-17（续）· Kimi / GLM 动作立绘 + 分桶台词 + 彩蛋
+
+改了什么：
+- 从 `~/Desktop/素材/动作/` 接入 16 张动作图，落到
+  `src/assets/models/{kimi,glm}/{high,max}-{code,cheer,sleep,sad}.png`；
+  `PRESET_ART` 补齐五状态，走神 / 慌张继续回落同档待机。
+- `model-registry` 新增 `normalizeOffline()`：`offline` 支持字符串数组（旧）与
+  分桶对象 + `eggs`（新），带每桶 / 总数 / 单句长度上限。
+- `offline-persona` 新增 `pickLineFrom(rawTable, ctx)` 与 `toLineTable()`；
+  情绪桶同时认 `low/high` 与 `moodLow/moodHigh`，中午并到 afternoon、傍晚并到 night。
+- 预置 Kimi / GLM 各写 39 句台词（11 个桶）+ 5 个彩蛋键：
+  Kimi = 嘉豪 / 长笛 / 书 / Kimi / GLM；GLM = 摸鱼 / 铃铛 / 猫 / Kimi / GLM。
+- 渲染层新增 `matchModelEgg()`：短句触发、本次运行去重、在线离线都生效；
+  `pickOfflineLine` 优先彩蛋，其次分桶，最后 `pickLine`。
+- `model-store` 迁移：`presetOfflineVersion: 2`，把旧的平铺 6 句升级为分桶，
+  已是分桶的自定义条目不覆盖。
+- 文档：`CHARACTER.md` 增 §7（分桶 / 彩蛋 / 动作立绘表），`DECISIONS` 增 D62。
+- 顺手修：待办欢呼图原来写死 `pet-cheer.png` / `pet-max-cheer.png`，
+  切到 Kimi / GLM 后会冒出 DS 的图；改为 `modelArtFor('high'|'max','cheer')`。
+
+怎么验的：
+- `npm test` **242 pass**（新增 4 项：动作立绘映射、分桶结构与彩蛋键、
+  按时间 / 情绪 / 意图落桶、旧数组升级且不覆盖自定义）。
+- 真实 `userData/models.json` 启动后：`presetOfflineVersion: 2`，
+  Kimi / GLM 的 `offline` 均为 12 个键（11 桶 + eggs），彩蛋键完整。
+- `npm start` 无 console error。
+
+未验（需要真人点）：
+- 切到 Kimi / GLM 后，专注 / 欢呼 / 睡觉 / 难过 四张图的实际显示效果。
+- 说「摸鱼」「嘉豪」时彩蛋是否命中且只触发一次。
+
+---
+
+## 2026-11-17（续二）· 猜拳与十连胜彩蛋补 Kimi / GLM 台词
+
+改了什么：
+- `model-presets.js` 新增 `PRESET_GAME`：三角色各自的猜拳邀请语、出拳播报、
+  赢 / 输 / 平三句，以及十连胜递信的四段台词（stop / give / keep / seen）。
+- `model-store.decorate()` 按 `artTemplate` 注入 `game`，不写进 models.json。
+- 渲染层：`GAME_LINES` 降级为兜底，新增 `gameTaunt / gameInvite / gameMovesText /
+  letterEggLines`；`playRound`、`gameScoreText`、`maybeTriggerLetter`、
+  `handleLetterClosed` 全部改为按当前角色取词。
+- 顺手：`index.html` 里写死的「出拳吧，本小姐让你先」只是占位，进牌桌就会被
+  `renderGameScore()` 覆盖，无需改。
+
+怎么验的：
+- `npm test` **243 pass**（新增 1 项：三角色 game 字段完整、DS 可兜底、
+  models.json 里没有 game 键）。
+- `npm start` 无 console error。
+- 代码层确认 `store.get('kimi').game.egg.give` 含「手滑」、
+  `glm.game.win` 含「尾巴」、`ds.game.moves` 含「本小姐」。
+
+未验（需要真人点）：
+- 切到 Kimi / GLM 连赢十把，实际看到递信文案与读信后的两句回话。
+
+---
+
+## 2026-11-17（续三）· 修复「切标准 / 极致仍显示轻量」+ 立绘裁透明边
+
+现象：切到 Kimi 后点「标准」「极致」，状态行变了，立绘还是 Q 版（轻量图）。
+
+定位（CDP 连渲染进程实测）：
+- `state.depth` 已经是 `max`，`state.box` 也变成 210×315，但
+  `state.faceSrc` 仍停在 `./assets/models/kimi/low-pot.png`。
+- 直接求值：`modelArtFor('max','pot')` = `max-pot.png`（正确），
+  但 `currentSpriteSrc()` = `low-pot.png`。
+- 根因：`currentSpriteSrc()` 不传 depth 时，`spriteSrcForFace()` 里
+  `normalizeDepth(undefined)` 回落到 `DEFAULT_DEPTH = 'low'`，
+  于是「当前档位」被悄悄换成了轻量。
+  `runMorph()` 里正是无参调用 `currentSpriteSrc()`，所以换档动画结束又把图写回轻量。
+- 这个 bug 对所有模型都生效（DS 的轻量与标准同为 Q 版，所以一直没被发现）。
+
+修复：
+- `spriteSrcForFace()` / `spriteSrcForDepth()` 的档位兜底改成
+  `normalizeDepth(depth || state.depth)`，并写明为什么不能省。
+
+顺带处理立绘尺寸：
+- Kimi / GLM 的 max 图是 449×1120 画布、内容只占 68% / 78% 高，
+  放进 210×315 画框里人比 DS 小一圈。
+- 按「档位」取所有状态的并集 bbox 裁掉透明边（+3% padding），同档共用一张画布，
+  避免切状态时人物忽然变大变小。裁完：kimi high 339×398、kimi max 495×951、
+  glm high 377×398、glm max 495×959。原图备份在 `.deepworks/tmp/art-backup/`。
+
+怎么验的：
+- CDP 依次点击三档，`faceSrc` 分别为 `low-pot.png` / `high-pot.png` / `max-pot.png`，
+  画框 192×192 / 190×250 / 210×315；截图三张确认视觉差异明显。
+- `npm test` 243 pass；`npm start` 无 console error。
+
+未验：
+- 轻量档贴屏幕右边缘时，`.pet-sprite` 的 `scale(1.1)` 仍有约 5% 溢出被裁，
+  这是既有行为，与本次改动无关。
+
+---
+
+## 2026-11-17（续四）· 模型中心折叠 Kimi / GLM 的内置人格
+
+改了什么：
+- `model-store.decorate()` 注入 `preset`：条目 id 属于 `ds` / `kimi` / `glm`
+  且 `personaEdited !== true` 时标出来。
+- `model-center`：人格字段改成「字段头 + 锁块 + textarea」；默认 `textarea.hidden = true`，
+  显示「内置人格已隐藏 · 共 741 字，切换到这个模型时自动生效」+「查看并编辑」。
+  再点一次「恢复隐藏」会丢掉本次编辑，回到条目原文。
+- `collectForm()` 在折叠态**不写 persona 键**；`upsert()` 里只要有 `input.persona`
+  就把 `personaEdited` 置 true。
+- 顺手：DS 的 persona 为空，不折叠（没有可藏的内容）。
+
+怎么验的：
+- `npm test` **244 pass**（新增 1 项：折叠态保存后原文不变、preset 仍在；
+  提交 persona 后 `personaEdited=true`、`preset=null`）。
+- CDP 连模型中心实测：
+  - 选 Kimi → `preset=kimi`、textarea 隐藏、锁块显示「共 741 字」、按钮「查看并编辑」；
+  - 点开 → 741 字可见、按钮变「恢复隐藏」；再点 → 回到折叠；
+  - 折叠态点保存 → `collectForm()` 的输出里**没有 persona 键**，状态「已保存。」，
+    磁盘上 Kimi 的 persona 仍 741 字、`personaEdited=false`、`preset=kimi`（保存后仍折叠）。
+- 改动前备份：`.deepworks/tmp/models.before-hide.json`。
+
+边界：
+- 只是界面折叠。渲染层仍需要人格拼请求，DevTools 里能看到全文。
+
+---
+
+## 2026-11-17（续五）· 内置人格搬回代码，Kimi / GLM 和 DS 一样不落盘
+
+为什么改：
+- DS 的人格一直在 `renderer.js` 的 `SYSTEM_PROMPT`，条目里是空的；
+  Kimi / GLM 却把 741 / 716 字写进了 `models.json`，两套口径。
+- 更麻烦的是老文件里存的是旧版（"不要提白熊"），代码常量已经改过；
+  上次的折叠只是把旧文本藏起来，实际发给模型的还是旧那份。
+
+改了什么：
+- `model-presets.js`：`presetModels()` 的 `persona` 一律为 `''`；新增
+  `PRESET_PERSONA = { ds:'', kimi: KIMI_PERSONA, glm: GLM_PERSONA }`。
+- `model-store.decorate()`：注入 `personaBuiltin` / `personaResolved`（用户写的 || 内置），
+  `preset` 只用于界面提示。
+- `model-store` 迁移 `presetPersonaVersion: 2`：预置条目且没被编辑过 → 清空 persona。
+- `renderer.js`：启动与切模型都读 `personaResolved`（DS 仍回落 `SYSTEM_PROMPT`）。
+- `hall/main.js`：「从模型导入人格」的 `hasPersona` 与正文都改用 `personaResolved`，
+  否则 Kimi / GLM 会显示"还没有独立人格"。
+- 模型中心：删掉折叠用的锁块 / 按钮，人格框回到普通 textarea；
+  hint 按条目变（预置显示内置字数，DS 说明用默认人格）。
+
+怎么验的：
+- `npm test` **245 pass**（新增/改写 2 项：预置条目 persona 为空但 resolved 有值；
+  保存不带 persona 不改 resolved，写入覆盖、清空还原）。
+- 真实 `models.json` 迁移后：kimi / glm 的 `persona` 都是 0，`resolved` 741 / 716，
+  `presetPersonaVersion: 2`。
+- CDP 实测：
+  - 模型中心选 Kimi → 人格框 0 字、hint「留空 = 使用内置的 Kimi 人格（741 字）」、无锁块；
+  - 折叠态（现为普通空框）点保存 → 磁盘上 persona 仍 0、`personaEdited` 未置 true；
+  - 切到 Kimi → 渲染层 `state.modelPersona` 741 字，开头「你是 Kimi，住在用户…」；
+    切回 DS → 0（走 SYSTEM_PROMPT）。
+- 迁移前备份：`.deepworks/tmp/models.before-persona-code.json`。
+
+---
+
+## 2026-11-17（工作台）· DSH 映射框架 + 自绘会话界面
+
+改了什么：
+- 新增 `src/hall/dsh-map.js`：注入 DSH 页面，产出 `{sessions, workspaces, active,
+  messages, busy, stage, auth, approvals}`，并提供 `openSession/newSession/send/stop/grant/approve`。
+- `src/hall/dsh-probe.js`：把主世界的 `postMessage` 转发成 `hall:dsh-map`。
+- `src/hall/main.js`：`workbenchMode` 默认 true（视图 detach）；`injectMapper()` +
+  3 秒轮询补注入；IPC `hall:map-cmd` / `hall:dsh-map` / `hall:open-native`
+  （原生窗口独立打开，不覆盖大厅）。
+- `src/hall/index.html`：`.dsh-slot` 内新增 `.wb` 两栏工作台（会话栏 + 消息/输入），
+  placeholder 保留给未连接状态。
+- `src/hall/renderer.js`：订阅 `hall:map-state` 渲染；Enter 发送、Shift+Enter 换行、
+  自动高度、忙闲/停止、授权按钮。
+- `src/hall/style.css`：`.wb-*` 一套深色样式（用户后续改 UI 只需动这一段）。
+
+怎么验的（CDP 连大厅与 DSH 页面）：
+- 启动 → 自动拉起 DSH（54957）→ 自动完成 6 步授权，`wb-auth` 隐藏；
+- 会话列表 5 行（含工作区分组）；打开「大一微积分」→ 12 条消息，用户/助手/时间正确；
+- 新建会话 → 发送「只用一句话回答：你现在能做什么？」→ 2 条消息，回复正常显示；
+- 发送「用 bash 跑一次 pwd」→ 渲染出 `thought / tool / assistant`
+  （`运行命令 Print working directory`）；
+- 全程 DSH 视图未挂进窗口，`document.body.dataset.dsh === 'ready'`。
+
+已知：
+- 批准卡片没有实测样本（默认权限「工作区内修改」不弹），接口已留；
+- 消息是纯文本，markdown 结构会退化。
+
+---
+
+## 2026-11-17（工作台·续）· 界面重做：终端机风 + 严格按手稿排版
+
+改了什么：
+- `src/hall/index.html` 全量重写：9 个页面（登录 / 工作 / 设置 / DSH 设置 / 插件 /
+  通知 / 本地用量 / 帮助 / 指南）都是独立页，不再用弹窗叠层；旧侧栏
+  （`side-title`、`side-text`、`bubble*`、`week-*`、`theme-swatches`）连同主题配色一起删掉。
+- 新增 `src/hall/terminal.css`：黑底 `#000`、黄线 `#c9a227`、奶白字 `#f2ead3`，
+  `.t76-raise` / `.t76-sink` 两档凹凸，扫描线与暗角，全部挂在 `.t76` 作用域下。
+- 新增 `src/hall/ui-router.js`：`window.t76.show/back/entered`，`Esc` 返回，
+  会话区折叠，DSH 内置设置与插件页的数据装载。
+- 工作页按手稿重排为三栏：左栏＝状态栏 +（虚线）+ 会话区；中间列＝动画 / 对话 /
+  对话框（含功能栏右缘的「招式库」）；**右栏＝与左栏等宽的功能栏**，6 项横排
+  「图标 + 文字」：通知 / 本地用量 / 工作台设置 / DSH 内置设置 / 帮助(使用指南) /
+  DSH 插件；招式库 ≡ 在栏内、对话区高度处贴右缘，点开从右侧拉出 560px 抽屉。
+- 主题配色（4 套）与桌宠侧栏相关代码移除；`applyTheme` 变成 no-op（固定 `terminal`）。
+- `dsh-map.js`：`readSettings()` 读 DSH「插件」页那 4 项内置配置，读完点回原会话来恢复；
+  `main.js` 的状态文案改为按 `toggle` 判定（无开关的显示「可直接配置」）。
+- `main.js` 新增 `readDshPluginState()` / `runDshPlugin()` 与 `hall:plugins`、
+  `hall:plugin-install`、`hall:plugin-remove`、`hall:dsh-settings` 四个 IPC；
+  `preload.js` 同步暴露。
+- `renderer.js`：`applyDshStatus` 改为切页（ready → 工作页，否则登录页），
+  设置 / 帮助 / 指南 / 通知 / 用量全部改成 `t76.show(<page>)`，
+  `openPlays` 改成同窗口抽屉并修掉「状态残留导致点了不开」。
+- 折叠态：左栏收成 56px，只留一个 `›` 展开按钮。
+
+怎么验的（CDP 连大厅，`outputs/workbench-terminal-*.png`）：
+- 功能栏 6 项逐个点击，页面依次切到 settings / dsh-settings / plugins / usage /
+  notices / help，`Esc` 与 `← BACK` 都能回工作页，无 console 错误；
+- DSH 设置页显示「已连接 DSH · 21 项内置配置」，4 项各带「可直接配置 / 可读写 / 打开」；
+- 插件页 `profile: web · 13 个依赖 · 10 个启用`；
+- 招式库抽屉从右侧拉出，`COMBO LIBRARY`、24 条招式、分组与推荐区正常；
+- 折叠：`left` 从 228 变 56，状态栏 `display:none`，展开按钮可点回；
+- `npm test` 245 pass / 0 fail。
+
+已知：
+- 批准卡片仍无实测样本；消息是纯文本，markdown 会退化；
+- DSH 官方设置面板（通用 / 模型 / Agent 预设 / 已归档）在 UI 里点不开，
+  这一页只映射插件页那 4 项真实配置。
+
+---
+
+## 2026-11-18 · 工作台：手稿补正（动画尺寸 / 折叠 / 抽屉范围 / 曲面屏）
+
+改了什么：
+- 动画区：宽度回到上一版（铺满中间列），高度按素材 1280×720 的 16:9 缩到
+  `clamp(190px, 28vh, 330px)`（1360×803 下约 215px），动画内容仍按 16:9 居中。
+- 会话区折叠：只收会话列表，状态栏（STATUS / 时间 / 状态 / 今天 / 连接 / 专注 /
+  回桌面）完整保留；折叠宽度 168px，`#dsh-signal` 在窄栏里缩字号。
+- 招式库抽屉：只盖消息区——按 `#dialog-panel` 的实际 rect 写
+  `--plays-top` / `--plays-h`，窗口 resize 与会话折叠后重算；动画区、输入框都完整露出。
+- 终端机曲面：`feDisplacementMap` + canvas 生成的桶形位移图（`scale=24`，
+  边缘最大约 12px，中心 0），`#app` 圆角 18px 裁切，玻璃层加四边压暗、
+  顶部/底部弧光、2px 厚边与内阴影。
+- 状态栏「今天」在陪伴统计还没到之前显示日期，不再空着。
+
+怎么验的（CDP 连大厅，1360×803）：
+- `plays` 与 `dialog-panel` 几何一致：y=257 / h=430，抽屉底 687 = 输入框顶 687；
+- 折叠：`leftW=168`，`status display=block`、`.t76-kv display=flex`，
+  「专注 / 回桌面」横排可点；
+- 动画区宽 916（与对话区左右对齐），高 215；
+- `npm test` 245 pass / 0 fail。
+
+截图：`outputs/workbench-terminal-25-work.png`（工作页）、`-26-fold.png`（折叠）、
+`-27-plays.png`（抽屉）、`-31-crt-final.png`（曲面）。
+
+---
+
+## 2026-11-18 · 工作台第二轮：分区独立 / 曲面重做 / 去塑料感
+
+改了什么：
+- 状态栏与会话区**彻底分区**：左栏不再是一条共用竖框，改成上下两个独立面板
+  （各 1px 边框、3px 圆角、中间 10px 缝）；`.t76-status` 改 `flex: 0 0 auto`、
+  删掉 `max-height: 46%`，折叠只把会话区压到 52px，状态栏的高度和栏宽都不参与联动。
+- 曲面重做：**撤掉整屏 `feDisplacementMap`**（它把边框采样糊了，曲面也没出来），
+  改成玻璃层的四边弧形暗边（`radial-gradient` 椭圆，上下各 40px、左右各 34px）
+  + 四角 120px 压暗 + 顶部斜向反光 + 中心到边缘的径向压暗。
+- 去塑料感：底色从纯黑改深棕 `#0a0804`，`#app` 叠一层 SVG 噪声（overlay，42%），
+  面板加暗底渐变与内高光，标题、状态值、顶栏加琥珀辉光。
+- 主按钮不再是大块亮黄渐变：发送/完成授权改暗底细框，hover 才点灯；
+  专注/回桌面内高光减半、字距加宽。
+
+怎么验的：
+- 折叠：`leftW=228`（不再变窄）、`status h=224` 且 KV 行 `display:flex`，
+  会话区只剩 52px 的头条；
+- 抽屉：`y=257 / h=430`，底部 687 = 输入框顶 687，动画区与输入框完整；
+- 截图：`outputs/workbench-terminal-32-zone.png`、`-33-material.png`（当前）、
+  `-26-fold.png`（折叠）、`-27-plays.png`（抽屉）；
+- `npm test` 245 pass / 0 fail。
+
+备注：辐射终端机样式的检索两次超时（duckduckgo 直连失败），本次按已知的
+Pip-Boy 视觉语言（黑底琥珀单色、扫描线、玻璃弧形暗边、辉光字、方角细框）实现。
+
+---
+
+## 2026-11-18 · 工作台第三轮：严格对齐参考图三（C.A.S.E.S // NEXT）
+
+对着用户给的原图逐项改，之前是按印象做的，下面这些才是图里的实际做法：
+
+| 项 | 之前 | 现在（照图） |
+|---|---|---|
+| 文字颜色 | 奶白 `#f2ead3` | 全暖黄 `#ecda8e`，暗层 `#b6a055`，没有白字 |
+| 中文 | 无衬线（PingFang 回退） | 宋体 `Songti SC`，拉丁仍是等宽，小字号自然发虚 |
+| 消息 | 圆角气泡，左右对齐 | 全宽卡片，左 3px 亮黄竖线，顶部 `▪ 你 / ▪ DSH / ▪ 工具` |
+| 按钮 | 实心黄渐变/暗底块 | 纯描边空心，透明底 + 1px 黄框，hover 才点亮 |
+| 输入框 | 实心凹陷 | 虚线描边，跟图里的搜索框一致 |
+| 扫描线 | 提亮 3px 周期 0.035 | 压暗 4px 周期 0.16（原来 0.36 会把小字吃掉） |
+| 曲面 | 24px 圆角 + 92px 顶暗带 | 12px 圆角 + 四边弧形暗带（顶 42 / 底 42 / 左右 42）+ 四角 220px 压暗 + 球面内暗 |
+| 顶栏 | 一行 10px 小字 | `TODAY` 提到 14.5px 粗体宽字距，底部补图三的长划断口点线 |
+| 卡片底色 | `#060503` 近黑 | `#1a1a10` 暖褐，对话区 `#14120b` |
+
+同时修掉折叠态的老问题：历史上攒了三套互相打架的折叠规则（56px 窄轨、
+竖排按钮、`display:none` 隐藏状态栏），折叠时状态栏会被压到 235px、按钮扁成 22px。
+在文件末尾加了一段 `!important` 归一：折叠只把会话区收到 52px，状态栏宽度、
+高度、字号、按钮全部与展开态一致。
+
+实测：
+- 展开 `status [208×252] / sessions [208×489]`
+- 折叠 `status [208×251] / sessions [208×52]`，`back-btn 182×30`，左栏宽 228
+- 抽屉 `plays [800,257,560,430]`，底 687 = 输入框顶 687
+- 截图 `outputs/workbench-terminal-40-final.png`（主视图）、`-42-drawer.png`、
+  `-44-fold-final.png`
+- `npm test` 245 pass / 0 fail
+
+注意：本地样式改动必须 `Page.reload` 才会生效，只改 DOM 不刷新会测到旧样式。
+
+补：招式库抽屉原来是旧黑底 + 蓝灰字，跟新配色断层；覆盖 `.plays-panel` / `.plays-head` /
+`.plays-item` / 推荐按钮，改成暖褐底 + 黄字 + 描边按钮（截图 `-45-drawer.png`）。
+
+---
+
+## 2026-11-18 · 工作台第四轮：像素字体 / 全英文 / 避开交通灯 / 加大弧面
+
+**先搜了，再改。** 可达的几个源：
+- Typodermic 官方页确认：Pip-Boy 系列终端界面用的是 **Monofonto**（1999 首发、
+  等宽、现在归 Typodermic 商业授权，不能内置分发）。
+- MDN `<feDisplacementMap>` 确认桶形位移的公式与浏览器支持，但整屏位移会重采样发糊，
+  继续沿用玻璃层的弧形暗带方案。
+- DuckDuckGo / Wikipedia / Fandom 多次超时或 403，Bing 结果被本地化稀释；
+  视觉结论以 Typodermic 页面 + 既有 Pip-Boy 语言为准。
+
+替代字体选了 **VT323**（Google Fonts，免费，终端点阵风），woff2 已下载到
+`src/hall/fonts/VT323.woff2`（17.9 KB），不依赖用户额外安装、不联网。
+
+改了什么：
+1. **顶栏下移**：macOS 交通灯在 `(18,16)`（`trafficLightPosition`），顶栏
+   `padding-top: 32px`、`min-height: 59px`；同时修掉 `.t76-work` 写死的
+   `grid-template-rows: 32px` —— 它把 59px 的顶栏裁成 32px，TODAY 和状态药丸
+   都被切掉一半。改成 `auto minmax(0,1fr)`。
+2. **文字回奶白**：`--text: #f4ecd6`、`--text-dim: #cdc3a6`，琥珀只留给边框与描边。
+3. **非会话区全英文 + 像素风**：index.html 里 151 段中文文本 + 23 个
+   `title/placeholder/aria-label` 全部换成英文；`renderer.js` / `copy.js` 的
+   状态药丸、连接态、专注态、空会话提示同步换掉（WORKING / EATING / SLEEPING /
+   CONNECTED / FOCUSING / NO SESSIONS）。
+   字体 `.t76, .t76 *` 用 VT323，中文自动回退宋体；`.wb-msg` 内单独锁回宋体，
+   **会话框里的中文正文不受影响**。
+4. **弧面加大**：`#crt-glass` 顶 38 / 底 54 / 左右 62 的弧形暗带，四角压暗半径
+   220 → 290，球面内暗 0.34 → 0.46；顶栏文字两端加 5% 渐隐 mask，模拟球面边缘。
+5. 顺手修：`html/body` 底色（原来透出旧浅色 `--stage-3`）、状态药丸的亮底块、
+   右上 WORKBENCH 几乎不可见、扫描线 0.16 → 0.11（细笔画像素字被切碎）。
+
+实测（1360×803，dpr 2）：
+- 顶栏完整：`h=59`，TODAY / 日期 / `//` / 时间 / 状态药丸一行；交通灯区域空出 32px
+- 折叠：`status 208×265`、`sessions 208×52`、`back-btn 182×30`，左栏宽 228
+- 抽屉：`[800,459,560,430]`，只盖消息区
+- 设置页 `innerText` 中文残留 `0`
+- `npm test` 245 pass / 0 fail
+- 截图 `outputs/workbench-terminal-52-final.png`、`-53-drawer.png`、
+  `-54-settings.png`、`-44-fold-final.png`
+
+注：截图里顶部和四角的浅色是 `Page.captureScreenshot` 把窗口圆角外的透明区
+合成为白底，不是界面问题。
+
+---
+
+## 2026-11-18 · 工作台第五轮：文字曲率 / 电视横纹 / 二级页面统一 / 设置页可滚动
+
+**用户反馈**：屏幕最边缘的字发虚；要像老电视那样加横向条纹；功能栏字太小；
+其他页面有被遮住的地方；设置与帮助的文字要中文（英文只是艺术手段）；设置页滚不动。
+
+### 改了什么
+
+1. **边缘字发虚 → 用曲率代替渐隐**
+   - 删掉 `.t76-top` 上那条 `mask-image`（5% 处 alpha 0.35，最左边的字必然发虚）。
+   - 新增 `ui-router.js` 的 `t76CurveTexts()`：把 TODAY / WORKBENCH / 页面标题按字符拆成
+     `.t76-ch`，按字符中心到屏幕中心的归一化距离算 `rotateY`（最大 4.5°）、
+     `translateY`（最大 1.6px）、`scaleX`（最小 0.94），中间不动、边缘微微内扣。
+     切页、resize、字体加载完成后都会重算。
+   - 玻璃层左右暗带从 62px / 0.97 重压降到 52px / 0.42，四角 290px / 0.97 → 190px / 0.42，
+     球面内暗 0.46 → 0.26。边缘不再"压黑文字"，弧度交给文字曲率 + 上下带表达。
+
+2. **老电视横纹**：新增 `.t76-bands` 覆盖层（z 8985，在扫描线之下，不挡事件）：
+   2px 黑 / 5px 周期的隔行条纹 + 一条 8.5s 循环下移的荧光带 + 顶部 24px 亮带。
+
+3. **功能栏字号**：11px → 15.5px，图标 12 → 16px，`padding` 9px → 12px，
+   `HELP / GUIDE` 的副标签 9 → 10.5px。
+
+4. **二级页面被遮挡**：所有 `.t76-doc-head` 的 `padding-top` 改成 32px（与顶栏一致），
+   高度 59px，`← BACK` 实测在 `y=34`，交通灯（`y≈16`，底边 22）不再压住它。
+   正文 `padding` 改成 `22px 30px 64px`，给四周弧面留出空间。
+
+5. **二级页面统一成主页面风格**
+   - 头部：渐变底 + 虚线装饰 + 19px 标题（原来 13px 小标题）。
+   - 表格：细实线表头 + 虚线行分隔，干掉斑马纹和圆角。
+   - `h3` 前面加 `// `，`kbd` 改成方角暗底。
+   - `.setting-row` 旧的白色 0.08 边 + 11px 圆角 → `#241d08` 方角暗卡。
+   - 分段控件选中态从"整块填满黄油 + 黑字"改成描边 + 亮字 + 内发光。
+   - 滑杆从系统白条改成 4px 暗轨 + 方块滑块；滚动条全站换成暗金细条。
+   - 专注浮条（旧的蓝白胶囊）改成方角终端牌。
+   - 用量页卡片去掉圆角，空的一周显示"最近 7 天还没有调用记录"。
+
+6. **设置页滚不动**：根因是 `.settings-card { overflow: visible !important }`
+   覆盖了 `.t76-doc-body { overflow: auto }`。改成
+   `.t76-doc-body.settings-card { overflow-y: auto !important }`，并补回
+   `padding: 22px 30px 56px`（原来 `padding: 0 !important` 让内容贴着边）。
+   实测 `scrollHeight 1709 / clientHeight 731`，能滚到底（第 08 诊断段）。
+
+7. **文案中文化**（用户确认：所有二级页面一起改，功能栏标签保留英文做铭牌）
+   - 设置页 8 个分区：`连接 / 提醒 / 环境音 / 脚本钩子 / 免打扰 / 人格 / 记忆 / 诊断`，
+     每个标题后面保留一个英文小字（LINK / ALERTS / …）当装饰。
+   - 帮助页整篇重写为中文（连接、区域说明表、会话、招式库、DSH 配置、快捷键）。
+   - 通知、用量、DSH 配置、插件、人格指南的说明文字一并改中文。
+   - 去掉 `.t76-doc` 上的 `text-transform: uppercase` —— 它会把正文里的
+     `dsh web --no-open` 变成 `DSH WEB ——NO-OPEN`，也会把中文标题里的英文全大写。
+
+8. **顺手修的真 bug**：`#settings` 里有两个 `id="btn-persona-cancel"`
+   （编辑器的"收起"和确认框的"取消"），`getElementById` 只拿到第一个，
+   所以确认框的取消按钮是死的，而点"收起"会顺带把人格开关取消掉。
+   确认框那个改成 `btn-persona-confirm-cancel` 并在 `renderer.js` 里重新绑定。
+
+### 实测（1360×803，dpr 2）
+- 顶栏 `[0,0,1360,64]`，`.t76-tag` 首字 `rotateY -3.53deg`，`mask: none`
+- 二级页头部 `h=72`，`← BACK` 在 `[28,34,69,26]`
+- 设置页 `overflow-y: auto`，`1709 / 731`，滚到底能看到 08 诊断
+- 帮助页 `scrollHeight 1214 / clientHeight 731`，中文 433 字 / 残余英文 97 字（DSH、⌘J 等）
+- 招式库：`[801,289,559,398]`，列表内滚动，推荐区 88px
+- `Runtime.exceptionThrown` 0 条；`npm test` 245 pass / 0 fail
+- 截图：`outputs/workbench-terminal-72-main.png`、`-73-settings.png`、
+  `-62-settings-bottom.png`、`-74-help.png`、`-70-drawer.png`、`-65-usage.png`
+
+---
+
+## 2026-11-18 · 工作台第七轮：DSH 设置页重做 / 多工作区会话 / 公式 / 按钮 / 登录页
+
+### 1. DSH 设置页（原来只映射 4 项、点开没反应）
+
+根因有两层：
+- 旧实现是在**隐藏的 WebContentsView** 里点 DSH 的「插件」页再抓 DOM。
+  视图不在前台时 `innerText` 返回空串，`[aria-label="设置"]` 也不存在，
+  所以「打开」永远没反应、条目也只剩硬编码的 4 个。
+- DSH 的官方设置面板实际读的是 profile 覆盖层
+  `~/.dsh/profiles/web/cordis.patch.yml`（`ui-theme` / `ui-chat` /
+  `agent-default-model` / `agent-preset-registry` …）。
+
+改法：主进程直接读写这份 YAML（js-yaml 已在 node_modules 里）。
+新增 `hall:dsh-config` / `hall:dsh-config-set`：
+- 列表按 DSH 官方的 11 个分区排：账号与余额、通用设置、模型、内置插件、
+  Agent 预设、会话日志、插件、终端、Agent 循环、子智能体、网页搜索。
+- 账号与余额：读 `.credentials.yaml` 判断是否登录；当前模型从配置里读。
+- 通用设置：主题（深色 / 浅色）可直接切，写 `ui-theme.config.preference`。
+- 模型：provider + model 可写 `agent-default-model.config`。
+- 内置插件：列出 `package.json` 里的 10 个 bundle。
+- Agent 预设：写 `agent-preset-registry.config.default`。
+- 其余 6 项在 profile 里没有覆盖，显示「由 DSH 内置默认值控制」，
+  并给「在 DSH 中打开」——走 `hall:open-native` 开一个原生 DSH 窗口。
+- 写盘前备份成 `cordis.patch.yml.bak`，保留文件头部注释，写完提示重启 DSH。
+
+实测：切 light → 读回 light → 切回 dark，YAML 里 `preference` 跟着变，
+`.bak` 已生成；页面 11 个分区全部渲染。
+
+### 2. 会话列表只显示默认工作区
+
+DSH 侧边栏一次只渲染当前工作区，纯 DOM 抓取永远只有一组。
+改成主进程读 `~/.dsh/storages/session_projcache/sessions/*.json`
+（每条带 title / workingDirectory / lastPromptAt），再用
+`workspace.json` 把目录对到工作区标题；只列注册表里的工作区。
+`hall:session-index` 每 15s 刷一次。
+
+跨工作区点击：`openSession` 的入参从字符串改成 `{id, ws}`，
+先把目标工作区展开（轮询 `aria-expanded`），等会话行渲染出来再点。
+顺带修了两个真 bug：
+- `preload.mapCmd` 用 `String(arg)` 把对象压成 `[object Object]`；
+- 主进程 `hall:map-cmd` 又 `JSON.stringify(String(arg))` 压了一次。
+  两处都改成对象原样过 IPC。
+
+实测：分组为 默认工作区 / 桌宠 / 计算机编程 / 烤箱——项目制课程 / 线代，
+点「大一微积分英文授课答疑」能切过去，消息 40 条。
+
+### 3. 数学公式乱码
+
+DSH 用 KaTeX，一道公式在 DOM 里有两份（MathML + katex-html），
+`markdown.innerText` 会把每个 span 拆成一行，于是变成「x / ′ / = / r」。
+改 `dsh-map.readBlock()`：先把每个 `.katex` 换回
+`annotation[encoding="application/x-tex"]` 里的 TeX（包成 `$…$` / `$$…$$`），
+丢掉 `<math>`，再按块级标签补换行。
+渲染端 `fillMessage()` 同时认 `$…$`、`$$…$$`、`\(…\)`、`\[…\]`，
+公式整段等宽显示、不拆行（`white-space: nowrap` / 块级 `pre-wrap`）。
+
+### 4. 按钮去塑料感
+
+`.primary` 原来是「金色渐变 + 内高光 + 外阴影」。现在全部按钮
+（primary / ghost / t76-btn / 发送 / 推荐 / 配色分段）统一成：
+方角、透明底、1px 描边、等宽字；主按钮外面加 `[ … ]` 括号，
+hover 只换描边和字色，active 才是实心反白（平色，不是渐变）。
+
+### 5. 登录页 = macOS Terminal
+
+重写登录区的结构与样式：
+- 平的 #121211 背景，登录页关掉玻璃弧面和横纹；
+- 顶部 34px 的标题条（顺手让开交通灯）；
+- `Last login: <时间> on ttys001` → `user@host ~ % ./prompt-pet --workbench`
+  → 输出几行 → `$ tail -f system.log` → 提示符 + 闪烁光标；
+- 原来的金色大按钮改成命令链接 `› 开始连接`；
+- 卡片、描边、阴影全部去掉，中文回落到宋体，英文用 SF Mono。
+
+### 实测
+- `npm test` 245 pass / 0 fail
+- 重载后 `Runtime.exceptionThrown` 0 条
+- 截图：`outputs/workbench-terminal-80-sessions.png`（多工作区）、
+  `-84-dshset.png` / `-90-dshset-mid.png`（DSH 设置页）、
+  `-87-math.png`（公式）、`-88-login.png`（终端风登录）、
+  `-82-settings.png`（按钮）
+
+### 遗留
+- 公式目前显示的是 LaTeX 源码，没有真正排版：项目里没有 KaTeX，
+  要排版得把它（约 1MB 字体 + 一个 JS）内置进来，属于新增依赖，待定。
+- DSH 设置里 6 个「默认值」分区只能看不能改，profile 里没有它们的键。
+
+## 2026-11-18 · 工作台第八轮：直读 DSH 会话日志 / 真表格 / KaTeX / 折叠 / 导航 / 统计 / 附件
+
+### 换了数据源：不再抓 DOM
+上一轮靠 `dsh-map.js` 抓 DSH 页面的 `innerText`，只拿得到「当前打开的 40 条」，
+表格被压成逐行文字、公式变成一列碎片。这轮改为**主进程直接读 DSH 的会话日志**：
+
+- `~/.dsh/sessions/<cwd 编码>/<session-id>/session.v4.jsonl.zstd`
+- Electron 45 的 Node 24 自带 `zlib.zstdDecompressSync`，9MB 日志解压出 28MB / 11330 行事件
+- 新模块 `src/hall/session-store.js`：`listSessions / readDetail / archiveSession / removeSession / attachmentPath`
+- 事件 → 对话块：`user/message`（含图片）、`assistant/message` 的 `reasoning / tool-call / text`、
+  `tool/result` 按 `callId` 回填
+- 过滤 DSH 自己注入的 user 消息（`<system-reminder>`、`Time sampled while preparing turn …`）
+
+好处：AI 的**原始 markdown** 拿到了，格式与 DSH 一致；历史完整；不用打开 DSH 也能读任意工作区的会话。
+
+### 渲染
+- `src/hall/rich.js`（新）：GFM 表格、围栏代码块、列表、引用、标题、分隔线、行内/块级公式
+- 内置 KaTeX 0.16.22 到 `src/hall/vendor/katex/`（min.js + min.css + 20 个 woff2，592KB）
+- 表格单元格里的 `$…$` 可能含竖线（`$\ln|x|$`），`splitRow` 按数学环境切分
+- 消息区改版：用户靠右实心块 + 图片缩略图；AI 靠左一条竖线；思考与工具合并成 `<details>`，
+  默认折叠，**展开时才建 DOM**（一条会话上千次调用，全量建会卡死）
+- 分页：默认渲染最近 12 轮，顶部「加载更早的 N 轮」
+
+### 其余改动
+- 右侧轮次导航：每轮一个刻度，hover 显示首句，点击跳到该轮（必要时先补分页）
+- 底部统计条：`N 轮 N 步 · X tok/s` / `1.1M tok · 缓存命中 96%` / `上下文 4%`（数据来自 projcache）
+- 会话列表：默认过滤 `archivedSessionIds`，面板头加 `ARCH` 开关；每行 `⋯` 菜单（归档/取消归档、
+  在 DSH 中打开、删除）；顶栏 `SYNC` 强制重读注册表
+- 归档写 `workspace.json`（先 `.bak`）；删除把会话目录移进 `~/.Trash` 并清 projcache 记录
+- 附件：`ATTACH` 按钮 / 粘贴 / 拖放；图片走 `mapCmd('attach')` → `File` + 合成 paste 事件进 DSH 编辑器，
+  文本类（.md/.txt/.json/…）直接读成文本，以「【附件 文件名】」代码块拼进消息
+- 附件显示：`petattach://a/<sha256>` 自定义协议，按文件头判断 png/jpeg/gif/webp
+- 登录页回退玻璃卡片版（大标题 + SYSTEM LOG + 页脚），按钮沿用终端描边风
+- DSH 设置：删掉主题切换；`bash-sandbox / agent-loop / subagent / web / session-log-deepseek`
+  五个 entry 的字段改成可编辑，写入 `cordis.patch.yml`，附「还原上一次写入」
+
+### 实测
+- `npm test` 245 pass / 0 fail
+- 大一微积分：19 轮 / 19 步 / 1.1M tok / 缓存命中 96% / 上下文 4%，与 DSH 原生统计条一致
+- 表格：5 个表格 / 50 个单元格，KaTeX 在单元格内正常排版
+- 附件链路：内容寻址存储的图片 → DSH 编辑器 → 发送 → 日志里出现 `image` content，
+  AI 回答「附件收到了，是一张『3. 公式对照』的对照表」（已确认模型真的看到图）
+- 归档往返：`10/17 → 9/17`，`workspace.json` 备份生成
+- 删除：目录移到 `~/.Trash/<id>-<ts>`，projcache 记录一并清掉
+- 截图：`outputs/workbench-terminal-92-thread.png`、`-93-table.png`、`-94-thread.png`、
+  `-95-login.png`、`-96-dshset.png`、`-97-dshset-edit.png`、`-98-attach.png`、`-99-thread-top.png`
+
+### 遗留
+- DSH 设置里那五个 entry 是只写 `id` 的 patch（不知道插件包名），
+  需要重启 DSH 才能确认是否命中；命中不了就用页面上的「还原上一次写入」回滚。
+- 会话消息的 `at` 在个别记录上比本地时间晚十几分钟（DSH 侧时间戳口径待核）。
+- 删除会话后若 DSH 还开着，它可能把内存状态写回 projcache，需要再点一次 SYNC。
+
+---
+
+## 2026-11-18 · 工作台第九轮（模型选择 / 工作区新建 / 滚动导航 / 弹出缓动 / 动画区尺寸）
+
+### 改了什么
+
+**1. 输入栏下方的模型选择（位置对齐 DSH）**
+- `index.html`：`t76-compose` 里 `.t76-compose-row` 之后加 `.wb-modelbar`，一行 `MODEL <名字> | <推理等级> ▾`。
+- `dsh-map.js`：新增 `modelState / modelCatalog / modelPick` 三条命令。
+  目录从 DSH 的模型菜单 DOM 里读（内置 provider 不在 `cordis.patch.yml` 里，只读配置会漏掉 DeepSeek）。
+  切换就是把那一项「点掉」，再核对触发器上的 `data-provider-id / data-model-id` 有没有真的变。
+- **关键坑**：DSH 视图是 0×0 的隐藏窗口，`getBoundingClientRect` 全是垃圾（菜单报 8×8），
+  pointer 序列时灵时不灵。最终改成直接调用 React 挂在节点上的 `__reactProps$*.onClick`
+  （菜单项都是无参闭包 `() => choose({provider, model})`），270ms 稳定成功。
+- 切换失败时把 DSH 的 toast 文本透传回工作台，显示在菜单底部
+  （常见是 `当前会话已被其他窗口占用`）。
+
+**2. 各工作区自己的「新建会话」**
+- `dsh-map.js` 的 `newSession` 支持 `{ws}`：在工作区行上找 `button[aria-label*="新建会话"]`。
+- `renderSessions` 的每个工作区分组头右侧加 `+`（hover 才显形），点击在**该工作区**新建。
+- 刚建出来的会话还没落盘（`sessionListMetadata.blank`），索引里没有 →
+  渲染层按 `state.active` 补一行「新会话 · 刚刚」，挂在刚才那个工作区分组下。
+
+**3. 导航数字跟着滚动走**
+- `syncNavToScroll()`：用 `requestAnimationFrame` 节流，按每个 `.wb-turn` 相对滚动容器顶部的位置
+  找当前轮，更新 `.is-active` / `.is-passed`，必要时把刻度滚进可视区。
+- 实测：滚到顶 `active=7`（只渲染了 8—19 轮）、滚到 45% `active=11`，`passed` 同步。
+
+**4. 弹出缓动**
+- 对话：末尾 3 轮加 `.is-enter`，`t76-turn-in` 0.34s + 55ms 阶梯，只上浮 10px。
+- 菜单：`.wb-menu` 从右上 `t76-pop-down`，模型菜单从输入栏向上 `t76-pop-up`（0.2s）。
+- `prefers-reduced-motion` 下全部关掉。
+
+**5. 动画区尺寸（按素材）**
+- 素材在 `~/Desktop/素材/像素动画/客厅/`：待机 / 工作 / 批准 / DS看终端，都是 **1280×720**。
+- 用 ffmpeg 转成 640×360 的动图 WebP（`flags=neighbor`），四个共约 2MB，
+  放在 `src/hall/assets/anim/{idle,work,approval,terminal}.webp`。
+- 容器高度用 JS 跟着左栏 STATUS 面板量：`--anim-h = #status-rail 的高度`，
+  **长边（宽度）不动、短边（高度）不超过状态栏**；素材 `object-fit: contain` 居中，不裁人物，
+  左右留白画成终端网格。
+- 状态映射：授权中 → approval；DSH 没进主界面 → terminal；忙 → work；其余 → idle。
+
+### 实测
+- `npm test` 245 pass / 0 fail
+- 动画区 `916×272`，状态栏 `208×272`（一致）
+- 模型目录：4 组 11 项（DeepSeek 账号 / DeepSeek / Kimi / 智谱 GLM），当前项带圆点
+- 模型切换 `deepseek-flash → deepseek-v4-pro → glm-4-plus → 还原`，均 268ms 成功
+- 工作区「线代」点 `+`：`sessionSync` 16 → 17，active 变「新会话」，出现在线代分组下
+- 导航：`active` 随滚动 18 → 7 → 11 变化，`passed` 同步
+- 截图：`outputs/workbench-terminal-102-layout.png`、`-103-model-row.png`、`-105-model-menu.png`、
+  `-106-model-switched.png`、`-107-ws-new.png`、`-108-full.png`、`-109-nav-top.png`、`-110-nav-mid.png`、
+  `-111-model-hover.png`
+
+### 遗留
+- 切换模型会被 DSH 的会话写锁挡住：DSH 桌面版同时开着同一条会话时返回
+  `当前会话已被其他窗口占用`。这是 DSH 的互斥设计，工作台只能把原因显示出来。
+- 新建的空会话在列表里只活到下一次索引刷新（落盘后由真实记录接管）；5 分钟后仍未发消息会消失。
+- 动画区高度直接等于 STATUS 面板，窗口拉很矮时对话区会跟着变窄，需要时再考虑加下限。
+
+---
+
+## 2026-11-18 · 工作台第十轮（推理等级切换）
+
+### 改了什么
+- 模型菜单从「一屏塞满目录」改成分屏，跟 DSH 主菜单同构：
+  `root`（两行入口：模型 / 推理等级）→ `模型` 列表屏 → `推理等级` 档位屏，各带 `‹ BACK`。
+- `dsh-map.js` 新增 `effortCatalog` / `effortPick` 两条命令：
+  推理等级是同一个浮层的另一屏（点「推理等级」行后**原地**换成单选项，不新开菜单）。
+- 渲染层 `renderModelScreen(screen)` 管三屏切换；档位屏按需懒加载（`effortCatalog`），
+  换模型后作废档位列表（不同模型支持的档位不一样）。
+- 菜单目录加 60 秒缓存：第二次点开 4ms 出，不再每次都开关一遍 DSH 菜单。
+- 档位右侧补一句人话：`Off 不思考` / `Low 快` / `High 默认` / `Max 最慢最准` / `Default 模型默认`。
+
+### 踩到的坑（都写进代码注释了）
+1. **换屏会连 `aria-label` 一起换**：root 与档位屏叫「模型与推理等级」，模型列表屏叫「模型」。
+   一开始按固定 label 找，drill 之后什么都读不到。
+2. **root 屏的「模型」行自带 `[data-provider-id][data-model-id]`**，所以不能靠「有没有 data-model 节点」
+   判断是不是模型列表屏——那样会连「模型」行都不点，目录只读回当前一个。
+3. **不能用行数判屏**：`glm-4-plus` 这类不支持推理等级的模型，root 屏只有「模型」一行，
+   按「两行」判定就会把 root 当列表屏，结果切到 glm 之后再选别的模型一律失败。
+   最终判据：`aria-label === '模型'` → 列表屏；有 `menuitemradio` → 档位屏；其余 → root。
+4. 换屏后 React 分批挂载，刚切过去时 DOM 里可能只有 1 项；改成「项数连续两次一样」再读。
+
+### 实测
+- 档位目录：DeepSeek 为 `Off / Low / High / Max`；Kimi 为 `Default / Low / High / Max`（无 Off）。
+- 切换耗时：`Max 359ms`、`High 358ms`、`Low 356ms`、`Default 430ms`，全部 `ok:true`。
+- 模型切换（顺带复验）：`glm-4-plus 431ms`、`kimi-k3 385ms`、`deepseek-flash 369ms` 均成功，
+  跨 provider 正常；切到 Kimi 后行内显示 `kimi-k3 Default`，切回 `DeepSeek-V4.1-Flash High`。
+- 菜单打开：首次 486ms，缓存命中 4ms。
+- `npm test` 245 pass / 0 fail；启动日志无 error。
+- 截图：`outputs/workbench-terminal-112-model-root.png`（两行入口）、
+  `-113-effort-menu.png`（推理等级四档）、`-114-effort-max.png`（切到 Max）、`-115-kimi.png`。
+
+### 遗留
+- 推理等级同样受 DSH 会话写锁约束（桌面版占着同一条会话时切不动）。
+- 缓存 60 秒内如果 DSH 侧换了 provider 配置，工作台要等缓存过期才看到新条目；点 SYNC 不影响这块。
+
+---
+
+## 2026-11-18 · 插件页「打开插件市场」改成真的打开 DSH
+
+### 原来为什么是假的
+`plugins-market` 原来的实现是 `t76.show('work')` + `mapCmd('openPlugins')`：
+`openPlugins` 去点 DSH 的「插件」按钮，可那个 DSH 视图是**挂在后台的 0×0 隐藏视图**，
+点了用户什么也看不见 —— 等于按钮没功能。
+
+### 改法
+- `hall:open-native` 支持参数：`openNative('plugins')`。
+  新建（或复用）独立的 1180×820 DSH 窗口 → 等加载 → 自动点「插件」→ 自动切到「插件市场」标签。
+- 新增 `clearOnboarding()`：每个新 DSH 窗口都要自己走一遍 6 步授权引导
+  （状态按 webContents 算，cookie 里没有），引导层盖在界面上，不点掉界面就看不见。
+  判定「导完没导完」用页面里还有没有引导文案，不能用「找不到按钮」——
+  页面刚加载、React 还没渲染时也找不到按钮，会误判成已通过。
+- 引导按钮只认**原生 `el.click()`**：它的 `__reactProps` 里没有 onClick（模型菜单那种才需要调闭包）。
+- 点「插件」和 tab 用轮询 tick（最多 16 次 × 500ms），等面板渲染出来再点市场标签。
+- 「在 DSH 中打开」（设置页）也顺手接上清引导，不再停在那 6 屏。
+
+### 实测
+- 点「打开插件市场」→ 新窗口 1180×788，标题「插件」，tab `插件市场 aria-selected=true`。
+- 引导自动走完（01/06 → 无），不用手动点。
+- 窗口已存在时再点：focus 并重新切到市场标签，不会重复开窗（DSH target 始终 2 个：隐藏视图 + 该窗口）。
+- `npm test` 245 pass / 0 fail；启动日志无 error。
+- 截图：`outputs/workbench-terminal-116-plugin-market.png`。
+
+### 遗留
+- 新窗口里也会带上桌宠注入的 dshwv 浮层（鲸鱼娘），因为注入脚本对所有 DSH webContents 生效；
+  功能不受影响，要干净得给注入加一道「只对隐藏视图生效」的判断。
+- 引导是自动点击，6 步大约要 5—8 秒才看到界面，窗口会先停在授权页一下。
+
+---
+
+## 2026-11-18 · 团队模式第一步：打开 DSH 子智能体模型路由 + 工作台 TEAM 页
+
+### 先说结论：真的卡在哪
+团队模式不是「工作台写个配置就能跑」。Lead 派 Coder/Tester 走的是 DSH 的 `subagent`，
+而 DSH 里有一个开关决定「Agent 能不能给子智能体换模型」。实测它**原本是关的**：
+
+- 位置：DSH → 插件 → 已安装 → 子智能体
+- 关着时：`子智能体使用配置的默认模型或继承父 Agent 的模型` —— 三个职责共用一个模型
+- 顺手读到：最大递归深度 = 1、并行上限 = 8（跟文档要求一致）
+
+### 这次做了什么
+
+**1. 打开开关并授权 9 条路由**
+
+在 DSH 界面里开「允许 Agent 为子智能体选择模型」，勾选三家文本模型，保存。落盘位置：
+
+```yaml
+# ~/.dsh/profiles/web/cordis.patch.yml
+- id: subagent-model-selection-settings
+  name: "@deepseek-ai/dsh-tool-subagent/model-selection-settings"
+  config:
+    enabled: true
+    allowedModels:
+      - provider: deepseek-official   # deepseek-flash / deepseek-v4-pro
+      - provider: deepseek-account    # 同上两条
+      - provider: moonshotai-cn       # kimi-k3 / kimi-k3.1-pro / kimi-k2.6
+      - provider: glm                 # glm-4-plus / glm-4-flash
+```
+
+两个视觉模型（`glm-4v-plus` / `glm-4v-flash`）没勾。reload 后复查仍是 9/11，
+说明真写进去了。**只影响新会话**：已经开着的会话还按旧策略走。
+
+**2. 新模块 `src/hall/team-bindings.js`**
+
+- 存 `<userData>/bindings.json`：`{ version, mode: solo|team, bindings: { lead|coder|tester: { character, provider, model } } }`
+- 为什么每个职责单独存 provider + model：桌宠角色说 `deepseek-chat` / `kimi-k2-0905-preview` / `glm-4.6`，
+  DSH 那边能调的是 `deepseek-flash` / `kimi-k3` / `glm-4-plus`，**两套名字对不上**，
+  必须显式映射，不能拿角色的 model 字段直接当 DSH 路由。
+- 文件坏了回默认值，不连累启动；写入走原子写。
+
+**3. 预检（直接读 DSH 的 patch 文件，不依赖 DSH 在线）**
+
+- `parseSubagentPolicy` / `parseProviders`：自己写的小解析器，只认这两段
+- Key 检查：`apiKeyEnv` → 环境变量或 `~/.dsh/.credentials.yaml` 的 `refs` 键名
+- 工作区可写：`fs.accessSync(W_OK)`；前端拿不到当前会话目录时，主进程退回最近一条会话的 cwd
+- 四种结果：开关没开 / 路由不在白名单 / 缺 Key / 工作区不可写，每条都给出修复方向
+
+**4. 工作台新页面 `TEAM`**（功能栏 PLUGINS 下面）
+
+- 三行矩阵：`LEAD / CODER / TESTER` × 角色下拉 × 模型下拉
+- 换角色自动带出该角色的默认路由（DS→deepseek-flash、Kimi→kimi-k3、GLM→glm-4-plus）；
+  默认那条不在白名单里就退到第一条能用的
+- 模型下拉只列白名单里的 9 条，按 provider 分组；`deepseek-flash` 在两个 provider 下重名，收起时带后缀区分
+- 单人 / 团队切换即时写盘；每次改动都重跑预检
+
+### 实测
+- `npm test` 261 pass / 0 fail（新增 `test/team-bindings.test.js` 16 条）
+- 单人模式：2 项检查（开关、工作区）全绿
+- 团队模式：8 项全绿 —— 开关 / 三条路由 / 三个 provider 的 Key / 工作区
+- 改 TESTER 角色 GLM→DS：模型自动变 `deepseek-official/deepseek-flash`，`bindings.json` 同步，改回 GLM 也正常
+- 截图：`outputs/workbench-terminal-124-team-solo.png`、`-125-team-mode.png`
+
+### 遗留 / 下一步
+- **只有配置，还没有执行**。`bindings.json` 目前没有任何地方消费：真正「Lead 拆任务 → 派 Coder → 派 Tester → 汇总」
+  （文档 §8.3）还没接，那需要在 Lead 会话里注入任务单、等子 Agent 完成通知、做状态机。
+- 动了白名单要**开新会话**才生效；老会话记着旧的精确路由表。
+- 两个视觉模型没授权，将来要做「看图」类任务得回去补勾。
+
+---
+
+## 2026-11-18 · 团队模式第二步：真的跑通 Lead/Coder/Tester
+
+### 先说最大的发现：DSH 自己就有 Team 模式
+
+翻 `app.asar` 的时候发现的，之前一直以为是「要自己写调度」：
+
+| 包 | 给模型的东西 |
+|---|---|
+| `dsh-tool-agent-team` | `team_task_create` / `list` / `get` / `update` 四个任务板工具 |
+| `dsh-tool-subagent-control` | `send_message` / `wait_agent` / `list_agents` / `interrupt_agent` |
+| `dsh-tool-subagent` | `subagent`（可带 provider+model）、`subagent_fork` |
+
+`dsh-base` 的 `cordis.patch.yml` 里这几行**已经全部挂载**。缺的只是「给这个会话打开 Team 模式」。
+
+开关的位置也查清了：**就在模型菜单 root 屏里**，第三个元素是一行 switch：
+
+```html
+<button role="switch" aria-label="启用智能体团队协作" aria-checked="false">
+```
+
+打开后 Lead 就多了任务板和队友工具；关掉不删任务和子代理，只是工具不再对模型可见。
+
+**所以执行编排不该由工作台写。** 工作台只做三件事：把任务单塞进去、盯忙闲、记账。
+写一套自己的调度器等于绕过 DSH 又造一个 DSH，还丢了权限和审计。
+
+### 第二个坎：白名单只管「能勾」，会话才管「能用」
+
+第一次跑通了流程，但 Lead 诚实地报错：
+
+```
+subagent 显式给 provider moonshotai-cn / kimi-k3 直接被拒：
+child LLM route "moonshotai-cn/kimi-k3" is not allowed for this Session
+本会话只授权 deepseek-official 一个 provider
+```
+
+去读 `dsh-tool-subagent/src/model-selection-settings.ts` 才明白：
+
+```js
+ctx.on('agent/created', async ({ agent }) => {
+  ...
+  } else if (target.firstLiveSeq === 0 && ...) {
+    allowedModels = current.enabled ? current.allowedModels : undefined
+  }
+  if (allowedModels !== undefined) target.append('subagent/model-selection-policy', { allowedModels })
+})
+```
+
+策略**只在会话第一次被 agent 打开时写一次**，而且要求当时全局开关是开的。推论：
+
+- 打开开关**之前**建的会话，永远没有这份授权（不是配置没生效，是先天没有）；
+- 有授权也是当时那一份，后来往白名单加模型，老会话不会补。
+
+这就是 DSH 那句「仅影响新会话」的真正含义 —— 两层，比字面意思更严格。
+
+实测验证（直接读会话日志里的 `subagent/model-selection-policy`）：
+
+| 会话 | 建立时间 | 授权 |
+|---|---|---|
+| `session-ec3a64b5…` | 开开关之后 | 9 条路由 |
+| `session-e609143d…` | 开开关之前 | 无 |
+| `session-f428118a…`（终端一词含义）| 早已存在 | 无 |
+
+### 这次做了什么
+
+**1. `dsh-map.js` 的团队开关**
+
+- `teamSwitch()` / `teamIsOn()` / `readTeamState()` / `teamToggle(want)`
+- `cmd('teamState')`（开菜单读一次再关，约 250ms）、`cmd('teamToggle','on'|'off')`（约 370ms）
+- 关闭时如果已经跑过模型请求，DSH 会弹确认框 → `confirmTeamOff()` 在 dialog 里找「确认/停用」
+
+**2. `src/hall/team-brief.js`（新）**
+
+按模式产两种任务单：
+
+- `solo`：用户原话 + 产物目录。**不塞任何团队指令** —— 单人模式下模型会去找根本不存在的队友。
+- `team`：任务 + 你是谁（含 Lead 自己的 provider/model）+ 你手上的人（每个职责的名字、模型、说话口径）+ 怎么派（provider 和 model 必须一起给）+ 硬规则。
+- 人格只取**工作口径**（判断风格），不搬桌宠那套撒娇/叹气。
+- 同一个角色兼任两职时点出「和你是同一个角色」，否则 Lead 会当两个人派。
+- 缺路由时写「没配路线」，不编造 provider。
+
+**3. `src/hall/team-runner.js`（新）**
+
+主进程执行器，状态机 `queued → running → waiting → done/failed/cancelled`：
+
+- 先预检（不过就不发）
+- 派发 `mapCmd('send')`，25 秒内没变忙就当没送进去
+- 重试只针对**派发失败**，最多 2 次；任务本身的失败由 Lead 重试
+- 盯忙闲，超时 30 分钟；取消走 `cmd('stop')`
+- 完成后等 1.2 秒再取最后一条 assistant 消息当汇总（忙闲比消息早变）
+- 每次跑完记一行 `<userData>/team-runs.jsonl`（任务文本截断 200 字）
+
+**4. 会话级授权检查**
+
+- `session-store.readSessionPolicy(id)`：直读日志找 `subagent/model-selection-policy`
+- `checkTeam` 新增一项「这个会话的模型授权」：绑定的路由不在里面就红，并说明「换个新会话」
+- 读不到日志时**不误报**（返回 null 就跳过这一项）
+
+**5. TEAM 页加了任务区**
+
+任务输入框（⌘/Ctrl+Enter 开跑）+ `[ 开始 ]` / `取消` + 状态行 + 汇总输出 + 「将发到：<会话名>」+「团队协作 · 已开」。
+
+**6. 顺手修掉一个列表噪音**
+
+Lead 派出去的 Coder/Tester 也会写 projcache，于是会话列表里冒出「你是 Coder「coder」…」这种标题。
+DSH 给主会话的 id 是 `session-<uuid>`，子会话是裸 uuid —— `listSessions` 按这个前缀过滤。
+
+### 实测（真跑，不是模拟）
+
+任务：在 `outputs/` 建 `team-demo/`，写 `squares.md`（1—5 平方表）和 `README.md`。
+
+- 88 秒跑完，状态 `queued → running → waiting → done`
+- 产物真的落盘：`squares.md`（102 字节，5 行表全对）、`README.md`（72 字节）
+- Lead 建了 task-1 / task-2，owner 分别是 coder / tester，串行依赖
+- **模型验证**（读子会话日志的 `request/header.config`）：
+
+  | 角色 | 会话 | provider | model |
+  |---|---|---|---|
+  | Coder | `16bf9f92…` | `moonshotai-cn` | `kimi-k3` |
+  | Tester | `1a73335f…` | `glm` | `glm-4-plus` |
+
+  即 M6 判据「Lead=DS、Coder=Kimi、Tester=GLM 跑通一个任务」达成。
+
+- `npm test` 288 pass / 0 fail（新增 `team-brief` 11 条、`team-runner` 12 条、会话授权 5 条）
+- 截图：`outputs/workbench-terminal-126-team-run.png`（空任务区）、`-127-team-done.png`（跑完）、`-128-team-ready.png`（9 项全绿）、`-129-team-old-session.png`（老会话红一条）
+
+### 遗留
+- **老会话救不回来**。要么换新会话，要么等 DSH 提供「给已有会话补授权」的入口。
+- 白名单加了模型，已存在的会话不会补；预检能报出来，但没有一键修。
+- 工作台不读任务板投影，`team_task_*` 的进度只在 DSH 自己的菜单里看；TEAM 页只有粗粒度状态。
+- 取消只调 `cmd('stop')` 停主会话，已派出去的子 Agent 要等它自己结束（DSH 的 `interrupt_agent` 只有模型能调）。
+- 团队任务会往会话里写消息，跟用户自己聊天混在一起；目前没法标记「这是团队任务」。
+
+---
+
+## 2026-11-18 · 取消真能停了 + 帮助页重写
+
+### 取消为什么之前停不干净
+
+点 STOP 只停主会话。Lead 停了，已经派出去的 Coder/Tester 各自是独立的 activation，
+会自顾自跑完 —— 这就是「点了取消它还在动」。
+
+DSH 其实留了口子，藏在 `dsh-subagent/src/index.ts`：
+
+```ts
+@Remote({ name: 'interruptByUser', resources: { session: childSessionId => childSessionId } })
+interruptByUser(childSessionId: SessionId): SubagentInterruptReceipt
+```
+
+注释写得很清楚：这是 `SubagentInterruptAuthority` 里的 `{ kind: 'user' }`，**trusted host operation**。
+模型用的 `interrupt_agent` 走的是 `{ kind: 'ancestor' }`，只有创建者能调；用户这条是另一条路。
+
+### 怎么调
+
+`@Remote` 方法挂在 `dsh-subagent` 的 Typert 面上，客户端调用走
+`ctx.connection.rpc.call('/api', endpoint, ...)` → 实际是一个同源 POST。所以格式是：
+
+```
+POST /api/subagents/interruptByUser
+{ "type":"client-request", "rpcId":"<uuid>", "method":"subagents/interruptByUser",
+  "payload": { "args": { "childSessionId": "<id>" } } }
+→ { "result": { "ok": true, "value": { "accepted": true } } }
+```
+
+踩到的三个坑：
+
+1. **namespace 是 `subagents`，不是 `subagent`**。`subagent/interrupt`、`subagent.interrupt` 全是 404。
+2. **payload 要多包一层 `args`**，直接给 `{ childSessionId }` 会被拒：
+   `gateway/internal: Remote payload must contain exactly one plain-object args field`。
+3. **`accepted: true` 只代表请求被收下**，不保证目标存在或在跑 —— 对已结束的子 Agent 也返回 true。
+
+因为工作台本来就在 DSH 页里跑脚本（`dsh-map.js`），同源 fetch 自动带 cookie，
+不需要另做鉴权，也不用碰主进程的网络层。
+
+### 一轮中断不够
+
+第一次改完实测：子 Agent 日志里确实出现了
+
+```
+turn/end { "turn": 1, "reason": { "kind": "aborted", "reason": { "kind": "user" } } }
+```
+
+但紧接着又出现 `turn/start { "turn": 2 }`，还带着一条
+`Agent lead sent a message: 你刚才被中断了，task-3 仍是 in_progress...`
+
+Lead 被「任务没做完」这句叫醒了，转头把队友又拎起来。所以 `stopEverything()`
+改成三轮：停 Lead → 打断队友 → 再停一次 Lead，最多三轮。
+
+改完重测：子 Agent 只有 `turn/1`，`aborted/user`，**没有 turn/2**，父会话也没再派新的。
+
+### 这次的改动
+
+| 位置 | 改了什么 |
+|---|---|
+| `session-store.js` | `readLiveChildren(id)` / `liveChildrenFromLog(text)`：从日志里取最后一轮 `subagent/catalog` 的 childId |
+| `dsh-map.js` | `cmd('interruptChildren', ids)`：逐个 POST，返回 `{ok, accepted, results}` |
+| `main.js` | `stopEverything()`：三轮「停—断—再停」；`hall:stop-all`；`hall:team-cancel` 也带上它 |
+| `preload.js` | `stopAll()` |
+| `renderer.js` | STOP 按钮改走 `stopAll()`，提示「已停手，打断 x/y 个队友」 |
+| `session-store.js` | `listSessions` 过滤子会话（主会话 id 是 `session-<uuid>`，子会话是裸 uuid） |
+| `ui-router.js` | `newTeamSession()`：新建会话 → 等列表跟上 → 开团队 → 顺手把工作台切到团队模式 |
+| `index.html` | TEAM 页加「新建会话并开团队」 |
+| `index.html` | **帮助页整块重写**，9 节：连接 / 工作台 / 会话 / 模型与推理等级 / 团队模式（5 小节）/ 招式库 / DSH 配置与插件 / 快捷键 / 出问题时 |
+
+### 为什么必须有「新建会话并开团队」
+
+会话级授权（`subagent/model-selection-policy`）只在会话第一次被 agent 打开时写，
+老会话永远没有，而且没有补救接口。预检能报出来，但报出来也没用 —— 只能换会话。
+所以把这个动作做成一键：新建 → 开开关 → 重查 → 切团队模式，一次点完。
+
+提示语按结果分支：DSH 那边开关没开成功就说没开成功，不假装成功。
+
+### 验证
+
+- `npm test` **294 pass / 0 fail**（新增 `test/session-children.test.js` 6 条）
+- 真跑一条团队任务 → 出现 Coder 子会话 → 点「取消」：
+  - runner 状态 6 秒内变「已取消」
+  - 子会话日志：`turn/end reason = aborted/user`，之后无新 turn
+  - `stopAll()` 返回 `{stoppedNow:true, children:1, accepted:1, failed:0}`
+- 一键新建：新会话建好、`teamToggle` 打开、预检 8 项全绿、`mode` 自动切到 team
+- 删掉了两个测试会话（进废纸篓）：`session-58307601…`（取消测试）、`session-fbafd4a9…`（质数表测试）
+- 截图：`outputs/workbench-terminal-130-help.png`（帮助页）、`-131-team-new.png`（一键新建）、
+  `-132-running.png`（跑着）、`-133-cancelled.png`（已取消）
+
+### 遗留
+- `readLiveChildren` 靠「最后一条 turn/start 之后的 catalog」判断，如果 Lead 在**同一轮里**
+  反复派同一个名字的队友，只会看到一条（childId 相同，其实是同一个 Agent，无妨）。
+- 直接点对话区的 STOP（不是 TEAM 页的取消）不会通知 team-runner，
+  那一轮的执行记录会记成「完成」而不是「取消」。
+- 打断是火-and-forget：`accepted: true` 之后不再等它真的停下，日志里可能还有一两个 step 收尾。
+
+---
+
+## 2026-11-18 · 主对话成为唯一入口
+
+### 之前哪里别扭
+
+团队模式做出来以后，任务要在 TEAM 页下面那个框里写，跟平时的对话是两个地方。
+而且单人模式下 TEAM 页照样显示三个职责的矩阵和一整个任务框 —— 那套东西在单人模式里一条都不成立，
+摆在那儿只会让人以为"没生效"。
+
+### 改了什么
+
+**1. 主对话发出去就派任务**
+
+`renderer.js` 的 `send()` 先问 `window.__wbTakeSend(payload)`：
+
+- 返回 `false`（单人模式）→ 照旧 `cmd('send')`
+- 返回 `true`（团队模式）→ 那条已经包成任务单交给 Lead 了，别再发原话
+
+`ui-router.js` 里 `takeSend()` 负责打包和调用 `hallAPI.teamRun`，跟 TEAM 页那个「开始」共用同一份逻辑
+（`startTeamRun` 现在直接调 `takeSend`，不再自己写一遍）。
+
+附件顺序没变：先 `attach` 图片，再决定走哪条路。文档类附件本来就拼进正文，所以团队任务单里会带着文档内容。
+
+**2. 模式徽标**
+
+`#compose-panel` 的标题行加 `#wb-mode-badge`：
+
+- 单人 → `单人`，低调描边
+- 团队 → `团队 DS→KIMI→GLM`，实心亮色
+
+点一下跳 TEAM 页。`paintTeamMode()` 负责同步，`saveTeam()` 之后也会重画。
+
+**3. 单人模式收起矩阵**
+
+`paintTeamMode()` 里按 `team.mode` 控制 `#team-matrix` / `#team-run` 的 `hidden`，
+换成 `#team-solo` 那段说明。预检一直留着 —— 单人模式下它也显示连接和工作区状态。
+
+**4. 主对话里的状态行**
+
+`#wb-runline`：`TEAM · 跑着`、`TEAM · 完成`，运行中带「取消」。终态且当前是单人模式时，
+前缀会变成「上一轮团队任务 · 」，避免让人以为刚发的那条进了团队。
+
+### 踩的坑：`busy` 读错了信号
+
+改完第一版，从主对话发团队任务，25 秒后报「发出去了但 DSH 没开始跑」—— 但会话日志里任务明明跑完了。
+
+根因是我把 `readBusy` 改成了「现查」：
+
+```js
+readBusy: async () => {
+  const res = await runMapCmd('state');   // ← dsh-map.js 里根本没有 state 这个命令
+  return Boolean(res && res.busy);
+}
+```
+
+`cmd('state')` 落到 default 返回 `false`，包成 `{ok:false}`，于是永远是「不忙」。
+
+改成读 `lastMapState.busy` 也不对：那是 3 秒一帧的快照，字段会滞后，实测在跑着的时候读到 `false`。
+
+最后一查，页面里其实有两条信号：
+
+- `dsh-map.js` 的 `snapshot().busy` → 3 秒节流快照
+- `dsh-probe.js` 盯 `[aria-label="停止生成"]` 按钮 → 250ms 防抖，走 `hall:dsh-event` → `dshBusy`
+
+**用 `dshBusy`**。它一直是桌宠动画的状态源，在真实生成状态上比快照可靠得多。
+
+顺带把 `team-runner.js` 的 `busyState()` 改成 async —— 这样 `readBusy` 将来要现查也不会踩「Promise 恒为真」的坑。
+
+### 帮助页
+
+- 05 节从「团队模式」改成「单人模式与团队模式」：加了对照表、模式徽标、为什么单人模式收起矩阵、
+  任务单里自动带什么、预检九项、状态行、取消、产物位置
+- 新增 10 节「保姆级：从零跑一个团队任务」：10 步 + 6 条常见岔路
+- 另写了 `docs/GUIDE_TEAM.md` 作为可分享/可打印的完整版
+
+### 验证
+
+- 团队模式从主对话发任务 → 排队 → 跑着 → 完成（约 9 秒），`outputs/team-ok.md` 生成
+- 单人模式发消息 → 走普通路径，不产生团队 run
+- 切模式时矩阵/说明块/徽标三处同步，`npm test` 294/0
+- 截图：`outputs/workbench-terminal-137-solo-badge.png`、`-139-team-on.png`、`-140-team-badge.png`、
+  `-143-team-runline.png`、`-144-help-new.png`、`-145-guide-bottom.png`、`-146-team-page-final.png`
+
+---
+
+## 2026-11-18 · TEAM 页去掉任务框，模式切换搬进来
+
+### 为什么
+
+任务已经统一在主对话发了（上一轮改的），TEAM 页底下那个 textarea + 「开始」按钮就成了第二个入口 ——
+留着只会让人犹豫「到底在哪发」。而且它占着页面上最显眼的一块。
+
+### 改了什么
+
+- 删掉 `#team-run-task`（textarea）和 `#team-run-start`（开始按钮），`startTeamRun()` 和它的 ⌘/回车监听一并删掉
+- 单人/团队切换从顶部 toolbar 搬进这块空白，做成两个大按钮（`.wb-mode-row` / `.wb-mode-opt`），
+  每个下面一行说明：单人「一个模型直接回答，不拆解、不派队友」，团队「Lead 拆解，Coder 写，Tester 验，最后汇总」
+- 这块（`#team-run`）现在**永远显示**。不能再按模式整体隐藏 —— 它是切回团队的唯一入口，
+  藏起来就死锁了。改成只切内部：solo 时隐藏「将发到」和状态区，团队时显示
+- 「团队协作 · 已开」从底部栏移到标题行，和「将发到」并排
+- TEAM 页的状态只在 `live` 或 `failed` 时显示，完成/取消那种旧账不再挂在这儿（主对话的状态行有）
+- toolbar 现在只剩：重新检查、新建会话并开团队（模式徽标后来移到对话顶栏）
+
+### SYNC
+
+顺手补了 tooltip。它做的是 `loadSessionIndex(true)` + `loadDetail(detailId, true)`：
+从 `~/.dsh` 把会话列表和当前会话的消息重读一遍。纯读，不重启 DSH、不改数据。
+帮助页 02 节也补了一段说明（连同 NATIVE VIEW）。
+
+### 验证
+
+- 页面上已无 textarea / 开始按钮，模式块两个按钮可切换
+- 切单人：矩阵隐藏、状态区隐藏、solo 说明出现，模式按钮仍在（能切回）
+- 切团队：全部恢复，`团队协作 · 已开` 正常读出
+- 主对话派发链路不受影响（`takeSend` 未改）
+- 截图：`outputs/workbench-terminal-152-mode-box.png`、`-153-mode-box2.png`、`-154-mode-solo.png`、`-155-mode-final.png`
+
+---
+
+## 2026-11-18 · 模式徽标移到顶栏 + 动画素材盘点
+
+### 改了什么
+
+- `#wb-mode-badge` 从 INPUT 标题行（ATTACH 左边）移到对话顶栏，放在 SYNC 左边
+- 团队模式只显示「团队」，不再把 `DS→KIMI→GLM` 塞进 18px 高的徽标；单人仍显示「单人」
+- 启动时读绑定失败会退避重试（8 次），读不到就先显示「—」，避免把「单人」当事实画出去
+- 帮助页 05、10 和 `docs/GUIDE_TEAM.md` 的「输入框右上角」统一改成「对话区顶栏、SYNC 左边」
+
+### 验证
+
+- 顶栏顺序：`[团队] [SYNC] [NATIVE VIEW]`，同一行，徽标 `x=946 / SYNC x=992`
+- 单人态：`[单人]`，透明底；团队态：`[团队]`，实心亮色
+- INPUT 标题行只剩 ATTACH
+- 主对话派发链路未改；`npm test` 294/0；无 JS 报错
+- 截图：`outputs/workbench-terminal-159-top-badge.png`、`-160-top-badge-solo.png`
+
+### 动画素材盘点（未接）
+
+> 这是 11-18 的中间快照；11-19 已接入并修正团队时序，以 `docs/HANDOFF_ANIMATION.md` 为准。
+
+- 工作台动画已在第九轮接入：`src/hall/assets/anim/{idle,work,approval,terminal}.webp`，
+  640×360，来源就是 `素材/像素动画/客厅/` 的四组帧
+- 素材侧现状：客厅 工作 8 / 待机 8 / 看终端 8 / 批准 10，单角色 DS/Kimi/GLM 各三状态，
+  另有 1280×720 源帧和 GIF；桌宠本体的 Kimi/GLM 三档立绘与动作已在 `src/assets/models/`
+- 接入前缺口：客厅无 `manifest.json` / `atlas.json` / spritesheet / `frames-clean` / `overlays` / `HANDOFF.md`；
+  批准帧的 `!` 和气泡是烘焙的；DS 单角色只有 3 张关键帧，8/10 帧只在 GIF 里；
+  待机与看终端的 GIF 因重复帧被压成 7 帧，接帧序列时要按 GIF 的实际时长展开
+
+---
+
+## 2026-11-18 · 工作台动画接入：manifest + 序列帧
+
+### 依据
+
+接入契约在 `素材/Prompt-Pet-多模型多角色-实现提示词.md` §8.5，不在 `素材/像素动画/` 里。
+预览产物在 `Desktop/备用/桌宠/outputs/workbench-anim-review/`，但只有 GIF，没有 manifest。
+因此按 §8.5 自己生成 manifest 和 spritesheet，**没有改素材源**。
+
+### 资源
+
+- 新增 `scripts/build-anim-assets.py` 和 `npm run anim:build`：读 `~/Desktop/素材/像素动画/`，生成 13 张 1280×720
+  无损 WebP spritesheet + `manifest.json` + `manifest.js`（file:// 页面用 script 加载）
+- 场景：`team/{idle,work,terminal,approval}`、`ds|kimi|glm/{idle,work,approval}`
+- 单角色 idle/work 8 帧 + 首帧回环；DS approval 10 + 首帧；Kimi/GLM approval 用最终
+  5 帧 clip + 首帧（6 帧），按 §8.5「以实际 clip 为准」
+- 团队 idle/work/terminal 各 8 帧、approval 10 帧，首尾同帧
+- 旧的 640×360 `anim/{idle,work,approval,terminal}.webp` 保留但不再被代码引用
+
+### 播放器
+
+- `renderer.js` 用 CSS sprite + requestAnimationFrame 读 manifest，不再用 GIF
+- 单人：按 `modelCur.provider/model/name` 选 DS/Kimi/GLM 房间；非预设回退 DS
+- 团队：客厅；`work ↔ terminal` 硬切，其他状态 150ms crossfade
+- 状态：`state.approvals` > `busy` > `idle`；`terminal` 只给团队非预设模型
+- 修复旧映射：之前 `stage === 'auth'` 被当成 approval（那是登录授权页），现在看真正的批准队列
+- 窗口失焦/隐藏暂停，回来从当前相位继续；`prefers-reduced-motion` 去掉过渡
+- 16:9 取景框按容器短边等比计算，不拉伸、不裁人物
+
+### 验证
+
+- `npm test` 297/0（当时；11-19 加团队时序断言后 298/0）
+- 13 张 sheet 全部能在页面加载，尺寸 10240—14080×720
+- 单人真实短消息：`ds/idle → ds/work → ds/idle`，截图 `outputs/workbench-anim-165-solo-work.png`
+- 单人场景截图 `-163-solo-ds.png`；团队恢复 `-164-team-restored.png`
+- 失焦 900ms 背景位置不变，聚焦后继续
+- 批准态用 DSH 页面临时 DOM 夹具实测：`ds/idle → ds/approval → ds/idle`，夹具已移除；截图 `-168-approval.png`
+
+
+---
+
+## 2026-11-19 · 素材盘点与动画时序修正
+
+### 盘点
+
+- `~/Desktop/素材/像素动画/` 213 个文件，`动作/` 18 个文件；客厅四组 8/8/8/10，单角色 DS 源目录只有 3 张/状态，完整帧在 final GIF。
+- 应用侧 13 个 clip、13 张 WebP、约 43MB；Kimi/GLM 动作立绘已在 `src/assets/models/`。
+- 素材侧仍缺 `客厅/manifest.json`、`atlas.json`、`frames-clean/`、`overlays/`、`HANDOFF.md`；
+  但 `frames-clean`/overlays 按 16:40 §8.5.3 与 D47 **暂缓**，不是当前阻塞。
+- 契约要求「整页 16:9 背景 + 半透明浮层」，当前仍是三栏、动画在中间 916×272 条里；
+  下一会话先确认是否按 E1 改。
+- 团队批准队列 UI 未做；动画只对 `state.approvals` 反应，`dsh-map.js` 已有 approve/deny 入口。
+
+### 修正
+
+- 团队 clip 时效之前统一 260ms，慢于源 GIF；改为 idle 220ms、work/terminal 240ms、approval 260ms。
+- `test/anim-manifest.test.js` 新增团队时序断言；`npm test` **298/0**。
+- Kimi 单人场景实测：`kimi-k3` + `kimi/idle.webp`，截图 `outputs/workbench-anim-166-kimi-solo.png`。
+- 交接文档：`docs/HANDOFF_ANIMATION.md`。
+
+---
+
+## 2026-11-19 · 职责行改为按模型显示 + 看终端按模型触发
+
+**改了什么**
+- 团队职责矩阵第一格：从「角色名 + 角色下拉」改成只读的大模型品牌
+  （DeepSeek / Kimi / GLM / 其他 provider 原名），型号只留在右侧下拉。
+- 角色降级为内部人格字段，界面不再暴露；D69。
+- 新增 `src/hall/model-variant.js`（`variantOf` / `isPreset`），单人房间和
+  团队看终端共用一份归类规则。
+- 「DS 看终端」从看 `character` 改成看 `provider/model`：三职责任一归不到
+  三档预设、且团队忙时，演 `team/terminal`。
+- 帮助页第 2 步文案同步；`test/model-variant.test.js` 8 项。
+
+**怎么验的**
+- 矩阵渲染：LEAD=DeepSeek / CODER=Kimi / TESTER=GLM，右侧下拉仍是
+  `deepseek-flash · DeepSeek`、`kimi-k3`、`glm-4-plus`，截图
+  `outputs/workbench-anim-172-model-brand.png`。
+- 归类：`lead:ds / coder:kimi / tester:glm`；把 tester 临时改成
+  `ark/doubao-pro` 后变 `other`，恢复后回 `glm`。
+- `npm test` **318/0**。
+
+---
+
+## 2026-11-19 · 批准队列 + terminal 随机起始帧（E1 不采用）
+
+### 决定
+
+- **E1 整页 16:9 不采用**，工作台保留三栏、动画留在中间条里（D68）。
+  用户明确要求不改动画位置；右栏入口和左栏会话密度都不适合为整页背景重排。
+
+### 改动
+
+- 新增 `src/hall/approval-queue.js`（纯逻辑）：`planQueue` 只放行第一张未提交的卡，
+  `pruneSubmitted` 清掉消失/过期的提交标记，`formatApprovalText` 压平并截断正文。
+- 新增 `src/hall/anim-cycle.js`（纯逻辑）：`offsetForIndex` / `frameIndexAt` / `pickStartIndex`。
+- 工作台对话区顶部新增 `#wb-approval`：标签、`第 1 / N 张`、正文（2 行截断）、批准/拒绝、
+  NATIVE VIEW；同一时间只显示一张，点完立刻让位给下一张。
+- `dsh-map.js`：
+  - 真实批准卡实测是 `.ImxglW_root > .ImxglW_card > [拒绝][允许一次]`，**没有 `role="dialog"`**；
+    改为从「允许」按钮向上找含拒绝按钮且正文足够的祖先，老选择器留作兜底；
+  - 每张卡生成稳定 `key`（正文 djb2 + 同文本序号），`approve/deny` 优先按 key 定位，
+    避免 DSH 删掉第一张后索引前移点错卡。
+- `renderer.js`：
+  - `animWantState` 改用队列口径（还有几张没点），点完最后一张立刻回 work/idle；
+  - 团队 `terminal` 每次进入随机起始帧，段内仍按 manifest 顺序循环；
+  - 动画与队列共用同一份 `approvalPlan`。
+
+### 验证
+
+- `npm test` **310/0**（新增 `approval-queue` 7 项、`anim-cycle` 5 项）。
+- 夹具链路：两张假卡 → 只显示第一张、`第 1 / 2 张`、后面 1 张排队；
+  批准第一张 → 点中 `pet-fixture-1:approve`、推进到第二张；拒绝 → UI 隐藏、动画回 `team/idle`。
+- **真实卡**：让 Lead 写工作区外文件触发 `danger-full-access` 批准卡，
+  工作台显示完整正文并切 `team/approval`；点「批准」后 DSH 卡消失、命令执行、
+  文件写入成功、动画回 `team/idle`。截图 `outputs/workbench-anim-169-real-approval.png`。
+- terminal 随机起始帧：伪造未知队友 + busy，进入 4 次，起始帧分别为 0/3/1/4，
+  之后按顺序循环（每次 12 个采样点）。验证后已恢复 bindings 与 composer 状态。
+- 失焦：`blur` 后背景位置冻结，10 秒内 `TaskDuration` 只增长 21µs、`ScriptDuration` 为 0；
+  321 秒后 `focus`，动画从当前相位继续（6 个不同位置），堆内存稳定在 2.1MB。
+- GLM 单人：`glm-4-plus` + `glm/idle.webp`，徽标「单人」，截图 `outputs/workbench-anim-170-glm-solo.png`；
+  截图后已切回团队 / DS。
+- 冷启动复验：重启 Electron 后新 `dsh-map.js` 正式注入，夹具卡能识别、能拒绝、能清空；
+  hall 两个新模块均加载，无报错。
+
+---
+
+## 2026-11-19 · 工作台五项改造（门/字号/文案/角色名/模型下拉）
+
+### 改了什么
+
+- **气闸门 + 中央齿轮**（`src/hall/index.html`、`terminal.css`、`renderer.js`）
+  - `#wb-vault` 叠在 `.t76-anim` 上：上下导轨、两个状态灯、两扇门、中缝、铭牌。
+  - 换模型 / 单人↔团队时：关门 860ms → 换 clip → 停 120ms → 开门 780ms；
+    门撞停带轻微回弹。
+  - 关门态中央是**独立整圆齿轮**（inline SVG，18 齿、R94/R73、20° 等分），
+    合拢必为正圆；`z-index` 高于中缝，合拢时压住缝。
+  - 开门态门不消失，停在两侧空白带，各露 13% 门宽（≈59px）；首帧用
+    `data-boot` 跳过「从中间滑开」。
+  - 兜底：`paintAnim` 正常路径自愈回 open；换帧异常 1.88s 强制开门。
+- **字号**（`terminal.css`）：全表 8/9/10px 统一 +1（8→9、9→10、10→11），
+  一次性正则映射避免链式连跳；备份在 `.deepworks/tmp/terminal.css.bak`。
+- **登录文案**（`index.html` + `renderer.js` + 主窗口 `index.html`）：
+  「先连上你的 DeepSeek Harness」。
+- **角色名**（`src/renderer.js` `CHARACTER_BY_TEMPLATE`）：
+  DS → 大肥鱼、GLM → 嘎拉嘛、Kimi 不变；模型中心条目名（DeepSeek/Kimi/GLM）不动。
+- **团队模型选择**（`ui-router.js` + `terminal.css`）：原生 `<select>` 换成
+  自定义 `.wb-team-route` 下拉（深色、分组、勾选、Escape/点空白关闭）；
+  第一格改成只读品牌（D69）。
+
+### 怎么验的
+
+- `npm test` **318/0**。
+- 门：关门态 `transform` = 0、开门态 = −397.59px（容器 914 宽），
+  齿轮 closed 时 opacity 1 / open 时 0；手动写 `closed` 再触发重绘，门自动回到 open。
+- 实机（正常 `npm start`，无调试端口）：托盘、三组快捷键、天气都正常；
+  工作台门停在两侧空白带，字号明显变大，团队页第一列 DeepSeek/Kimi/GLM、
+  下拉展开为暗色分组菜单。
+- 角色名：⌃⌥P 显示桌宠后 `#bubble-title` 文本为「大肥鱼」。
+- 登录文案：主窗口与工作台 `#onboard-title` 均为「先连上你的 DeepSeek Harness」。
+- 截图：`outputs/workbench-vault-4-gear.png` → `-5-gear.png` → `-7-gear-final.png`
+  （齿轮迭代）、`-8-open-edge.png`（门停两侧）、`workbench-live-1/2.png`（实机）、
+  `workbench-live-matrix.png` / `workbench-live-dropdown.png`（团队页与下拉）。
+
+---
+
+## 2026-11-19 · 门带半齿轮 / 添加工作区 / 三态状态栏 / Windows 同步
+
+### 改了什么
+
+- **门**（`index.html`、`terminal.css`）
+  - 开门露出 13% → **22% 门宽**（914px 容器约 100px），`translateX(±78%)`，
+    `data-boot` 与 shut/open 关键帧首尾同步改到 78%。
+  - 删除独立 `.wb-vault-gear` 整圆层，齿轮 SVG 复制进两扇门：
+    左门 `right: calc(var(--vault-wheel) / -2)` + `clip-path: inset(0 50% 0 0)`，
+    右门对称；`--vault-wheel: clamp(104px, 40%, 152px)`。
+  - 门 `z-index: 2`、seam `z-index: 1`，合拢时齿轮压住中缝。
+- **状态栏**（`renderer.js`）：新增 `hallApprovalPending`、`statusLabel()`、
+  `paintStatusLabel()`；顶部徽标与 `#meta-state` 统一显示
+  `请求批准 / 工作 / 空闲`，`renderApprovals` 里同步批准数。
+- **添加工作区**
+  - `workspaces.js` 新增 `add(file, dir)`：校验目录、去重、原子写、补 `global.workspaceIds`。
+  - 主进程 `hall:pick-workspace`：`dialog.showOpenDialog`（openDirectory + createDirectory）
+    选择后直接登记，返回 `{ok,id,title,existed,restartHint}`。
+  - preload 暴露 `pickWorkspace()`；左栏新增 `WS` 按钮，成功后 `loadSessionIndex(true)` + toast。
+  - 新增 `test/workspaces.test.js` 4 项。
+- **Windows**
+  - `hall/main.js` 窗口加 `autoHideMenuBar: true`。
+  - `hall/renderer.js` 启动时 `PlatformKeys.localizeShortcuts(document.body, IS_MAC)`，
+    帮助页 `⌃⌥H / ⌃⌥P` 在 Windows 显示为 `Ctrl+Alt+H / Ctrl+Alt+P`。
+  - `bootModel` 重试从 12×1.5s 放宽到 60×2s（约 2 分钟），失败日志每 10 次一条。
+
+### 怎么验的
+
+- `npm test` **316/0**（36 个文件；新增 workspaces 4 项）。
+- 门：开门态 `matrix(1,0,0,1,-356.46,0)`（≈78%）；关门态 `0`；
+  截图 `outputs/door-half-open.png`（两侧各一片半齿轮）、`outputs/door-half-closed.png`（整圆）。
+- 状态栏：`#state-pill b` 与 `#meta-state` 均为「空闲」。
+- 添加工作区：点 `WS` 后系统目录选择器出现（按钮文案「添加为工作区」），
+  Esc 取消后按钮恢复可用；截图 `outputs/ws-dialog.png`。
+- Windows 产物：`npx electron-builder --win dir --x64` 成功，
+  `dist/win-unpacked/Prompt Pet.exe`（249MB），asar 内含 `src/hall/workspaces.js` 与
+  `src/shared/platform-keys.js`；本机无 wine，未生成 nsis 安装器。
+
+### 2026-11-19 · 专注模式动画区被撑大（修复）
+
+- 现象：点 FOCUS 后动画区高度从 272px 涨到左栏整栏高度（约 700px），门和齿轮比例全变。
+- 原因：`syncAnimHeight()` 把 `#status-rail` 的总高度当作 `--anim-h`，而专注卡片是临时插进
+  状态栏的，一展开就把 rail 撑高，`ResizeObserver` 跟着把动画区拉长。
+- 修法：算高度时减掉 `#focus-card` 的 `offsetHeight` 与上下 margin。
+- 实测：展开卡片 → `--anim-h` 272px；开始专注 → 272px（门 closed、齿轮正常）；
+  结束专注 → 272px、门 open。截图 `outputs/focus-fixed.png`。
+
+### 2026-11-19 · 动画区：拆门 → CRT 换台 + 两侧墙
+
+- 删除 `#wb-vault`（两扇门、齿轮 SVG、警示条、导轨、铭牌、门缝、状态灯）及全部 CSS/JS。
+- 新增 `.t76-anim-wall.left/right`：砖缝（两条 repeating-linear-gradient）、竖管、
+  呼吸壁灯（4.6s）、踢脚板、墙脚反光线；墙上不显示文字。
+- 切换：`crtShut()` 给舞台加 `.is-crt-shut`（`scaleY 0.014` + 提亮）+ 给容器加 `.is-crt`
+  （墙断电），260ms 后换 clip，120ms 后复位；兜底 `260+120+900` 强制复位。
+- 专注：`crtHold(true)` 加 `.is-dim`（压暗）并 `animPause()`，不再遮挡画面。
+- 修两个切换丢失场景的问题：
+  1. 切换途中目标又变（换模式时模型回退）→ `finish()` 里比对 `animScene` 与目标，补一次；
+  2. `data-wb-mode` 落到 body 后没人重绘 → 加 `MutationObserver` 监听并 `paintAnim()`。
+- 验证：单人 `kimi/idle` ↔ 团队 `team/idle` 来回切换正常；
+  CRT 关机态 `outputs/crt-switch-2.png`（画面压成亮线、墙变暗）；
+  专注压暗 `outputs/crt-focus-dim.png`；墙面效果 `outputs/crt-wall-2.png`。
+- `npm test` **316/0**。
+
+### 2026-11-19 · 第二十二轮：墙上角色物件 / 退出登录 / 开机动画
+
+**墙上的角色物件**
+- `renderer.js` 新增 `WALL_ICON_SVG`（6 个 24×24 纯线条）、`WALL_SINGLE`、`WALL_TEAM_POOL`
+  与 `paintWallIcons(scene)`；`paintAnim()` 取到 scene 后调用。
+- 单人：DS=米饭/小鲸鱼，Kimi=月亮/长笛，GLM=眼罩/一筐鸡蛋。
+- 团队：每次进入从鲸鱼/眼罩/长笛里随机抽两件，左右各一；退出团队即丢弃，下次重抽。
+- `index.html` 两墙各加 `.t76-anim-icon`；`terminal.css` 54px、金色线条、淡光斑、260ms 淡入。
+- 眼罩按立绘还原：黑色蕾丝眼罩、白色蕾丝虚线边、中央 × 缝线、右侧小铃铛。
+
+**退出登录（DSH）**
+- `credentials.js` 新增 `removeAccountGrant()`：只删 account grant，保留 device id 与 API Key。
+- `main.js` 新增 `hall:sign-out`：删 grant → `signedOut = true` → 停服务 → 销毁视图 →
+  清 `dshUrl` → `unconfigured`；`ensureDshServer()` 在 `signedOut` 时直接返回。
+- 重新登录 / 保存 Key / 填地址 / 重连 / 重新探测都会清掉 `signedOut`。
+- `preload.js` 暴露 `signOut()`；`ui-router.js` 新增 `t76.reset()`（同时清 `entered`）。
+- 设置页 01 连接新增账号行：状态 + 「退出登录」，4 秒内二次点击确认；退出后回登录页并提示。
+
+**开机动画**
+- `index.html` 新增 `#wb-boot`：亮线 + `PROMPT PET / WORKBENCH // BOOT` + 三行状态 + 进度条。
+- 动效：`scaleY(0.006) → 1`（420ms）、逐行 `is-on`（380/520/660ms）、1000ms 切页、
+  1040ms 淡出、1380ms 移除；`prefers-reduced-motion` 直接跳过。
+- `applyDshStatus('ready')`：`!bootPlayed && !t76.entered` 时先播动画，结束再 `show('work')`；
+  退出登录把 `bootPlayed` 重置，重新登录会再播一次。
+
+**怎么验的**
+- `npm test` **320/0**（新增 `test/credentials.test.js` 4 项：删 grant 保留 key/device、
+  无记录不动文件、空文件安全、write→remove 往返）。
+- 图标：DS 米饭+鲸鱼 `outputs/workbench-r22.png`；Kimi 月亮+长笛 `outputs/wall-icons-kimi.png`；
+  GLM 眼罩+蛋篮 `outputs/wall-icons-glm.png`；六件对比 `outputs/wall-icons-all.png`。
+- 团队随机：三次进入分别是 `eyepatch+whale` / `flute+whale` / `flute+whale`；
+  截图 `outputs/wall-icons-team-1.png`。
+- 退出登录：先备份 `~/.dsh/.credentials.yaml`，实测后 `page=login`、`entered=false`、
+  `dsh=unconfigured`、凭证里 `deepseek-account-platform/default` 0 条、DSH 进程已停；
+  截图 `outputs/signout-login.png`。随后恢复凭证并 `reconnect()`，DSH 重新 ready，
+  模型回到 `DeepSeek-V4.1-Flash`。
+- 开机动画：`outputs/boot-1.png`（关机只剩一条亮线）、`outputs/boot-3.png`（三行状态）、
+  `outputs/boot-6.png`（工作台）。
+
+## 2026-11-19 · 挂件浮动 / GLM 铃铛 / 登录 CTA 对齐（第二十三轮）
+
+**改了什么**
+- 墙上挂件从「淡入后静止」改成**常驻上下浮动**：`@keyframes t76-wall-float`，幅度 ±9px；
+  左 `top: 12%`、右 `top: 24%` 一高一矮；6.4s / 7.8s 双周期，右墙
+  `animation-delay: -2.8s` 错开相位；淡入只保留 opacity，
+  `prefers-reduced-motion` 下 `animation: none`。
+- 鲸鱼重画：原版对称椭圆 + 居中大分叉尾，读起来就是一条普通小鱼；改成钝头、下颌鼓、
+  上翘短尾、两股更长的喷水，尾尖收到 x≤19.7。
+- GLM 第二件照立绘改：先看 `~/Desktop/素材/GLM-极致-待机.png` 眼罩右侧，确认是
+  **圆球小铃铛**（球体 + 顶部提梁 + 腰下横缝 + 中间竖口），把鸡蛋换成铃铛；
+  `WALL_SINGLE.glm = ['eyepatch', 'bell']`，团队池不变（鲸鱼/眼罩/长笛）。
+- 登录页「开始连接」：`.t76 .primary` 是 28px 定高，被 `.login-cta` 的 `padding: 10px 18px`
+  撑爆，文字贴到框底。`.login-cta` 加 `height: auto; line-height: 1.3`，高度回到 38.25px。
+
+**怎么验的**
+- CDP 量测 CTA：左右间距 56/56，上下 11.5/12.3，按钮高 38.25px。
+- `getComputedStyle`：两墙 `animationName = t76-wall-float`，时长 6.4s / 7.8s；
+  间隔 1.5s 取两次 transform（左 -3.29 → -8.79，右 +8.95 → +4.50），确认在动；
+  两墙 `getBoundingClientRect().top` 相差 42.5px（101.2 / 143.7）。
+- 实图：`outputs/workbench-r24.png`（左高右低 + ±9px 浮动，GLM 房间）、
+  `outputs/workbench-r23.png`（DS 墙上实际 54px 效果）、
+  `outputs/wall-icons-glm.png`（GLM 眼罩+铃铛）、`outputs/login-cta-r23.png`（CTA 居中）、
+  `outputs/wall-icons-all.png`（六件 120px 对比）。
+- `npm test` **320/0**（本轮无新增用例，只改样式与图标）。
+
+## 2026-11-19 · GLM 立绘重抠：去白/紫描边（第二十四轮）
+
+**起因**
+用户反馈 GLM 极致档立绘上有「紫色阴影」。查 `~/Desktop/素材/GLM-*.png`：素材是白底
+（偏冷紫）出图后硬抠，alpha 基本只有 0 / 255，混了底色的浅灰紫像素被**烘焙进轮廓内侧**
+1—3px（`(224,224,224)` / `(192,192,224)` 这类）。桌宠常驻深色桌面时，这圈边就是一层紫晕。
+另有一层叠加因素：`style.css` 的 `.pet-sprite` 常态 `drop-shadow(0 5px 10px rgba(20,30,70,.42))`
+是深蓝紫投影，会把紫边继续放大。
+
+**改了什么**
+- 新增一次性处理脚本逻辑（本次在 `.deepworks/tmp/glm/` 走通，未进仓库）：
+  1. `alpha < 6` 归零，清掉与主体不相连的碎点（雾点）；
+  2. BFS 算「到背景的距离」，取 `dist <= 3` 的边缘带；
+  3. 带内比内侧明显更亮的像素（luma 差 > 12）判为底混色：换成内侧真实色；
+     差 > 40 且 alpha > 120 的再压到 55% alpha，让它变柔边而不是硬白边；
+  4. 边缘带里近白偏紫（luma > 140 且 b > g + 6）把蓝通道收到 `g + 5`。
+- **分档策略**（关键）：极致档是写实立绘、无设计描边 → 全量处理；标准 / 轻量是
+  **贴纸风 Q 版、白描边是原设计** → 只做「去紫 + 清碎点」，不做亮度替换和 alpha 衰减。
+  第一版没区分，把 Q 版的白色贴纸边削薄了，看图后返工。
+- 重出 11 张：`max-pot/high-pot/low-pot` 从素材原图（极致 449×1120 / 标准 384×384 /
+  轻量 256×256）重新抠；`max-{cheer,code,sad,sleep}`、`high-{cheer,code,sad,sleep}`
+  没有对应原图，直接在现有 PNG 上去边。
+- 画布规则照旧：裁内容 bbox 后居中（max 495×959、high 377×398、low 254×272），
+  **内容尺寸与原来逐像素一致**（433×875 / 269×376 / 237×254），立绘在窗口里不会跳位置。
+- 素材原图只读，未改动；旧文件备份在 `.deepworks/tmp/bak-glm/`。
+
+**怎么验的**
+- 边缘色统计：GLM 极致 `(192,192,224)` 这类偏紫边缘像素 48 → 0；纯白边大幅减少。
+- 内容 bbox 对照：`max-pot` 仍是 `(31,42,464,917)`，与改前一致。
+- 对比图：`outputs/glm-cutout/before-after.png`（三档前后，深底）；成品
+  `outputs/glm-cutout/glm-max.png` / `glm-high.png` / `glm-low.png`。
+- 重启应用（`npm start`）无报错，渲染进程就绪。
+
+## 2026-11-19 · Kimi / GLM 走神立绘（第二十五轮）
+
+**背景**
+DS 的两档走神（`pet-idle.png` / `pet-max-idle.png`）是既有素材，神态语言是
+「眼睛半睁失焦 + 嘴微张 + 头侧『…』气泡」，服装与站姿同待机。
+Kimi / GLM 之前只有待机 / 难过 / 睡觉 / 专注 / 欢呼，走神按规则回落待机
+（`model-registry.js` 的 PRESET_ART）。`~/Desktop/素材/` 里也只有待机与那四个动作，
+没有走神原图。
+
+**怎么做的**
+- 用 `deepworks_image_edit` 以同档待机图为参考做表情重绘，prompt 明确锁定
+  角色、发色、头饰（GLM 的猫耳眼罩铃铛 / Kimi 的蕾丝头巾）、服装、站姿、白描边，
+  只改眼神 + 加「…」气泡。
+- 生成背景不稳定（黑底 / 白底 / 绿幕 / 透明都出现过），统一走
+  `.deepworks/tmp/gen/make_asset.py`：
+  黑底 flood fill、绿幕按连通块面积清（<40px 的绿保留，避免吃掉 Kimi 彩虹缎带）、
+  白底只做兜底、右下角与主体不相连的孤岛判为水印删掉、边缘去绿 / 去黑边。
+- 按「主体（不含气泡）高度 + 脚底中轴」对齐到同档画布，保证切状态不跳位。
+
+**接入**
+- 新增 `assets/models/glm/high-idle.png`、`glm/max-idle.png`、`kimi/high-idle.png`，
+  写进 `PRESET_ART`；`glm.high/max` 与 `kimi.high` 的 `idle` 不再回落待机。
+- Kimi 极致档走神**故意没接**：AI 重绘那版角色偏瘦小，等用户给三视图重画。
+  该档 `idle` 仍回落 `max-pot.png`，测试里也钉住了这条。
+- 更新测试：`model-registry.test.js`（Kimi idle 新路径 + max 回落）、
+  `model-presets.test.js`（GLM 两档、Kimi 标准档 idle 新路径、panic 仍回落）。
+  `npm test` **320/0**。
+- Electron 内预加载三张新图，尺寸 `377×398` / `495×959` / `377×398` 全部正常。
+
+**产物**
+- 对照图：`outputs/glm-kimi-idle/preview.png`；单张 `glm-high-idle.png` /
+  `glm-max-idle.png` / `kimi-high-idle.png`（同目录）。
+- 生成原图留在 `outputs/imagegen/`，处理脚本在 `.deepworks/tmp/gen/`。
+
+### 补记：Kimi 极致档走神改用用户成图
+
+第一版 AI 重绘的人物偏瘦、也仍带着参照图的举手动作；用户自己出了一版
+（双手自然垂放、长笛挂腰侧、无棱镜、无彩虹、「…」气泡在左上），直接用这一版。
+
+- 处理：`make_asset.py` 白底转透明、删右下角水印、缩放到 495×951（与同档待机同画布），
+  主体高 757、脚底 y=854 对齐，bbox `(58,97,437,854)`。
+- 没有做横向拉伸（用户认可的成图，保持原比例）；代价是切走神时人物看着比待机窄一档。
+- 覆盖 `assets/models/kimi/max-idle.png`；测试仍是走新图，`npm test` 320/0。
+- `kimi/max-pot.png` 保持原样（举手 + 彩虹）：用户确认待机版有彩虹没问题（D74）。
+
+## 2026-11-19 · 人格 × 团队隔离；工作台后台常驻；批准/完成推到桌宠（第二十六轮）
+
+**起因**
+用户提出三件事：①团队模式下人格导入/迁移会不会冲突；②工作台导入人格与记忆后，
+桌宠侧模型也该知道「我在那边干过活」；③工作台还在跑时回桌宠，任务要能继续，
+批准请求与完成要在桌宠聊天框弹出来。
+
+**一、确认冲突，并加闸门**
+- 复核结论：磁盘路径分离（人格 `.pet/` + AGENTS 块；团队 `bindings.json`），
+  真正的冲突是三点 —— 人格块会被团队 Lead 读到、人格工作区与团队会话 cwd 可能不同、
+  `AGENTS.md` 整文件读写没有并发保护，迁移/清空会在任务中途改指令。
+- 新增 `src/hall/persona-guard.js`：团队模式开着 → 拒（`team-mode`）；
+  团队任务 `queued/running/waiting` 且同工作区 → 拒（`team-busy`）。
+- 接入 `hall:persona-import-model` / `persona-apply` / `persona-disable` /
+  `hall:migrate-persona`（源与目标都查）/ `hall:clear-workspace`；新增
+  `hall:persona-guard` 给设置页，团队模式或任务在跑时导入按钮变灰并写明原因。
+- 实测：团队开关打开后 `personaImportModel('kimi')` 与 `migratePersona(临时目录)`
+  都返回 `team-mode`，目标目录没有被写入；关掉团队后 `personaGuard` 恢复 `allowed: true`。
+
+**二、工作台导入 → 桌宠留一条粗粒度记忆**
+- 导入成功后主进程发 `pet:hall-event {kind:'work-memory'}`；
+  桌宠只写一条 `pet_episodes`（topic=工作台，importance 0.6），不进聊天流。
+
+**三、回桌宠不再等于停摆**
+- `hall:close` 与窗口 X 改为 `hide()`：DSH 视图、映射循环、探针、团队执行器都留在后台；
+  `setBackgroundThrottling(false)` 关掉隐藏窗口的节流；有活跃团队任务时不排 10 分钟停服。
+- 新增事件推送：批准卡按 `approval.key` diff、团队终态按 `run.id+status` 去重，
+  经 `pet:hall-event` 到桌宠；桌宠 `showInactive()`（不抢焦点）+ `.msg--hall` 靛蓝消息。
+- 实测：打开工作台 → `hallAPI.close()` → 大厅与 DSH 两个 target 仍在（视图没销毁）、
+  桌宠窗口显示；再按 ⌃⌥H 复用原窗口（`document.hasFocus() === true`）。
+
+**测试**
+- 新增 `test/persona-guard.test.js` 8 项（模式拦截、忙碌拦截、终态放行、尾斜杠归一）。
+- `npm test` **328/0**。
+
+**未实测**
+- 真实批准卡弹到桌宠：没有制造需要授权的工具调用，链路（dsh-map → watchApprovals →
+  notifyPet → preload → appendMessage）只做了代码走查 + preload/preload 订阅确认。
+- 团队终态提示同理（需要一次真实团队任务）。
+
+## 2026-11-19 · 桌面胶囊三态 + 团队模式统一（第二十七轮）
+
+**改动**
+- 胶囊新增两种状态：「工作台 · 工作中」「工作台 · 申请权限」（多张卡带 ×N）；
+  批准卡排序在专注计时之前，样式用琥珀色 `[data-tone="alert"]` 与工作的青色分开。
+- busy 由主进程合成 `dshBusy || 团队 run 活跃`：团队里 Lead 等队友时也算「工作中」。
+- 文案/优先级抽到 `src/hall-chip-content.js`，新增 12 项单测。
+- 批准卡推给桌宠的文本改用 `label`（去掉「拒绝/允许一次」按钮文字），提示更干净。
+- 修 bug：`petSnapshot()` 读 `lastMapState`（局部变量）抛错被静默吞掉，
+  胶囊一直停在初始文案。改为模块级 `approvalCount`；`pushPetState` 失败改为打日志。
+- `onDshBusy` / `hall:dsh-map` / `pushTeamRun` 三个变化点都会推一次桌宠状态（300ms 节流）。
+
+**实测（CDP，假 DOM 注入，不消耗模型额度）**
+- DSH 页面注入 `aria-label="停止生成"` 按钮 → 胶囊「工作台 · 工作中」（busy / 青色）。
+- 注入一张带「拒绝 / 允许一次」的卡片 → 胶囊「工作台 · 申请权限」（alert / 琥珀），
+  同时桌宠聊天流出现 1 条 `.msg--hall`：「工作台在等你点一下批准：Agent 请求执行 npm publish，需要你的批准。」
+  —— 上一轮没跑通的批准提示链路，这次顺带验证了。
+- 两种注入都在**团队模式开着**的情况下复测通过。
+- 移除卡片/按钮后回到「工作台 · 待命中」。
+
+**测试**
+- 新增 `test/hall-chip-content.test.js` 12 项；`npm test` **340/0**。
+
+## 2026-11-19 · 情感系统改版：参考亲密度 + 心结 + 事件输入（第二十八轮）
+
+**一、亲密度降级为「参考线索」**
+- 范围 `0~100` → `-50~100`，老存档原值沿用（0–100 是子集）。
+- 四档保留，但文案从「句子更短 / 话更少」改成描述关系区间；真正的语气
+  由「长期关系记忆 > 刚刚发生的事 > 参考亲密度」决定，写进 BEHAVIOR_RULES 与注入块。
+- 数值、档位、注入文案全部搬进 `src/affection.js`（11 项单测）。
+
+**二、心结（tension）**
+- 新键 `pet_tension`：吵架（insult）/ 冷落（neglect）时写入，24 小时自动失效。
+- 注入为「还没消化的心结」块，位置在亲密度之后、心情之前 —— 分数再高也可以冷着。
+- 人格导出包含它；「清空聊天记忆」也会清掉它（重新认识就别再记仇）。
+
+**三、事件输入**
+- 新函数 `speakEvent(kind, {scene})`：把行为事件包装成 `（…）` 的 user 轮，
+  system 里追加「这不是文字消息，而是主人对你做的事」，要求只说一句台词。
+- 首批接入：久别（启动时 > 8 小时没互动）、被甩飞（落地时）。
+- 同类事件 30 秒冷却、对话进行中不插嘴、失败静默；台词会打开气泡（`openBubblePassive`）。
+
+**四、实测**
+- 骂「你真笨熊」：`model:glm:favor` 48 → 36，心结写入，回复转冷；
+- 隔 9 小时启动：不说输入框，直接「……回来了啊。（没抬头，尾巴尖动了一下）」；
+- 恢复 favor 48、清心结、mood 回基线后，表情回到 pot。
+
+**测试**
+- 新增 `test/affection.test.js` 11 项；`npm test` **351/0**。
+
+**事故记录**
+- 清理测试数据时把 `model:glm:chat_history` 整段清空（含测试前约 2 条），
+  episodes / profile / 关系记忆未受影响；已向用户说明。
+
+## 2026-11-19 · 人格系统合并 + 情感跨模式同步（第二十九轮）
+
+**做了什么**
+- 工作台 06 人格 + 07 记忆合并为「人格系统」，四张卡片；
+  诊断从 08 顺延为 07。
+- 新增「桌宠模式人格」：选模型 → 人格快照写进工作区，可选连带记忆。
+- 记忆、情感两张卡在未启用桌宠模式人格时灰掉。
+- 情感：工作台对话按同一套关键词规则计入好感度，双向回写。
+
+**关键修复**
+- 启用桌宠人格时 `apply` 误把 `level` 当成工作台内人格的开关，
+  会把默认「说话方式」段一起写进去。新增 `wsPersonaOn` 字段区分两者。
+- 主进程不能直接写 state.json（渲染层 120ms 合并写盘会覆盖），
+  改成 `pet:sync-request` / `pet:sync-result` 请求-应答。
+
+**怎么验的**
+- 设置页截图确认四张卡、锁定态、角色下拉宽度；
+- 启用/取消各一次，检查 AGENTS.md 块与 config；
+- 在 DSH 里发「谢谢」，好感度 46 → 56，工作台显示 +10；
+- 写两条 memory.log 后点同步，桌宠 episodes 4 条。
+
+**测试**
+- `npm test` **359/0**（新增 `test/persona-compose.test.js` 5 项、
+  `test/affection.test.js` 3 项）。
+
+## 2026-11-19 · 人格系统改成分步向导（第三十轮）
+
+**做了什么**
+- 两张人格卡都改成向导：工作台内人格 3 步、桌宠模式人格 4 步；
+- 一次只显示一步，下一步才出现，上一步可回；
+- 「连带记忆 / 同步到桌宠 / 情感」移进桌宠人格向导第 2 步；
+- 记忆卡只在启用桌宠人格后出现（`hidden`，不再灰着占位）；
+- 顶部步骤条 + 完成态（已启用 / 重新设置 / 关闭）。
+
+**改了什么行为**
+- 选「轻量/完整」不再立即写文件，确认后才写；
+- 「轻量」的 `data-level` 从 `light` 改成 `tone`（旧值后端不认，等于没生效）。
+
+**为什么不做会话级**
+DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无系统提示入口；
+硬做只能在会话里插一条用户可见的消息，不算真正的会话级。用户确认退回工作区级。
+
+**怎么验的**
+- CDP 逐步点击，检查每一步的 visible/hidden 与步骤条；
+- 走完工作台内人格 → 确认 → 完成态显示行号 1–53；
+- 走完桌宠人格 → 确认 → 完成态「已启用 · Kimi」、记忆卡出现、AGENTS 只有一个块；
+- 两个都关闭 → 回第 1 步、记忆卡隐藏、AGENTS 被删。
+
+**测试** 359/0（本轮只改渲染层与样式，无新增单测）。
+
+## 2026-11-19 · 破坏性事故与修复（第三十一轮）
+
+**现象**
+用户登录后浏览器显示「登录成功 可以关闭这个页面了」，但工作台看起来没连上 DSH：
+左栏会话空、顶栏 NO SESSION、中间对话区空白、动画区没有角色。
+
+**两个独立原因**
+
+1. **`hall/renderer.js` 被写成残缺版本**
+   - 21:53 写入后只剩 3459 行（完整版 5641 行），缺 86 个函数：
+     `renderSessions` / `sessionRow` / `loadSessionIndex` / `renderThread` / `send` /
+     `renderApprovals` / `animStart` / `crtShut` / `renderModelScreen` / `refreshUsage` 等；
+   - 表现就是「连上了但工作台是个空壳」；
+   - 恢复方式：以 `.deepworks/tmp/bak-r23/renderer.js`（16:21，完整）为基底，
+     把第三十轮的人格向导两段（工作台内人格 1124–1918、桌宠模式人格）按新结构合并回去，
+     结果 5987 行、203 个函数、`node --check` 通过；
+   - 现版备份：`.deepworks/tmp/bak-r30-fixed/renderer.js`。
+
+2. **登录结果页在换 token 之前就说「成功」**
+   - `dsh-login.js` 的本地回调一拿到 code 就 `end(resultPage(true, '登录成功'))`，
+     之后才 `auth_exchange`；exchange 失败时浏览器照样显示成功；
+   - 已改成：拿到 code 只 resolve，页面挂住；exchange 成功才 return 成功页，
+     失败 return「登录没有完成」+ 原因；顺带给 title/message 加了 HTML 转义。
+
+**核实过的事实**
+- token 早在 22:22 就写进了 `~/.dsh/.credentials.yaml`（`deepseek-account-platform/default`，64 字符），
+  DSH 也确实被拉起（LINK = DSH ONLINE）；
+- `~/.dsh/sessions` 下 96 个会话都在（default-workspace 22 个、线代 53 个）。
+
+**怎么验的**
+- 修复后工作台：会话列表 9 行、当前会话「未命名会话」、消息 1 条、
+  动画层 `assets/anim/ds/idle.webp`、模型 DeepSeek-V4.1-Flash；
+- 人格两卡向导逐步骤点过：1→2→1、桌宠 1→2→1，未启用时记忆卡仍为 hidden；
+- `npm test` 359/0。
+
+**教训**
+改大文件不要用「读一部分 → 整体覆盖写」。`read` 有 2000 行上限，
+基于截断内容 write 回去等于删掉后半段。后续一律用 edit/apply_patch 做局部替换。
+
+## 2026-11-19 · 桌宠人格的工作区列表 / 档位搬家 / DS 进下拉（第三十二轮）
+
+**改了什么**
+1. 桌宠模式人格第 3 步：`选择文件夹` 按钮 → 和卡 A 一样的列表
+   （活跃时间、会话数、空标记、切到其他文件夹）。
+2. 工作台内人格第 1 步：删掉「轻量/完整」和「仅本工作区/包含上级目录」两行。
+   - 前者移到桌宠人格第 1 步（新增 `petLevel`）；
+   - 后者是死代码，文案还写错了（后端 `scope` 是 AGENTS.md / AGENTS.local.md），直接删。
+3. 桌宠人格角色下拉：列出全部模型，没填人格的标「未填人格」并禁用；
+   `PRESET_PERSONA.ds` 补上 DS 人格（531 字，与 renderer 的 SYSTEM_PROMPT 一致）。
+4. 换账号 / 改 dsh 路径 / 手动重启：不再用固定 500ms 猜进程退干净没有，
+   改成 `stopDshServer()` 返回 Promise（等 exit，6 秒兜底）后再 `ensureDshServer()`。
+   顺带修掉 `dshStarting` 卡住导致新启动被挡住的问题（登录后 DSH 永不重启的一种成因）。
+
+**怎么验的**
+- 列表：`default-workspace | 55 分钟前活跃 · 15 次会话 | 空`，共 5 行 + 「切到其他文件夹…」；
+- DS + 轻量 → AGENTS.md 三段（你是谁 / 说话方式 / 示例），`level=tone`；
+- 切完整 → 出现【工作模式】，`level=full`；
+- 关闭 → AGENTS.md 被删、`enabled=false`、记忆卡隐藏；
+- 角色下拉：DeepSeek / Kimi / GLM（桌宠当前）；
+- 卡 A 第 1 步不再有 seg 按钮；
+- `npm test` 364/0（新增 `persona-ds-sync.test.js` 5 项，改了 model-presets 里 DS 那条断言）。
+
+**Windows**
+- 本轮修的登录 / 重启问题都在共用代码里，Windows 构建同源，自动带上；
+- Windows 特有风险已收口：`taskkill` 收进程树比 500ms 慢（改为等 exit）、
+  `shell.openExternal` 被安全软件拦时现在会明确报错而不是静默失败。
+
+## 2026-11-19 · 人格系统收尾：去掉快照导入、指南重写、窗口可拖（第三十三轮）
+
+**改了什么**
+1. 工作台内人格第 1 步删掉「从模型快照导入」（下拉 + 导入按钮）。
+   后端 `hall:persona-import-model` 与 `hallAPI.personaImportModel` 保留，只是不再有入口。
+2. 「怎么用」从「编辑人格 · 导出人格包 · 导入人格包」那一行挪到 **06 人格系统标题右侧**。
+3. `docs/人格迁移使用指南.md` 整篇重写为「人格系统使用指南」：
+   托管块原理 → 两张卡分工 → 卡 A 三步（含 8 套预设、编辑器按钮逐条说明）→
+   卡 B 四步（角色/档位/记忆/好感/工作区）→ 记忆卡 → 写到哪（含 snapshots）→
+   人格包 → 12 条常见问题 → 手写人格 → 边界。旧版讲的「迁入 / 复制到 / 搬到」已经不存在，全部替换。
+4. **工作台可以拖了**：`.t76-top` 加 `-webkit-app-region: drag`。
+   原因是 macOS 用 `titleBarStyle: 'hiddenInset'`（没有原生标题栏），
+   而 `.titlebar` 那段 CSS 对应的 HTML 早就不存在了 —— 整页没有任何 drag 区域，窗口真的拖不动。
+   顶栏里没有按钮（只有 TODAY / 时间 / 状态 / WORKBENCH 文字），设成 drag 不会吃掉点击。
+5. README 里「面板右侧的使用说明」改成「06 人格系统标题右侧的怎么用」。
+
+**怎么验的**
+- DOM：`#persona-model-select` / `#btn-persona-model-import` 都不存在；`#btn-open-guide` 只有 1 个，父节点是 `.t76-sec-head`；
+- 顶栏 `getComputedStyle(.t76-top)['-webkit-app-region'] === 'drag'`，`elementFromPoint(600,20)` 命中的就是顶栏；
+- 点「怎么用」→ 弹窗打开，H1「人格系统使用指南」，10 个二级标题齐全；
+- `npm test` 364/0。
+
+## 2026-11-19 · 诊断里的「尺寸异常 0×0」（第三十四轮）
+
+**症状**：设置 → 07 诊断，「视图」一行是 `尺寸异常 0×0`（截图确认，其它行都正常）。
+
+**原因**：切到设置页时工作台被 `hidden`，`#dsh-slot` 量出来 0×0，
+`sendBounds()` 把这个 0 上报给主进程，覆盖了 `lastBounds`。
+原生视图随之缩成 0×0 —— 它是靠「缩没」来消失的，而诊断一看尺寸就报异常。
+真正该走的 `hall:set-dsh-visible` 只有页内遮罩在用，路由切页从没调过。
+
+**改了什么**
+1. `sendBounds()`：矩形 <2px 直接 return，不再上报（保留上次有效值）。
+2. 新增 `applyDshVisibility()`（当前页是 work 且没有遮罩才显示），
+   `suppressDsh` / `restoreDsh` 走它；`ui-router.js` 切页时 `dispatchEvent('t76:page')` 触发。
+3. 诊断文案：「隐藏中（有面板打开）」→「隐藏中（不在工作台页）」；
+   `diagnostics.js` 与渲染层两处同步，`test/diagnostics.test.js` 那条断言跟着改。
+4. `window load` 时主动对齐一次显隐。
+
+**怎么验的**
+- 设置页：诊断显示「隐藏中（不在工作台页）」，没有任何「尺寸异常」行；
+- 回工作台：`hallAPI.diagnostics()` 返回 `hidden:false`，`236,344 795×382`；
+- 设置 ↔ 工作台来回切，在 DSH 页面里种的 `window.__t76` 不变 → 页面没重载，只是 detach/attach；
+- `npm test` 364/0。
+
+## 2026-11-19 · 打包 0.3.1（mac + win，第三十四轮后）
+
+**Mac**
+- `npm run pack` → `dist/mac-arm64/Prompt Pet.app`，`after-pack.js` 做 ad-hoc 重签
+  （无证书环境，避免 Gatekeeper 报「已损坏」，用户可在隐私与安全性里放行）。
+- `npm run dist`（`--prepackaged`）→ `Prompt-Pet-0.3.1-arm64.dmg` / `.zip` + blockmap。
+- 挂载校验：dmg 内 app 存在、`codesign --verify --deep --strict` 通过、`CFBundleShortVersionString = 0.3.1`。
+
+**Windows**
+- `npm run dist:win` 在这台 mac 上**不需要 wine**（electron-builder 26 的 nsis 有 darwin 版），
+  直接产出 `Prompt-Pet-0.3.1-setup-x64.exe`（nsis）与 `Prompt-Pet-0.3.1-portable-x64.exe`。
+- `dist/win-unpacked/` 为免安装目录版，可整目录拷到 Windows 直接运行。
+- 两个 exe 文件头为 `MZ`（PE），未签名（无证书），首次运行 Windows SmartScreen 会拦一次。
+
+**顺手修的一个打包缺口**
+`docs/人格迁移使用指南.md` 一直没进包 —— `guide.js` 的候选路径里有
+`process.resourcesPath/docs`，但构建时没人把文件放进去，打包版点「怎么用」必然找不到。
+在 `package.json` 的 `build.extraResources` 里把它复制到 `resources/docs/`，
+代码不用改（候选路径早就留好了）。mac 与 win 产物里都已确认存在该文件。
+
+**验证**
+- 两个平台的 `app.asar` 里都能找到 `applyDshVisibility` / `t76:page`（确认打进去的是最新代码）；
+- `resources/docs/人格迁移使用指南.md` 两平台都在；
+- `npm test` 364/0。
+
+## 2026-11-20 · 外部 DSH 阻塞态 + 退出彻底（第三十五轮）
+
+**1. DSH 开着时工作台可用性**
+- 新增 `src/hall/dsh-external.js`：进程扫描找「不是我起的」DSH
+  （macOS/Linux `ps`，Windows `tasklist`），按 pgid 排除我们自己的 dsh 进程组。
+- `ensureDshServer()` 在 spawn 之前检测；命中返回 `blocked` 状态，不启动服务。
+- 登录页整页换成阻塞提示（eyebrow「连接被占用」/ 标题「先把 DSH 关掉」/
+  原因带 PID / 按钮「我已关闭，重试」/ SYSTEM LOG `> DSH OCCUPIED`），
+  重试复用 `hall:recheck-backend`。
+- 工作页占位卡也加了 `blocked` 分支，信号灯显示 `DSH BUSY`。
+
+**2. 退出不彻底**
+- 根因：`appQuitting` 只在 `dispose()`（will-quit）里置真，而 hallWindow 的 close
+  要靠它才放行 —— 互相等，quit 永远走不完。
+- 修法：`init()` 里 `app.on('before-quit', () => appQuitting = true)`。
+- 补 `forceKillDshTree()`：退出路径直接对整个 dsh 进程组 SIGKILL，
+  不再指望 5 秒后那个定时器（应用都退了，定时器不会执行）。
+
+**怎么验的**
+- DSH 桌面端运行中打开工作台 → `dsh=blocked`，登录页提示正确（截图 `r35-blocked2.png`）；
+- 「我已关闭，重试」点击后仍 blocked（DSH 还开着），按钮恢复可点，不崩；
+- ⌃⌥Q → electron 进程 0、残留 `dsh web` 0、调试端口关闭；
+- 修复前同机复现：6 个 `/Applications/Prompt Pet.app` 进程全在；
+- `npm test` 373/0（新增 `test/dsh-external.test.js` 9 项）。

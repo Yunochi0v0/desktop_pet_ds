@@ -24,7 +24,7 @@ const cmdShim = require('./cmd-shim');
 
 const INSTALL_TIMEOUT_MS = 6 * 60 * 1000;
 const PATCH_HEADER =
-  '# 由 Prompt Pet「同步桌面版配置」生成：模型 provider 与插件配置跟桌面版一致。\n' +
+  '# 由 Desktop Pet「同步桌面版配置」生成：模型 provider 与插件配置跟桌面版一致。\n' +
   '# 想改配置请改这一份；桌面版再改模型后，点一次同步即可覆盖。\n';
 
 function dshHome(env = process.env) {

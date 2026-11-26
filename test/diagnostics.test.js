@@ -57,7 +57,7 @@ test('诊断文本包含关键字段，且不泄露 token', () => {
 
 test('describeView：三种「看不到窗口」要能区分开', () => {
   assert.equal(diagnostics.describeView(null), '未创建');
-  assert.equal(diagnostics.describeView({ hidden: true }), '隐藏中（有面板打开）');
+  assert.equal(diagnostics.describeView({ hidden: true }), '隐藏中（不在工作台页）');
   assert.equal(
     diagnostics.describeView({ hidden: false, bounds: null }),
     '没有位置：页面没上报矩形'

@@ -35,6 +35,43 @@ try {
   nativeStorage = null; // 隐私模式 / 特殊环境：退化为「只有文件」
 }
 
+// 当前模型 ID：启动时从主进程同步读一次，切换模型时更新。
+// 只用于「哪些键要加 model:<id>: 前缀」，不是安全边界。
+let activeModelId = (function readActiveModelId() {
+  try {
+    return String(ipcRenderer.sendSync('pet-models:active-id') || '') || 'ds';
+  } catch (err) {
+    return 'ds';
+  }
+})();
+
+/**
+ * 哪些键属于「这个模型自己的东西」。
+ * 与 src/model-registry.js 的 SCOPED_KEYS 保持一致（preload 不能 require 它，
+ * 因为 preload 在沙箱外但仍不该把整个注册表塞进页面上下文）。
+ */
+const SCOPED_KEYS = new Set([
+  'chat_history',
+  'favor',
+  'pet_mood',
+  'pet_last_seen',
+  'pet_episodes',
+  'pet_profile',
+  'pet_todos',
+  'pet_offline_used',
+  'pet_offline_turns',
+  'pet_offline_hint',
+  'pet_daily',
+  'pet_daily_prev',
+  'pet_summary_invited',
+  'pet_game_streak',
+]);
+
+function scopedKey(key) {
+  const k = String(key == null ? '' : key);
+  return SCOPED_KEYS.has(k) ? `model:${activeModelId}:${k}` : k;
+}
+
 const fileStore = createStateStore({
   load: () => ipcRenderer.sendSync('pet-state:read'),
   save: (payload) => ipcRenderer.send('pet-state:write', payload),
@@ -50,6 +87,22 @@ try {
   /* 极端环境下没有 window，忽略 */
 }
 
+// 旧键迁移（幂等）：chat_history → model:ds:chat_history。
+// 旧数据都属于 DS（DEFAULT_MODEL_ID），所以目标固定为 ds，与当前模型无关。
+// 目标已存在时不覆盖；旧键保留作备份，不进 snapshot，也不会再被读写。
+(function migrateLegacyKeys() {
+  try {
+    for (const key of SCOPED_KEYS) {
+      const target = `model:ds:${key}`;
+      if (fileStore.getItem(target) != null) continue;
+      const legacy = fileStore.getItem(key);
+      if (legacy != null) fileStore.setItem(target, legacy);
+    }
+  } catch (err) {
+    /* 迁移失败不阻塞启动：下次启动会再试 */
+  }
+})();
+
 contextBridge.exposeInMainWorld('petAPI', {
   /** 真实平台，渲染层据此决定快捷键显示 Ctrl/Alt 还是 ⌘/⌥ */
   platform: process.env.PET_FORCE_PLATFORM || process.platform,
@@ -61,50 +114,127 @@ contextBridge.exposeInMainWorld('petAPI', {
    */
   stateStore: {
     available: true,
-    getItem: (key) => fileStore.getItem(key),
-    setItem: (key, value) => fileStore.setItem(key, value),
-    removeItem: (key) => fileStore.removeItem(key),
-    snapshot: () => fileStore.snapshot(),
-    replaceAll: (obj, replace) => fileStore.replaceAll(obj, replace),
+    getItem: (key) => fileStore.getItem(scopedKey(key)),
+    setItem: (key, value) => fileStore.setItem(scopedKey(key), value),
+    removeItem: (key) => fileStore.removeItem(scopedKey(key)),
+    // 导出只给「当前模型自己的东西」，且把前缀还原成原名，
+    // 这样导入到另一个模型时不需要知道命名空间规则。
+    snapshot: () => {
+      const out = {};
+      const raw = fileStore.snapshot();
+      const prefix = `model:${activeModelId}:`;
+      for (const [key, value] of Object.entries(raw)) {
+        if (key.startsWith(prefix)) {
+          const name = key.slice(prefix.length);
+          if (SCOPED_KEYS.has(name)) out[name] = value;
+        }
+      }
+      return out;
+    },
+    replaceAll: (obj, replace) => {
+      if (!obj || typeof obj !== 'object') return false;
+      const payload = {};
+      for (const [key, value] of Object.entries(obj)) {
+        if (!SCOPED_KEYS.has(key)) continue;
+        payload[scopedKey(key)] = value;
+      }
+      return fileStore.replaceAll(payload, replace);
+    },
     flush: () => fileStore.flush(),
     stats: () => fileStore.stats(),
+    // 切换模型：之后所有读写自动落到新命名空间
+    setActiveModel: (id) => {
+      const next = String(id || '').trim();
+      if (!next) return false;
+      activeModelId = next;
+      return true;
+    },
+    activeModel: () => activeModelId,
   },
 
   /**
-   * P0-4：API Key。存在 userData/secret.bin。
+   * API Key。存在 userData/secret.bin，按模型分条目（model:<id>）。
    * Windows 用 DPAPI；macOS / Linux 用本机派生的 AES-GCM 密钥
    * （不用钥匙串，所以不会每次启动都弹授权框）。
-   * 渲染进程拿到的永远是明文，但磁盘上不是。
+   * 启动时只用 has() 判存在、不解密；解密只发生在用户明确要读某一条时。
    */
   secret: {
     /** 只问「有没有存过」，不解密 —— 启动时用它，不会触发系统弹窗 */
-    has: () => {
+    has: (name) => {
       try {
-        return ipcRenderer.sendSync('pet-secret:has') === true;
+        return ipcRenderer.sendSync('pet-secret:has', name) === true;
       } catch (err) {
         return false;
       }
     },
-    get: () => {
+    get: (name) => {
       try {
-        return String(ipcRenderer.sendSync('pet-secret:get') || '');
+        return String(ipcRenderer.sendSync('pet-secret:get', name) || '');
       } catch (err) {
         return '';
       }
     },
-    set: (value) => {
+    set: (value, name) => {
       try {
-        return ipcRenderer.sendSync('pet-secret:set', String(value == null ? '' : value)) === true;
+        return (
+          ipcRenderer.sendSync('pet-secret:set', String(value == null ? '' : value), name) === true
+        );
       } catch (err) {
         return false;
       }
     },
-    clear: () => {
+    clear: (name) => {
       try {
-        return ipcRenderer.sendSync('pet-secret:clear') === true;
+        return ipcRenderer.sendSync('pet-secret:clear', name) === true;
       } catch (err) {
         return false;
       }
+    },
+  },
+
+  /**
+   * AI 请求：Key 与供应商地址都在主进程，渲染层只发对话体。
+   * 返回 { ok, content, reasoning, usage } 或 { ok:false, message, code }。
+   */
+  ai: {
+    complete: (payload) => ipcRenderer.invoke('ai:complete', payload),
+    abort: (requestId) => ipcRenderer.send('ai:abort', requestId),
+    balance: (modelId) => ipcRenderer.invoke('ai:balance', modelId),
+  },
+
+  /**
+   * 模型中心：条目读写、切换、立绘、余额。
+   * Key 不在这里读写 —— 配置 Key 直接用上面的 secret.set(value, `model:<id>`)。
+   */
+  models: {
+    list: () => ipcRenderer.invoke('pet-models:list'),
+    get: (id) => ipcRenderer.invoke('pet-models:get', id),
+    getActive: () => ipcRenderer.invoke('pet-models:get-active'),
+    /** 同步版本：启动首屏用，避免先闪一下默认立绘 */
+    activeSync: () => {
+      try {
+        return ipcRenderer.sendSync('pet-models:active-sync') || null;
+      } catch (err) {
+        return null;
+      }
+    },
+    setActive: (id) => ipcRenderer.invoke('pet-models:set-active', id),
+    save: (input) => ipcRenderer.invoke('pet-models:save', input),
+    providers: () => ipcRenderer.invoke('pet-models:providers'),
+    openCenter: () => ipcRenderer.invoke('pet-models:open-center'),
+    pickArt: (payload) => ipcRenderer.invoke('pet-models:pick-art', payload),
+    clearArt: (payload) => ipcRenderer.invoke('pet-models:clear-art', payload),
+    keyStatus: (id) => ipcRenderer.invoke('pet-models:key-status', id),
+    balance: (id) => ipcRenderer.invoke('ai:balance', id),
+    onChanged(handler) {
+      const listener = (_event, payload) => {
+        if (typeof handler !== 'function') return;
+        const next = payload && payload.activeId ? String(payload.activeId) : '';
+        if (next) activeModelId = next;
+        handler(payload || {});
+      };
+      ipcRenderer.on('pet-models:changed', listener);
+      return () => ipcRenderer.removeListener('pet-models:changed', listener);
     },
   },
 
@@ -403,6 +533,40 @@ contextBridge.exposeInMainWorld('petAPI', {
     };
     ipcRenderer.on('pet:hall-state', listener);
     return () => ipcRenderer.removeListener('pet:hall-state', listener);
+  },
+
+  /**
+   * 工作台事件：批准请求 / 团队任务结束 / 工作台导入人格（工作记忆）。
+   * 主进程在推送前会把桌宠窗口 showInactive 出来，这里只负责往聊天流里写。
+   */
+  onHallEvent(handler) {
+    const listener = (_event, payload) => {
+      if (typeof handler === 'function') handler(payload);
+    };
+    ipcRenderer.on('pet:hall-event', listener);
+    return () => ipcRenderer.removeListener('pet:hall-event', listener);
+  },
+
+  /**
+   * 工作台 ↔ 桌宠的同步请求（D79：记忆读写、好感度读写）。
+   * 只有渲染层持有 state-store，主进程改文件会被合并写覆盖，
+   * 所以主进程发请求过来，在这里执行完把结果回传。
+   */
+  onSyncRequest(handler) {
+    if (typeof handler !== 'function') return () => {};
+    const listener = (_event, msg) => {
+      const id = msg && msg.id;
+      Promise.resolve()
+        .then(() => handler(msg))
+        .then((res) => {
+          ipcRenderer.send('pet:sync-result', { id, ok: true, ...(res || {}) });
+        })
+        .catch((err) => {
+          ipcRenderer.send('pet:sync-result', { id, ok: false, message: err && err.message ? err.message : '处理失败' });
+        });
+    };
+    ipcRenderer.on('pet:sync-request', listener);
+    return () => ipcRenderer.removeListener('pet:sync-request', listener);
   },
 
   /**

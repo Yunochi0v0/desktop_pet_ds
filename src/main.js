@@ -43,6 +43,7 @@ const {
   shell, // [AI-GEN] Phase 4：系统回收箱 / 打开网页
   safeStorage, // P0-4：API Key 加密（Windows 走 DPAPI；macOS 见 secret-store.js）
   dialog, // P0-4：导出 / 导入人格的保存与打开对话框
+  protocol, // 模型中心：自定义立绘走 petart:// 协议，不把 userData 路径暴露给页面
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -51,7 +52,11 @@ const { spawn } = require('node:child_process'); // [AI-GEN] Phase 4：打开 Ma
 // [HALL] 工作台大厅：独立窗口 + DSH WebContentsView + 状态机。
 //        放在独立模块里，避免把 1800 行的桌宠主进程继续撑大。
 const hall = require('./hall/main');
+const sessionStore = require('./hall/session-store');
 const secretStore = require('./secret-store');
+const modelRegistry = require('./model-registry');
+const { createModelStore } = require('./model-store');
+const aiGateway = require('./ai-gateway');
 // 小结里的「工作台」一栏：复用工作台自己的会话缓存解析，
 // 不重复实现一遍（两份代码读同一个目录，格式一变就要改两处）。
 const usage = require('./hall/usage');
@@ -73,12 +78,18 @@ const {
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
 
-// userData 目录 = Application Support + app.getName()，默认取 package.json 的
-// productName（Prompt Pet）；打包后则改为读 Info.plist 的 CFBundleName。
-// 两者目前同名，但一旦以后改产品名，用户数据就会「凭空消失」。
-// 这里显式固定，保证 npm start 和 .app/.exe 永远指向同一个目录。
-// （Finder / 资源管理器里显示的名字由安装包元数据决定，不受影响）
-app.setName('Prompt Pet');
+// 显示名统一成 Desktop Pet；但 userData 目录**继续用 Prompt Pet**。
+// 老用户的设置、API Key、人格记忆都在那个目录下，
+// 跟着产品名一起改会让他们升级后读到一个空存档。
+// （Finder / 资源管理器里显示的名字由安装包元数据决定）
+app.setName('Desktop Pet');
+const LEGACY_USER_DATA = path.join(app.getPath('appData'), 'Prompt Pet');
+try {
+  fs.mkdirSync(LEGACY_USER_DATA, { recursive: true });
+  app.setPath('userData', LEGACY_USER_DATA);
+} catch (err) {
+  console.warn('[启动] 固定 userData 失败，退回默认目录：' + err.message);
+}
 
 // 从 Finder / 启动台 / 资源管理器双击启动时，进程拿到的 PATH 很短：
 //   macOS 只有 /usr/bin:/bin:/usr/sbin:/sbin，Homebrew、nvm 下的 dsh 全都找不到；
@@ -149,9 +160,12 @@ const PET_SIZE = 192;
 // -----------------------------------------------------------------------------
 const INDEX_HTML = path.join(__dirname, 'index.html');
 const PRELOAD_JS = path.join(__dirname, 'preload.js');
+const MODEL_CENTER_HTML = path.join(__dirname, 'model-center.html');
+const MODEL_CENTER_PRELOAD = path.join(__dirname, 'model-center-preload.js');
 
 /** @type {BrowserWindow | null} */
 let mainWindow = null; // 主窗口（整个屏幕大小的透明层）
+let modelCenterWindow = null; // 模型中心（独立窗口，见 createModelCenterWindow）
 let tray = null; // Phase 3.12：系统托盘图标（必须留引用，否则会被 GC 掉）
 
 // -----------------------------------------------------------------------------
@@ -159,7 +173,10 @@ let tray = null; // Phase 3.12：系统托盘图标（必须留引用，否则�
 // -----------------------------------------------------------------------------
 function isTrustedSender(event) {
   const win = BrowserWindow.fromWebContents(event.sender);
-  return win !== null && win === mainWindow && !win.isDestroyed();
+  if (!win || win.isDestroyed()) return false;
+  // 模型中心是受控的本地窗口（自己的 preload + 同一套模型 IPC），
+  // 允许它调用白名单通道；它拿不到 Node，也加载不了远程页面。
+  return win === mainWindow || win === modelCenterWindow;
 }
 
 // -----------------------------------------------------------------------------
@@ -1555,6 +1572,56 @@ function createWindow() {
 }
 
 // -----------------------------------------------------------------------------
+// 模型中心：独立窗口
+//
+// 为什么不塞进气泡：设置页只有 300px 宽，Key / 供应商 / 模型名 / token /
+// 三档立绘上传根本放不下（2026-11-17 用户确认做成独立窗口）。
+//
+// 它有自己的 preload，只暴露模型相关通道，不继承桌宠的 sys-* 文件能力。
+// -----------------------------------------------------------------------------
+function createModelCenterWindow() {
+  if (modelCenterWindow && !modelCenterWindow.isDestroyed()) {
+    modelCenterWindow.show();
+    modelCenterWindow.focus();
+    return modelCenterWindow;
+  }
+
+  modelCenterWindow = new BrowserWindow({
+    width: 940,
+    height: 760,
+    minWidth: 840,
+    minHeight: 640,
+    title: '模型',
+    show: false,
+    backgroundColor: '#14121a',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: MODEL_CENTER_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  modelCenterWindow.loadFile(MODEL_CENTER_HTML);
+  modelCenterWindow.once('ready-to-show', () => {
+    modelCenterWindow.show();
+    console.log('[PromptPet] 模型中心已打开');
+  });
+  modelCenterWindow.webContents.on('console-message', (event, level, message) => {
+    const lv = level !== undefined ? level : event && event.level;
+    const msg = message !== undefined ? message : event && event.message;
+    if (lv === 'error' || lv === 'warning' || lv === 2 || lv === 3) {
+      console.log('[模型中心] ' + msg);
+    }
+  });
+  modelCenterWindow.on('closed', () => {
+    modelCenterWindow = null;
+  });
+  return modelCenterWindow;
+}
+
+// -----------------------------------------------------------------------------
 // Phase 3.12：系统托盘
 //
 // 为什么需要它：窗口没有任务栏/Dock 图标（skipTaskbar + app.dock.hide），
@@ -1605,7 +1672,7 @@ function createTray() {
   }
 
   tray = new Tray(image);
-  tray.setToolTip('Prompt Pet · 白熊娘');
+  tray.setToolTip('Desktop Pet');
 
   // Windows 用户习惯左键点托盘图标：直接切换桌宠显示/隐藏。
   // macOS 保持原样（菜单栏图标在部分系统版本上可能不绘制）。
@@ -2124,7 +2191,7 @@ function pushReminderFired(items) {
       if (Notification.isSupported()) {
         const body = items.map((it) => it.text).join('；');
         new Notification({
-          title: 'Prompt Pet 提醒',
+          title: 'Desktop Pet 提醒',
           body,
           // Windows 的 toast 用这个图标；macOS 会忽略，走应用自身图标
           icon: path.join(__dirname, 'assets', 'icon.png'),
@@ -2588,7 +2655,7 @@ function getLocalSecretKey() {
 }
 
 /** 只判断「有没有存过」，不解密 —— 启动时用它，避免触发任何系统授权弹窗 */
-function hasSecretKey() {
+function hasAnySecretFile() {
   try {
     return fs.statSync(secretFilePath()).size > 0;
   } catch (err) {
@@ -2596,7 +2663,19 @@ function hasSecretKey() {
   }
 }
 
-function readSecretKey() {
+// --- 多条目 API Key -------------------------------------------------------------
+//
+// secret.bin 里存的是密文，明文是一个 JSON：
+//   { "v": 2, "entries": { "model:ds": "sk-...", "model:m_xxx": "sk-..." } }
+//
+// 为什么改成多条目：每个模型条目有自己的 Key，不能互相覆盖。
+// 旧版本存的是「单个 Key 的密文」，读到时包成 entries.legacy，
+// 再由 ensureSecretMigration() 搬到 model:ds（幂等，跑两次结果一样）。
+
+const SECRET_DEFAULT_NAME = `model:${modelRegistry.DEFAULT_MODEL_ID}`;
+
+/** 把 secret.bin 解密成明文 JSON 文本；读不到返回 '' */
+function readSecretText() {
   let buf;
   try {
     buf = fs.readFileSync(secretFilePath());
@@ -2636,19 +2715,39 @@ function readSecretKey() {
   }
 }
 
-function writeSecretKey(value) {
-  const text = String(value == null ? '' : value);
-  if (!text) return false;
+/** @returns {Object<string,string>} 条目名 → 明文 Key */
+function readSecretEntries() {
+  const text = readSecretText();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && parsed.v === 2 && parsed.entries && typeof parsed.entries === 'object') {
+      const out = {};
+      for (const [name, value] of Object.entries(parsed.entries)) {
+        if (typeof value === 'string' && value) out[name] = value;
+      }
+      return out;
+    }
+  } catch (err) {
+    /* 不是 JSON：旧版本的单 Key */
+  }
+  return { legacy: text };
+}
+
+function writeSecretEntries(entries) {
+  const clean = {};
+  for (const [name, value] of Object.entries(entries || {})) {
+    if (typeof value === 'string' && value) clean[name] = value;
+  }
   try {
     const file = secretFilePath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    const payload = JSON.stringify({ v: 2, entries: clean });
     let buf;
     if (IS_WIN && safeStorage.isEncryptionAvailable()) {
-      // Windows 的 DPAPI 绑定当前登录用户，不弹窗，比自派生密钥更合适
-      buf = safeStorage.encryptString(text);
+      buf = safeStorage.encryptString(payload);
     } else {
-      // macOS / Linux：本地加密，避免钥匙串 / libsecret 的授权弹窗
-      buf = secretStore.encryptLocal(text, getLocalSecretKey());
+      buf = secretStore.encryptLocal(payload, getLocalSecretKey());
     }
     fs.writeFileSync(file, buf, { mode: 0o600 });
     try {
@@ -2663,48 +2762,604 @@ function writeSecretKey(value) {
   }
 }
 
-function clearSecretKey() {
-  try {
-    fs.unlinkSync(secretFilePath());
-  } catch (err) {
-    /* 本来就不存在 */
+/** 旧单 Key → model:ds。幂等；没有旧数据时不动文件。 */
+function ensureSecretMigration() {
+  const entries = readSecretEntries();
+  if (entries.legacy === undefined) return entries;
+  if (!entries[SECRET_DEFAULT_NAME]) entries[SECRET_DEFAULT_NAME] = entries.legacy;
+  delete entries.legacy;
+  writeSecretEntries(entries);
+  return entries;
+}
+
+function secretEntryName(name) {
+  const raw = String(name == null ? '' : name).trim();
+  return raw || SECRET_DEFAULT_NAME;
+}
+
+function readSecretKey(name) {
+  const entries = readSecretEntries();
+  const entry = secretEntryName(name);
+  return String(entries[entry] || entries.legacy || '');
+}
+
+function hasSecretKey(name) {
+  if (!hasAnySecretFile()) return false;
+  // 不传名字：只问「有没有存过」，不解密（启动路径）
+  if (!name) return true;
+  const entries = readSecretEntries();
+  return Boolean(entries[secretEntryName(name)]);
+}
+
+function writeSecretKey(name, value) {
+  const entry = secretEntryName(name);
+  const text = String(value == null ? '' : value);
+  const entries = readSecretEntries();
+  if (!text) {
+    delete entries[entry];
+    return writeSecretEntries(entries);
   }
+  entries[entry] = text;
+  // 新 Key 写进来后，旧单 Key 不再需要保留
+  delete entries.legacy;
+  return writeSecretEntries(entries);
+}
+
+function clearSecretKey(name) {
+  if (!name) {
+    try {
+      fs.unlinkSync(secretFilePath());
+    } catch (err) {
+      /* 本来就不存在 */
+    }
+    return true;
+  }
+  const entries = readSecretEntries();
+  delete entries[secretEntryName(name)];
+  return writeSecretEntries(entries);
 }
 
 // 同步：渲染进程的 readKey() 是同步函数，散落在几十处，改 async 会引出竞态
-ipcMain.on('pet-secret:get', (event) => {
+ipcMain.on('pet-secret:get', (event, name) => {
   if (!isTrustedSender(event)) {
     event.returnValue = '';
     return;
   }
-  event.returnValue = readSecretKey();
+  event.returnValue = readSecretKey(name);
 });
 
-ipcMain.on('pet-secret:has', (event) => {
+ipcMain.on('pet-secret:has', (event, name) => {
   if (!isTrustedSender(event)) {
     event.returnValue = false;
     return;
   }
-  event.returnValue = hasSecretKey();
+  event.returnValue = hasSecretKey(name);
 });
 
-ipcMain.on('pet-secret:set', (event, value) => {
+/**
+ * 模型中心的保存顺序是「先 upsert 条目，再写 Key」——新建模型必须先有 id。
+ * 所以 Key 落盘时还要再广播一次，否则桌宠收到的是「条目已保存、但还没有 Key」，
+ * 状态栏会一直停在「未配 Key」。只处理 model:<id>，不碰别的 secret。
+ */
+function broadcastModelKeyChanged(name) {
+  const full = String(name || '');
+  if (!full.startsWith('model:')) return;
+  const active = getModelStore().getActiveRaw();
+  broadcastModelsChanged({
+    activeId: active ? active.id : '',
+    savedId: full.slice('model:'.length),
+  });
+}
+
+ipcMain.on('pet-secret:set', (event, value, name) => {
   if (!isTrustedSender(event)) {
     event.returnValue = false;
     return;
   }
-  const ok = writeSecretKey(value);
+  const ok = writeSecretKey(name, value);
   // 写不进去 = 下一轮聊天会突然没钥匙，必须让渲染进程知道
-  event.returnValue = ok && readSecretKey() === String(value || '');
+  const stored = ok && readSecretKey(name) === String(value || '');
+  event.returnValue = stored;
+  if (stored) broadcastModelKeyChanged(name);
 });
 
-ipcMain.on('pet-secret:clear', (event) => {
+ipcMain.on('pet-secret:clear', (event, name) => {
   if (!isTrustedSender(event)) {
     event.returnValue = false;
     return;
   }
-  clearSecretKey();
-  event.returnValue = readSecretKey() === '';
+  clearSecretKey(name);
+  const cleared = name ? readSecretKey(name) === '' : !hasSecretKey();
+  event.returnValue = cleared;
+  if (cleared) broadcastModelKeyChanged(name);
+});
+
+// --- 模型条目：读写 / 切换 / 立绘 -----------------------------------------------
+//
+// 条目本身在 userData/models.json；立绘在 userData/models/<id>/art/。
+// 渲染进程只拿「展示用条目」（不含 Key，立绘已换成 petart:// 地址）。
+
+let modelStoreInstance = null;
+function getModelStore() {
+  if (!modelStoreInstance) {
+    modelStoreInstance = createModelStore({ userDataDir: app.getPath('userData') });
+  }
+  return modelStoreInstance;
+}
+
+/** Key 的条目名必须和模型 ID 对应，避免两个模型共用一把钥匙 */
+function modelSecretName(id) {
+  return `model:${String(id || '')}`;
+}
+
+function modelWithKeyState(model) {
+  return {
+    ...model,
+    hasKey: hasSecretKey(modelSecretName(model.id)),
+  };
+}
+
+ipcMain.handle('pet-models:list', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  try {
+    const store = getModelStore();
+    const models = store.list().map(modelWithKeyState);
+    return {
+      ok: true,
+      activeId: store.getActiveRaw() ? store.getActiveRaw().id : '',
+      models,
+    };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-models:get', (event, id) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const model = getModelStore().get(id);
+  if (!model) return { ok: false, error: '模型不存在' };
+  return { ok: true, model: modelWithKeyState(model) };
+});
+
+ipcMain.handle('pet-models:get-active', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const model = getModelStore().getActive();
+  if (!model) return { ok: false, error: '没有可用模型' };
+  return { ok: true, model: modelWithKeyState(model) };
+});
+
+/**
+ * 桌宠与模型中心都可能开着，而且各自持有一份模型条目。
+ * 任何改动（切模型 / 保存 Key / 换立绘 / 改人格）都要广播，否则另一边看到的是旧值。
+ * payload.activeId 决定「当前该用哪个模型」，payload.savedId 表示「刚被改的是哪条」。
+ */
+function broadcastModelsChanged(payload) {
+  for (const win of [mainWindow, modelCenterWindow]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('pet-models:changed', payload);
+    }
+  }
+}
+
+ipcMain.handle('pet-models:set-active', (event, id) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const res = getModelStore().setActive(id);
+  if (res.ok) {
+    // 桌宠与模型中心都可能开着：切完立刻广播，两边一起刷新
+    broadcastModelsChanged({ activeId: res.activeId });
+  }
+  return res;
+});
+
+ipcMain.handle('pet-models:open-center', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  try {
+    createModelCenterWindow();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-models:save', (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const input = payload && typeof payload === 'object' ? payload : {};
+  const flags = { allowId: Boolean(payload && payload.id) };
+  try {
+    const res = getModelStore().upsert(input, flags);
+    if (!res.ok) return res;
+    // 2026-11-26：保存后也要广播。以前只有「切模型」会广播，于是在模型中心里
+    // 给当前模型补 Key / 换立绘 / 改人格之后，桌宠仍显示「未配 Key」、立绘不变，
+    // 必须重启才生效。savedId 让桌宠区分「改的是当前模型」还是「改的是别的模型」。
+    const active = getModelStore().getActiveRaw();
+    broadcastModelsChanged({
+      activeId: active ? active.id : '',
+      savedId: res.model.id,
+    });
+    return { ok: true, model: modelWithKeyState(res.model) };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-models:providers', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return {
+    ok: true,
+    providers: Object.values(modelRegistry.PROVIDERS),
+    tiers: modelRegistry.ART_TIERS.map((id) => ({
+      id,
+      label: modelRegistry.ART_TIER_LABEL[id],
+      required: modelRegistry.requiredArt(id),
+      states: id === 'low' ? ['pot'] : modelRegistry.ART_STATES.slice(),
+    })),
+    states: modelRegistry.ART_STATES.map((id) => ({
+      id,
+      label: modelRegistry.ART_STATE_LABEL[id],
+    })),
+  };
+});
+
+// 选图 → 立刻复制进 userData。只返回文件名与 URL，不把用户原始路径写进条目。
+ipcMain.handle('pet-models:pick-art', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const p = payload || {};
+  const id = String(p.id || '');
+  const tier = String(p.tier || '');
+  const state = String(p.state || '');
+  if (!id || !tier || !state) return { ok: false, error: '参数不完整' };
+
+  try {
+    const result = await dialog.showOpenDialog(modelCenterWindow || mainWindow, {
+      title: '选择立绘',
+      properties: ['openFile'],
+      filters: [{ name: '图片', extensions: ['png', 'webp', 'jpg', 'jpeg'] }],
+    });
+    if (result.canceled || !result.filePaths || !result.filePaths.length) {
+      return { ok: false, canceled: true };
+    }
+    return getModelStore().saveArt(id, tier, state, result.filePaths[0]);
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-models:clear-art', (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const p = payload || {};
+  return getModelStore().clearArt(String(p.id || ''), String(p.tier || ''), String(p.state || ''));
+});
+
+// 自定义立绘：petart://<modelId>/<fileName>
+// 只认 models/<id>/art 下的纯文件名，挡掉 ../ 与绝对路径。
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'petart',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+  {
+    // DSH 会话里的图片附件（内容寻址存储），只读 ~/.dsh/attachments
+    scheme: 'petattach',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+]);
+
+ipcMain.handle('pet-models:key-status', (event, id) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return { ok: true, hasKey: hasSecretKey(modelSecretName(id)) };
+});
+
+// 同步：preload 启动时要知道当前模型，才能决定键的命名空间
+ipcMain.on('pet-models:active-id', (event) => {
+  if (!isTrustedSender(event)) {
+    event.returnValue = '';
+    return;
+  }
+  const active = getModelStore().getActiveRaw();
+  event.returnValue = active ? active.id : '';
+});
+
+// 同步：启动时渲染层要立刻知道「当前模型怎么画」，异步 invoke 会晚一帧，
+// 首屏会先闪一下默认立绘。这里同步返回展示用条目（不含 Key 明文，只有 hasKey）。
+ipcMain.on('pet-models:active-sync', (event) => {
+  if (!isTrustedSender(event)) {
+    event.returnValue = null;
+    return;
+  }
+  try {
+    const model = getModelStore().getActive();
+    event.returnValue = model ? modelWithKeyState(model) : null;
+  } catch (err) {
+    event.returnValue = null;
+  }
+});
+
+// --- AI 请求：主进程转发（Key 不出主进程）----------------------------------------
+//
+// 现状是「一问一答」的非流式请求（渲染层 stream:false + res.json）。
+// 所以这里也做非流式代理，不做 SSE —— 流式属于 C 阶段的独立改造，
+// 不在多模型这次一起换，避免同时动「Key 归属」和「流式解析」两件高风险的事。
+//
+// 渲染层只发 { requestId, modelId, body }；主进程按 modelId 取条目与 Key，
+// 拼 URL / 鉴权 / max_tokens，再把结果归一化成 { ok, content, reasoning, usage }。
+
+const activeChats = new Map(); // requestId → AbortController
+const CHAT_TIMEOUT_MS = 180000;
+
+ipcMain.handle('ai:complete', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const requestId = String(p.requestId || '');
+  const modelId = String(p.modelId || '');
+
+  const store = getModelStore();
+  const model = modelId ? store.getRaw(modelId) : store.getActiveRaw();
+  if (!model) return { ok: false, error: '模型不存在' };
+
+  const key = readSecretKey(modelSecretName(model.id));
+  if (!key) return { ok: false, code: 'no-key', error: '这个模型还没填 API Key' };
+
+  let body;
+  try {
+    body = aiGateway.buildChatBody(model, p.body);
+    body.stream = false;
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+
+  const controller = new AbortController();
+  if (requestId) activeChats.set(requestId, controller);
+  const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+
+  try {
+    const res = await fetch(aiGateway.chatUrl(model), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!res || res.ok !== true) {
+      const status = res ? res.status : 0;
+      let detail = '';
+      try {
+        const text = await res.text();
+        const parsed = JSON.parse(text);
+        detail = (parsed && parsed.error && (parsed.error.message || parsed.error.type)) || '';
+      } catch (err) {
+        /* 错误体不是 JSON */
+      }
+      return {
+        ok: false,
+        status,
+        message: aiGateway.describeHttpError(status, model.providerLabel, detail),
+      };
+    }
+
+    let data;
+    try {
+      data = await res.json();
+    } catch (err) {
+      return { ok: false, message: '返回的内容看不懂（不是合法 JSON）。' };
+    }
+
+    const message = data && data.choices && data.choices[0] ? data.choices[0].message : null;
+    const content = message && typeof message.content === 'string' ? message.content : '';
+    const reasoning =
+      message && typeof message.reasoning_content === 'string'
+        ? message.reasoning_content.trim()
+        : '';
+
+    return {
+      ok: true,
+      content,
+      reasoning,
+      usage: (data && data.usage) || null,
+      model: model.model,
+      modelId: model.id,
+      provider: model.provider,
+      requestId,
+    };
+  } catch (err) {
+    const aborted = controller.signal.aborted;
+    return {
+      ok: false,
+      aborted,
+      message: aborted
+        ? '已停止生成。'
+        : aiGateway.describeNetworkError(err, model.providerLabel),
+    };
+  } finally {
+    clearTimeout(timer);
+    if (requestId) activeChats.delete(requestId);
+  }
+});
+
+ipcMain.on('ai:abort', (event, requestId) => {
+  if (!isTrustedSender(event)) return;
+  const controller = activeChats.get(String(requestId || ''));
+  if (controller) controller.abort();
+});
+
+/** 余额：只查，不写。没有余额接口的供应商返回 unsupported，不当作错误。 */
+ipcMain.handle('ai:balance', async (event, modelId) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const store = getModelStore();
+  const model = modelId ? store.getRaw(modelId) : store.getActiveRaw();
+  if (!model) return { ok: false, reason: 'no-model', error: '模型不存在' };
+  if (!model.balanceUrl) {
+    return {
+      ok: false,
+      reason: 'unsupported',
+      error: `${model.providerLabel} 没有提供余额接口`,
+      modelId: model.id,
+      modelName: model.name,
+    };
+  }
+
+  const key = readSecretKey(modelSecretName(model.id));
+  if (!key) {
+    return {
+      ok: false,
+      reason: 'no-key',
+      error: '还没填 API Key',
+      modelId: model.id,
+      modelName: model.name,
+    };
+  }
+
+  try {
+    const res = await fetch(model.balanceUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    let json = null;
+    try {
+      json = await res.json();
+    } catch (err) {
+      /* 非 JSON 返回 */
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        reason: 'http',
+        status: res.status,
+        error: aiGateway.describeHttpError(res.status, model.providerLabel),
+        modelId: model.id,
+        modelName: model.name,
+      };
+    }
+    const parsed = aiGateway.parseBalance(model.balanceFormat, json);
+    return { ...parsed, modelId: model.id, modelName: model.name };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'network',
+      error: aiGateway.describeNetworkError(err, model.providerLabel),
+      modelId: model.id,
+      modelName: model.name,
+    };
+  }
+});
+
+// --- 模型级人格：导出 / 导入 -----------------------------------------------------
+//
+// 只处理 model:<id>: 命名空间下的键；不碰 Key、不碰立绘、不碰机器现场。
+// 导入后让桌宠窗口 reload：preload 的存储是内存缓存，不重载就看不到新数据。
+
+const PERSONA_PACK_KIND = 'prompt-pet-persona';
+
+function scopedPersonaData(modelId) {
+  const file = readStateFile();
+  const data = (file && file.data) || {};
+  const prefix = `model:${modelId}:`;
+  const out = {};
+  for (const key of modelRegistry.SCOPED_KEYS) {
+    const value = data[prefix + key];
+    if (typeof value === 'string') out[key] = value;
+  }
+  return out;
+}
+
+ipcMain.handle('pet-persona:export-model', async (event, modelId) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const model = getModelStore().getRaw(String(modelId || ''));
+  if (!model) return { ok: false, error: '模型不存在' };
+
+  try {
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const safeName = String(model.name || model.id).replace(/[\\/:*?"<>|]/g, '-');
+    const result = await dialog.showSaveDialog(modelCenterWindow || mainWindow, {
+      title: '导出人格',
+      defaultPath: path.join(app.getPath('downloads'), `prompt-pet-${safeName}-${stamp}.json`),
+      filters: [{ name: '人格存档', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+
+    const payload = {
+      kind: PERSONA_PACK_KIND,
+      version: 1,
+      modelId: model.id,
+      modelName: model.name,
+      exportedAt: new Date().toISOString(),
+      data: scopedPersonaData(model.id),
+    };
+    fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8');
+    return { ok: true, path: result.filePath, count: Object.keys(payload.data).length };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-persona:import-model', async (event, modelId) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const id = String(modelId || '');
+  const model = getModelStore().getRaw(id);
+  if (!model) return { ok: false, error: '模型不存在' };
+
+  try {
+    const picked = await dialog.showOpenDialog(modelCenterWindow || mainWindow, {
+      title: '导入人格',
+      properties: ['openFile'],
+      filters: [{ name: '人格存档', extensions: ['json'] }],
+    });
+    if (picked.canceled || !picked.filePaths || !picked.filePaths.length) {
+      return { ok: false, canceled: true };
+    }
+
+    const raw = fs.readFileSync(picked.filePaths[0], 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.kind !== PERSONA_PACK_KIND || !parsed.data) {
+      return { ok: false, error: '这不是 Desktop Pet 的人格存档' };
+    }
+
+    const incoming = {};
+    for (const key of modelRegistry.SCOPED_KEYS) {
+      const value = parsed.data[key];
+      if (typeof value === 'string') incoming[key] = value;
+    }
+    const count = Object.keys(incoming).length;
+    if (!count) return { ok: false, error: '存档里没有这个模型能导入的内容' };
+
+    // 先等桌宠把攒着的那一份写掉（preload 120ms 合并写），再覆盖文件
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const current = readStateFile() || { version: 1, data: {}, removed: [] };
+    const data = { ...(current.data || {}) };
+    for (const [key, value] of Object.entries(incoming)) {
+      data[`model:${id}:${key}`] = value;
+    }
+    const removed = (Array.isArray(current.removed) ? current.removed : []).filter(
+      (key) => !Object.prototype.hasOwnProperty.call(incoming, String(key || '').replace(/^model:[^:]+:/, ''))
+    );
+
+    writeStateNow({
+      version: STATE_FILE_VERSION,
+      data,
+      removed,
+      updatedAt: Date.now(),
+    });
+
+    // 桌宠的 preload 在启动时把存档读进内存，必须重载才能看到新数据
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      setTimeout(() => {
+        try {
+          mainWindow.webContents.reload();
+        } catch (err) {
+          /* 窗口刚好关闭 */
+        }
+      }, 80);
+    }
+
+    return { ok: true, count, path: picked.filePaths[0] };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
 });
 
 // --- 导出 / 导入人格 -----------------------------------------------------------
@@ -2960,6 +3615,65 @@ if (!gotSingleInstanceLock) {
     createWindow();
     bindPowerEvents();
 
+    // 旧单 Key → model:ds（幂等）。放在窗口建好之后、用户第一次聊天之前。
+    try {
+      ensureSecretMigration();
+    } catch (err) {
+      console.warn('[PromptPet] Key 迁移失败：' + err.message);
+    }
+
+    // 自定义立绘协议：只读 userData/models/<id>/art 下的纯文件名
+    try {
+      protocol.handle('petart', async (request) => {
+        try {
+          const url = new URL(request.url);
+          const parts = url.pathname.replace(/^\/+/, '').split('/');
+          const id = decodeURIComponent(parts[0] || '');
+          const name = decodeURIComponent(parts.slice(1).join('/'));
+          const file = getModelStore().artFilePath(id, name);
+          if (!file) return new Response('bad request', { status: 400 });
+          const data = await fs.promises.readFile(file);
+          const ext = path.extname(file).toLowerCase();
+          const type =
+            ext === '.webp'
+              ? 'image/webp'
+              : ext === '.jpg' || ext === '.jpeg'
+              ? 'image/jpeg'
+              : 'image/png';
+          return new Response(data, {
+            headers: { 'content-type': type, 'cache-control': 'no-cache' },
+          });
+        } catch (err) {
+          return new Response('not found', { status: 404 });
+        }
+      });
+    } catch (err) {
+      console.warn('[PromptPet] 立绘协议注册失败：' + err.message);
+    }
+
+    // 会话图片：petattach://a/<sha256 hex>
+    try {
+      protocol.handle('petattach', async (request) => {
+        try {
+          const url = new URL(request.url);
+          const hex = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+          const file = sessionStore.attachmentPath(hex);
+          if (!file) return new Response('not found', { status: 404 });
+          const data = await fs.promises.readFile(file);
+          // 附件是无扩展名的内容寻址文件，按文件头判断类型
+          let type = 'image/png';
+          if (data[0] === 0xff && data[1] === 0xd8) type = 'image/jpeg';
+          else if (data.slice(0, 3).toString('ascii') === 'GIF') type = 'image/gif';
+          else if (data.slice(8, 12).toString('ascii') === 'WEBP') type = 'image/webp';
+          return new Response(data, { headers: { 'content-type': type, 'cache-control': 'no-cache' } });
+        } catch {
+          return new Response('not found', { status: 404 });
+        }
+      });
+    } catch (err) {
+      console.warn('[PromptPet] 附件协议注册失败：' + err.message);
+    }
+
     // P0-3：显示器热插拔。只挂一次；回调里自己判断「窗口和当前屏对不对得上」。
     //   · 拔掉副屏 → getDisplayMatching 会给最近的一块屏，窗口重新铺过去；
     //   · 合盖后主屏变了 / 改分辨率 → 同样重新铺，绝不留在屏外。
@@ -2980,6 +3694,21 @@ if (!gotSingleInstanceLock) {
     // 调试：PET_HALL_AUTO=1 启动后自动打开大厅，方便验证
     if (process.env.PET_HALL_AUTO) {
       setTimeout(() => hall.open(), 1200);
+    }
+    // 调试：PET_MODEL_CENTER_AUTO=1 自动打开模型中心，方便抓渲染层错误
+    if (process.env.PET_MODEL_CENTER_AUTO) {
+      setTimeout(() => {
+        const win = createModelCenterWindow();
+        // 抓一眼实际渲染出来的文本：窗口能不能开是一回事，内容对不对是另一回事
+        setTimeout(async () => {
+          try {
+            const text = await win.webContents.executeJavaScript('document.body.innerText');
+            console.log('[模型中心预览]\n' + String(text || '').slice(0, 900));
+          } catch (err) {
+            console.log('[模型中心预览失败] ' + (err && err.message));
+          }
+        }, 2600);
+      }, 1200);
     }
     createTray();
     registerGlobalShortcuts();

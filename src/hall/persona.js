@@ -19,12 +19,16 @@ const MEMORY_BEGIN = '<!-- pet:memory:start v1 -->';
 const MEMORY_END = '<!-- pet:memory:end -->';
 const BUDGET_BYTES = 65536;
 const KEEP_SNAPSHOTS = 10;
+const PET_PERSONA_FILE = 'pet-persona.json';
 
 const DEFAULT_CONFIG = {
   level: 'off',      // off | tone | full
   lastLevel: 'tone', // 关掉后重开时恢复到这里
   scope: 'team',     // team = AGENTS.md / private = AGENTS.local.md
   memory: false,     // 第二阶段用，先占位
+  // D79：工作台内人格是否启用，独立于 level。
+  // 桌宠模式人格启用时也要写块，此时 level 可能是 off —— 两者不能混在一起来判断。
+  wsPersonaOn: false,
 };
 
 // -----------------------------------------------------------------------------
@@ -222,6 +226,10 @@ function readConfig(wsDir) {
       lastLevel: ['tone', 'full'].includes(parsed.lastLevel) ? parsed.lastLevel : DEFAULT_CONFIG.lastLevel,
       scope: parsed.scope === 'private' ? 'private' : 'team',
       memory: Boolean(parsed.memory),
+      // 老配置没有这个字段：那时 level 就是唯一的开关，按它兜底
+      wsPersonaOn: typeof parsed.wsPersonaOn === 'boolean'
+        ? parsed.wsPersonaOn
+        : ['tone', 'full'].includes(parsed.level),
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -244,6 +252,115 @@ function detectRepo(wsDir) {
 
 function readCustomPersona(wsDir) {
   return readText(path.join(petDir(wsDir), 'persona.md')).trim();
+}
+
+// -----------------------------------------------------------------------------
+// 桌宠模式人格（第二个来源）
+//
+// 和「工作台内人格」不是一回事：
+//   · 工作台内人格 = 用户在工作台写的，管 DSH 里的模型怎么说话；
+//   · 桌宠模式人格 = 从桌面那只（DS / Kimi / GLM）整份搬过来的人格快照。
+// 两者可以各自启用，注入时合成同一个托管块 —— 因为 DSH 只认一个块。
+// -----------------------------------------------------------------------------
+const EMPTY_PET_PERSONA = {
+  enabled: false,
+  modelId: '',
+  modelName: '',
+  text: '',
+  level: 'full',      // full = 整份搬；tone = 只搬身份 + 说话方式 + 示例（D81）
+  importMemory: false,
+  memoryCount: 0,
+  at: 0,
+};
+
+function petPersonaPath(wsDir) {
+  return path.join(petDir(wsDir), PET_PERSONA_FILE);
+}
+
+function readPetPersona(wsDir) {
+  let raw = null;
+  try {
+    raw = JSON.parse(fs.readFileSync(petPersonaPath(wsDir), 'utf8'));
+  } catch (err) {
+    return { ...EMPTY_PET_PERSONA };
+  }
+  if (!raw || typeof raw !== 'object') return { ...EMPTY_PET_PERSONA };
+  return {
+    enabled: raw.enabled === true && Boolean(String(raw.text || '').trim()),
+    modelId: String(raw.modelId || '').slice(0, 64),
+    modelName: String(raw.modelName || '').slice(0, 64),
+    text: String(raw.text || '').slice(0, BUDGET_BYTES),
+    level: raw.level === 'tone' ? 'tone' : 'full',
+    importMemory: raw.importMemory === true,
+    memoryCount: Number(raw.memoryCount) || 0,
+    at: Number(raw.at) || 0,
+  };
+}
+
+function writePetPersona(wsDir, data) {
+  const next = {
+    enabled: data && data.enabled === true,
+    modelId: String((data && data.modelId) || '').slice(0, 64),
+    modelName: String((data && data.modelName) || '').slice(0, 64),
+    text: String((data && data.text) || ''),
+    level: data && data.level === 'tone' ? 'tone' : 'full',
+    importMemory: Boolean(data && data.importMemory),
+    memoryCount: Number((data && data.memoryCount) || 0),
+    at: Number((data && data.at) || Date.now()),
+  };
+  writeAtomic(petPersonaPath(wsDir), `${JSON.stringify(next, null, 2)}\n`);
+  return next;
+}
+
+function clearPetPersona(wsDir) {
+  const cur = readPetPersona(wsDir);
+  return writePetPersona(wsDir, { ...cur, enabled: false, at: Date.now() });
+}
+
+/** 轻量档保留的分段：身份、说话方式、示例 —— 其余（工作模式、关系、特殊模式）丢掉 */
+const TONE_KEEP_SECTIONS = ['【你是谁】', '【说话方式】', '【示例】'];
+
+/**
+ * 按档位裁剪人格。
+ * 没有【分段】标记的自定义人格原样返回：硬切会把正文切碎，不如整份搬。
+ */
+function trimPersona(text, level) {
+  const body = String(text || '').trim();
+  if (level !== 'tone') return body;
+  const firstSection = body.indexOf('\n【');
+  if (firstSection === -1) return body;
+
+  const head = body.slice(0, firstSection).trim();
+  const blocks = body.slice(firstSection + 1).split(/\n(?=【)/);
+  const kept = blocks.filter((b) => TONE_KEEP_SECTIONS.some((k) => b.startsWith(k)));
+  if (!kept.length) return body;
+
+  return [head, ...kept].join('\n\n').trim();
+}
+
+/** 桌宠人格在 AGENTS.md 里的那一段：先标来源，再放正文 */
+function petPersonaBlock(pet) {
+  if (!pet || !pet.enabled) return '';
+  const text = trimPersona(pet.text, pet.level);
+  if (!text) return '';
+  const name = pet.modelName || pet.modelId || '桌宠';
+  return ['## 桌宠模式人格（来自桌面：' + name + '）', '', text].join('\n');
+}
+
+/**
+ * 合成注入正文。工作台内人格在前（工作方式），桌宠模式人格在后（角色底色），
+ * 中间用分隔线断开，模型能看出这是两段来源不同的话。
+ */
+function composePersona(wsDir, level) {
+  const parts = [];
+  if (level !== 'off') {
+    const base = renderPersona(level, readCustomPersona(wsDir));
+    if (base) parts.push(base);
+  }
+  const pet = readPetPersona(wsDir);
+  const petText = petPersonaBlock(pet);
+  if (petText) parts.push(petText);
+  return parts.join('\n\n---\n\n');
 }
 
 // -----------------------------------------------------------------------------
@@ -299,6 +416,7 @@ function status(wsDir) {
     bytes: Buffer.byteLength(block.inner, 'utf8'),
     budget: BUDGET_BYTES,
     custom: fs.existsSync(path.join(petDir(wsDir), 'persona.md')),
+    petPersona: readPetPersona(wsDir),
   };
 }
 
@@ -325,8 +443,8 @@ function apply(wsDir, { level, scope } = {}) {
 
   let result = { changed: false, backupPath: null, startLine: 0, endLine: 0 };
 
-  if (nextLevel !== 'off') {
-    const content = renderPersona(nextLevel, readCustomPersona(wsDir));
+  const content = composePersona(wsDir, nextLevel);
+  if (content) {
     const bytes = Buffer.byteLength(content, 'utf8');
     if (bytes > BUDGET_BYTES) {
       throw new Error(`人格文本 ${bytes} 字节，超过 ${BUDGET_BYTES} 字节预算`);
@@ -339,6 +457,8 @@ function apply(wsDir, { level, scope } = {}) {
     level: nextLevel,
     scope: nextScope,
     lastLevel: nextLevel !== 'off' ? nextLevel : prev.lastLevel,
+    // 只有「工作台内人格」传了非 off 才算它启用；桌宠模式人格另存 pet-persona.json
+    wsPersonaOn: nextLevel !== 'off',
   });
 
   return {
@@ -405,7 +525,13 @@ module.exports = {
   writeConfig,
   detectRepo,
   renderPersona,
+  composePersona,
   readCustomPersona,
+  petPersonaPath,
+  readPetPersona,
+  writePetPersona,
+  clearPetPersona,
+  petPersonaBlock,
   status,
   apply,
   disable,

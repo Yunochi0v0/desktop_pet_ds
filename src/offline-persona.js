@@ -11,7 +11,8 @@
 //   · 每句都短，两三句话，符合她「极简克制」的说话方式；
 //   · 分类优先于随机：先看用户在说什么，再看时间，再看心情，最后才是兜底。
 //
-// 语气按 CHARACTER.md 的白熊娘：搭档、不撒娇、句子短、夸人吝啬、吐槽准。
+// 语气按 CHARACTER.md 的 DS：深海来的搭档，不撒娇、句子短、夸人吝啬、吐槽准。
+// 动作描写统一用鳍耳 / 尾巴 / 湿发，不出现雪原、围巾。
 // 改台词只动 TABLE，保持 id 语义与桶名不变，renderer.js 不用改。
 // =============================================================================
 
@@ -28,7 +29,7 @@ const TABLE = {
     { id: 'morning-2', text: '（打了个哈欠）我比你先醒。……茶在桌上，自己倒。' },
     { id: 'morning-3', text: '早上脑子最清楚，别把它花在无关的事上。' },
     { id: 'morning-4', text: '来了？先站一会儿，别急着坐。' },
-    { id: 'morning-5', text: '（围巾歪在一边）早。今天几件？' }
+    { id: 'morning-5', text: '（鳍耳抖了抖）早。今天几件？' }
   ],
 
   noon: [
@@ -40,7 +41,7 @@ const TABLE = {
 
   afternoon: [
     { id: 'afternoon-1', text: '下午最难熬的一段。做完手头这件，起来走两步。' },
-    { id: 'afternoon-2', text: '（耳朵搭下来）困就说困，硬撑更慢。' },
+    { id: 'afternoon-2', text: '（鳍耳贴向头发）困就说困，硬撑更慢。' },
     { id: 'afternoon-3', text: '不急的放到明天。今天先保住重要的那件。' },
     { id: 'afternoon-4', text: '喝口水。你已经坐了两个小时。' }
   ],
@@ -56,7 +57,7 @@ const TABLE = {
     { id: 'night-1', text: '这个点还不睡。你以为我和你一样不用休息。' },
     { id: 'night-2', text: '（压低声音）说重点，别绕。' },
     { id: 'night-3', text: '深夜想不明白的事，早上多数会自己散。' },
-    { id: 'night-4', text: '（把围巾裹紧）去睡。我在这儿，不会跑。' }
+    { id: 'night-4', text: '（尾巴卷了一下）去睡。我在这儿，不会跑。' }
   ],
 
   // —— 心情 ——
@@ -64,11 +65,11 @@ const TABLE = {
     { id: 'low-1', text: '（今天没吐槽）……先坐会儿。什么都不用说。' },
     { id: 'low-2', text: '累了就说累。撑着不算本事。' },
     { id: 'low-3', text: '这件事没做好，不等于你不行。' },
-    { id: 'low-4', text: '（把围巾那头往你那边推了推）喝口水，慢慢来。' }
+    { id: 'low-4', text: '（尾巴往你那边挪了挪）喝口水，慢慢来。' }
   ],
 
   moodHigh: [
-    { id: 'high-1', text: '（耳朵立起来）今天状态不错。把最难的那件先做掉。' },
+    { id: 'high-1', text: '（鳍耳张开）今天状态不错。把最难的那件先做掉。' },
     { id: 'high-2', text: '行，看你这么有劲，我就少说两句。' },
     { id: 'high-3', text: '心情好就多做一点，明天会轻松。' },
     { id: 'high-4', text: '（很浅地笑了一下）……继续保持。' }
@@ -100,11 +101,11 @@ const TABLE = {
     { id: 'praise-1', text: '……嗯。听着了。' },
     { id: 'praise-2', text: '夸我没用。刚才那件做完了吗？' },
     { id: 'praise-3', text: '（别过头）少来。做完了再说这个。' },
-    { id: 'praise-4', text: '（耳朵动了一下）……还行吧。你也是。' }
+    { id: 'praise-4', text: '（鳍耳抖了一下）……还行吧。你也是。' }
   ],
 
   insult: [
-    { id: 'insult-1', text: '（耳朵后压）再说一遍试试。' },
+    { id: 'insult-1', text: '（鳍耳贴向头发）再说一遍试试。' },
     { id: 'insult-2', text: '嘴上的便宜占得挺熟练。活呢？' },
     { id: 'insult-3', text: '……记下了。这笔先欠着。' },
     { id: 'insult-4', text: '你今天是真闲。' }
@@ -119,7 +120,7 @@ const TABLE = {
 
   thanks: [
     { id: 'thanks-1', text: '谢就不用了。' },
-    { id: 'thanks-2', text: '（把围巾往上拉了拉）……嗯。' },
+    { id: 'thanks-2', text: '（别过头）……嗯。' },
     { id: 'thanks-3', text: '下次自己也能做到，才算真的谢。' },
     { id: 'thanks-4', text: '收到。继续吧。' }
   ],
@@ -145,7 +146,7 @@ const TABLE = {
     },
     {
       id: 'first-3',
-      text: '（半睁眼）终于有人点我了。我还以为要在这儿站到长毛。'
+      text: '（半睁眼）终于有人点我了。我还以为要在这儿站到潮汐都停了。'
     },
     {
       id: 'first-4',
@@ -156,7 +157,7 @@ const TABLE = {
 
 /** 意图关键词 → 桶名。顺序有讲究：越具体越靠前。 */
 const INTENTS = [
-  { bucket: 'insult', re: /(蠢熊|笨熊|蠢货|蠢|傻|白痴|废物|滚)/ },
+  { bucket: 'insult', re: /(蠢鱼|笨鱼|蠢货|蠢|傻|白痴|废物|滚)/ },
   { bucket: 'food', re: /(吃|饭|饿|外卖|食堂|喝点|奶茶|咖啡)/ },
   { bucket: 'tired', re: /(累|困|睡|熬夜|撑不住|好倦|疲惫|加班)/ },
   { bucket: 'work', re: /(工作|写|代码|bug|需求|开会|项目|论文|作业|汇报)/ },
@@ -181,6 +182,102 @@ function timeBucket(hour) {
 
 function hasBucket(name) {
   return Object.prototype.hasOwnProperty.call(TABLE, name) && TABLE[name].length > 0;
+}
+
+function hasBucketIn(table, name) {
+  return !!table && Object.prototype.hasOwnProperty.call(table, name) && Array.isArray(table[name]) && table[name].length > 0;
+}
+
+/**
+ * 把「字符串数组 / {id,text} 数组」统一成 {id,text}。
+ * 模型条目里的 offline 是纯字符串，id 用「桶名:序号」保证稳定，
+ * 这样「最近说过」的去重才能跨次生效。
+ */
+function toLineTable(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!Array.isArray(raw[key])) continue;
+    const list = [];
+    for (let i = 0; i < raw[key].length; i += 1) {
+      const item = raw[key][i];
+      if (item && typeof item === 'object') {
+        const text = String(item.text == null ? '' : item.text).trim();
+        if (!text) continue;
+        list.push({ id: String(item.id || `${key}:${i}`), text });
+      } else {
+        const text = String(item == null ? '' : item).trim();
+        if (!text) continue;
+        list.push({ id: `${key}:${i}`, text });
+      }
+    }
+    if (list.length) out[key] = list;
+  }
+  return out;
+}
+
+function planBucketsIn(table, ctx) {
+  const c = ctx || {};
+  const text = String(c.text == null ? '' : c.text);
+  const plan = [];
+
+  for (const item of INTENTS) {
+    if (item.re.test(text) && hasBucketIn(table, item.bucket)) {
+      plan.push(item.bucket);
+      break;
+    }
+  }
+
+  const mood = c.mood && typeof c.mood === 'object' ? c.mood : {};
+  const v = Number(mood.v) || 0;
+  // DS 的叫 moodLow / moodHigh；Kimi / GLM 的条目里叫 low / high，两种都认
+  if (v <= -0.3) {
+    if (hasBucketIn(table, 'low')) plan.push('low');
+    else if (hasBucketIn(table, 'moodLow')) plan.push('moodLow');
+  } else if (v >= 0.45) {
+    if (hasBucketIn(table, 'high')) plan.push('high');
+    else if (hasBucketIn(table, 'moodHigh')) plan.push('moodHigh');
+  }
+
+  const tb = timeBucket(c.hour);
+  if (hasBucketIn(table, tb)) plan.push(tb);
+  else if (tb === 'noon' && hasBucketIn(table, 'afternoon')) plan.push('afternoon');
+  else if (tb === 'evening' && hasBucketIn(table, 'night')) plan.push('night');
+
+  plan.push('fallback');
+  return plan.filter((name) => hasBucketIn(table, name));
+}
+
+function pickFromBucketIn(table, name, used) {
+  const list = table[name] || [];
+  const fresh = list.filter((line) => used.indexOf(line.id) === -1);
+  const pool = fresh.length ? fresh : list;
+  if (!pool.length) return null;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+/**
+ * 用任意「桶表」挑一句（模型自带台词用这个）。
+ * @param {object} raw 桶名 → 字符串数组
+ * @param {object} ctx 同 pickLine
+ */
+function pickLineFrom(raw, ctx) {
+  const table = toLineTable(raw);
+  const c = ctx || {};
+  const used = Array.isArray(c.used) ? c.used.slice(-RECENT_LIMIT) : [];
+
+  if (Number(c.turns) === 0 && hasBucketIn(table, 'first')) {
+    const first = pickFromBucketIn(table, 'first', used);
+    if (first) return { id: first.id, text: first.text, bucket: 'first' };
+  }
+
+  const plan = planBucketsIn(table, c);
+  for (const bucket of plan) {
+    const line = pickFromBucketIn(table, bucket, used);
+    if (line) return { id: line.id, text: line.text, bucket };
+  }
+
+  return { id: 'offline-empty', text: '（她张了张嘴，又闭上了。）', bucket: 'fallback' };
 }
 
 /**
@@ -260,6 +357,8 @@ function totalLines() {
 
 const API = {
   TABLE,
+  pickLineFrom,
+  toLineTable,
   INTENTS,
   RECENT_LIMIT,
   pickLine,

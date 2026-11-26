@@ -1,18 +1,19 @@
 {
   "name": "prompt-pet",
-  "productName": "Prompt Pet",
-  "version": "0.3.1",
+  "productName": "Desktop Pet",
+  "version": "0.3.3",
   "private": true,
-  "description": "Prompt Pet（代码精灵桌面版）- 基于 Electron + HTML/CSS/JS 的桌面透明桌宠",
+  "description": "Desktop Pet（代码精灵桌面版）- 基于 Electron + HTML/CSS/JS 的桌面透明桌宠",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "dev": "PET_DEBUG=1 electron .",
     "pack": "electron-builder --mac dir",
-    "dist": "electron-builder --mac dmg zip --prepackaged \"dist/mac-arm64/Prompt Pet.app\"",
+    "dist": "electron-builder --mac dmg zip --prepackaged \"dist/mac-arm64/Desktop Pet.app\"",
     "pack:win": "electron-builder --win dir --x64",
     "dist:win": "electron-builder --win nsis portable --x64",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "anim:build": "python3 scripts/build-anim-assets.py"
   },
   "keywords": [
     "electron",
@@ -23,7 +24,7 @@
   "license": "MIT",
   "build": {
     "appId": "com.katzegott.promptpet",
-    "productName": "Prompt Pet",
+    "productName": "Desktop Pet",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -39,7 +40,7 @@
       "category": "public.app-category.productivity",
       "icon": "build/icon.icns",
       "identity": null,
-      "artifactName": "Prompt-Pet-${version}-${arch}.${ext}",
+      "artifactName": "Desktop-Pet-${version}-${arch}.${ext}",
       "extendInfo": {
         "LSUIElement": true,
         "NSHighResolutionCapable": true
@@ -50,11 +51,15 @@
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
@@ -64,14 +69,14 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Prompt Pet",
-      "artifactName": "Prompt-Pet-${version}-setup-${arch}.${ext}"
+      "shortcutName": "Desktop Pet",
+      "artifactName": "Desktop-Pet-${version}-setup-${arch}.${ext}"
     },
     "portable": {
-      "artifactName": "Prompt-Pet-${version}-portable-${arch}.${ext}"
+      "artifactName": "Desktop-Pet-${version}-portable-${arch}.${ext}"
     },
     "dmg": {
-      "title": "Prompt Pet ${version}",
+      "title": "Desktop Pet ${version}",
       "contents": [
         {
           "x": 140,
@@ -85,7 +90,13 @@
         }
       ]
     },
-    "afterPack": "scripts/after-pack.js"
+    "afterPack": "scripts/after-pack.js",
+    "extraResources": [
+      {
+        "from": "../docs/人格迁移使用指南.md",
+        "to": "docs/人格迁移使用指南.md"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "^45.0.0",

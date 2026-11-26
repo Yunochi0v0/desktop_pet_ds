@@ -19,6 +19,11 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:set-dsh-url', String(url || ''));
   },
 
+  /** 选一个文件夹并登记成新的工作区（选择 + 写入一次完成） */
+  pickWorkspace() {
+    return ipcRenderer.invoke('hall:pick-workspace');
+  },
+
   /** 打开工作台后端（DSH）的官网下载页 */
   openBackendDownload() {
     return ipcRenderer.invoke('hall:open-backend-download');
@@ -69,9 +74,19 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:cancel-login');
   },
 
+  /** 复制文本到系统剪贴板（登录页「复制登录链接」用） */
+  copyText(text) {
+    return ipcRenderer.invoke('hall:copy-text', String(text || ''));
+  },
+
   /** 账号已登录时，删除不再使用的 API Key */
   removeApiKey() {
     return ipcRenderer.invoke('hall:remove-api-key');
+  },
+
+  /** 退出 DeepSeek 账号：断开 DSH 并回到登录界面 */
+  signOut() {
+    return ipcRenderer.invoke('hall:sign-out');
   },
 
   onLoginStatus(listener) {
@@ -85,6 +100,11 @@ contextBridge.exposeInMainWorld('hallAPI', {
   /** 读取当前工作区的人格状态（开关、位置、行号） */
   personaStatus() {
     return ipcRenderer.invoke('hall:persona-status');
+  },
+
+  /** 此刻能不能改人格（团队模式 / 团队任务在跑时为 false，按钮要变灰） */
+  personaGuard() {
+    return ipcRenderer.invoke('hall:persona-guard');
   },
 
   /** 应用人格：level = off | tone | full，scope = team | private */
@@ -106,6 +126,16 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:persona-presets');
   },
 
+  /** 桌宠里有独立人格文本的模型（用于「从模型导入」下拉） */
+  personaModelOptions() {
+    return ipcRenderer.invoke('hall:persona-model-options');
+  },
+
+  /** 把某个模型的人格快照写进当前工作区（一次性，不建立同步） */
+  personaImportModel(modelId) {
+    return ipcRenderer.invoke('hall:persona-import-model', { modelId: String(modelId || '') });
+  },
+
   /** 行级 diff：预览人格写入 AGENTS.md 的效果 */
   diffText(before, after) {
     return ipcRenderer.invoke('hall:diff-text', { before: String(before || ''), after: String(after || '') });
@@ -119,6 +149,39 @@ contextBridge.exposeInMainWorld('hallAPI', {
   /** 关闭人格并移除托管块 */
   personaDisable() {
     return ipcRenderer.invoke('hall:persona-disable');
+  },
+
+  // ---- 桌宠模式人格 / 记忆同步 / 情感同步（D79）----
+  petPersonaStatus() {
+    return ipcRenderer.invoke('hall:pet-persona-status');
+  },
+
+  petPersonaApply(payload) {
+    return ipcRenderer.invoke('hall:pet-persona-apply', payload || {});
+  },
+
+  petPersonaDisable() {
+    return ipcRenderer.invoke('hall:pet-persona-disable');
+  },
+
+  /** 工作台记忆 → 桌宠（只有启用桌宠模式人格后才有去处） */
+  petMemorySync() {
+    return ipcRenderer.invoke('hall:pet-memory-sync');
+  },
+
+  affectionStatus() {
+    return ipcRenderer.invoke('hall:affection-status');
+  },
+
+  affectionEnable(enabled) {
+    return ipcRenderer.invoke('hall:affection-enable', { enabled: Boolean(enabled) });
+  },
+
+  onAffectionChanged(handler) {
+    if (typeof handler !== 'function') return () => {};
+    const listener = (_event, payload) => handler(payload);
+    ipcRenderer.on('hall:affection-changed', listener);
+    return () => ipcRenderer.removeListener('hall:affection-changed', listener);
   },
 
   /** DSH 里已注册的工作区，以及每个目录的人格状态 */
@@ -408,6 +471,119 @@ contextBridge.exposeInMainWorld('hallAPI', {
     const fn = (_event, payload) => listener(payload);
     ipcRenderer.on('hall:dsh-status', fn);
     return () => ipcRenderer.removeListener('hall:dsh-status', fn);
+  },
+
+  // ---- 工作台映射（自绘 UI ← DSH 页面快照）----
+
+  /** 主进程推来的 DSH 快照：会话列表、当前消息、忙闲、批准 */
+  onMapState(listener) {
+    const fn = (_event, payload) => listener(payload);
+    ipcRenderer.on('hall:map-state', fn);
+    return () => ipcRenderer.removeListener('hall:map-state', fn);
+  },
+
+  /** 把用户操作送回 DSH 页面（openSession / send / newSession / stop / approve…） */
+  mapCmd(name, arg) {
+    // 对象参数（openSession 的 {id, ws}）要原样过 IPC，String() 会变成 [object Object]
+    const value = arg && typeof arg === 'object' ? arg : arg == null ? '' : String(arg);
+    return ipcRenderer.invoke('hall:map-cmd', String(name || ''), value);
+  },
+
+  /** 另开一个独立的 DSH 原生窗口（不覆盖大厅）；target='plugins' 时顺便点开插件市场 */
+  openNative(target) {
+    return ipcRenderer.invoke('hall:open-native', target == null ? '' : String(target));
+  },
+
+  /** 团队职责绑定：读 / 写 / 预检 */
+  teamGet() {
+    return ipcRenderer.invoke('hall:team-get');
+  },
+  teamSet(bindings) {
+    return ipcRenderer.invoke('hall:team-set', { bindings });
+  },
+  teamCheck(payload) {
+    return ipcRenderer.invoke('hall:team-check', payload && typeof payload === 'object' ? payload : {});
+  },
+
+  /** 团队任务：开跑 / 取消 / 查状态 / 预览任务单 */
+  teamRun(payload) {
+    return ipcRenderer.invoke('hall:team-run', payload && typeof payload === 'object' ? payload : {});
+  },
+  teamCancel() {
+    return ipcRenderer.invoke('hall:team-cancel');
+  },
+  stopAll() {
+    return ipcRenderer.invoke('hall:stop-all');
+  },
+  teamRunState() {
+    return ipcRenderer.invoke('hall:team-run-state');
+  },
+  teamPreview(payload) {
+    return ipcRenderer.invoke('hall:team-preview', payload && typeof payload === 'object' ? payload : {});
+  },
+  onTeamRun(listener) {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, run) => listener(run);
+    ipcRenderer.on('hall:team-run', wrapped);
+    return () => ipcRenderer.removeListener('hall:team-run', wrapped);
+  },
+
+  /** 读 DSH 内置设置的条目（自绘页用，旧的 DOM 映射接口） */
+  dshSettings() {
+    return ipcRenderer.invoke('hall:dsh-settings');
+  },
+  /** DSH 官方设置：直接读 profile 的 cordis.patch.yml */
+  dshConfig() {
+    return ipcRenderer.invoke('hall:dsh-config');
+  },
+  dshConfigSet(patch) {
+    return ipcRenderer.invoke('hall:dsh-config-set', patch);
+  },
+  /** 把 cordis.patch.yml 还原到上一次写入前（写错时的逃生门） */
+  dshConfigRestore() {
+    return ipcRenderer.invoke('hall:dsh-config-restore');
+  },
+
+  /** 打开 DSH 里某一项设置的原生面板 */
+  sessionIndex() {
+    return ipcRenderer.invoke('hall:session-index');
+  },
+  /** 手动同步 DSH 的会话列表（归档状态一起刷新） */
+  sessionSync() {
+    return ipcRenderer.invoke('hall:session-sync');
+  },
+  /** 单个会话的完整对话（原始 markdown + 思考 + 工具调用） */
+  sessionDetail(id) {
+    return ipcRenderer.invoke('hall:session-detail', String(id || ''));
+  },
+  /** 归档 / 取消归档（写 DSH 的 workspace.json） */
+  sessionArchive(id, archived) {
+    return ipcRenderer.invoke('hall:session-archive', { id: String(id || ''), archived: Boolean(archived) });
+  },
+  /** 删除：会话目录移进废纸篓 */
+  sessionDelete(id) {
+    return ipcRenderer.invoke('hall:session-delete', String(id || ''));
+  },
+  openDshSection(name) {
+    return ipcRenderer.invoke('hall:map-cmd', 'openSection', String(name || ''));
+  },
+
+  /** DSH 插件：读 / 装 / 卸（profile = web） */
+  listPlugins() {
+    return ipcRenderer.invoke('hall:plugins');
+  },
+
+  installPlugin(name) {
+    return ipcRenderer.invoke('hall:plugin-install', String(name || ''));
+  },
+
+  removePlugin(name) {
+    return ipcRenderer.invoke('hall:plugin-remove', String(name || ''));
+  },
+
+  /** 'workbench' = 自绘；'native' = 露出 DSH 原页面 */
+  setViewMode(mode) {
+    ipcRenderer.send('hall:view-mode', String(mode || ''));
   },
 
   /** 主进程推来的轻提示：答完了、连接异常之类 */

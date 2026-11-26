@@ -107,7 +107,7 @@ function build(input) {
 
   const logTail = logger.tail(60);
   const lines = [
-    'Prompt Pet · 连接诊断',
+    'Desktop Pet · 连接诊断',
     '时间: ' + new Date().toISOString(),
     '平台: ' + process.platform + ' ' + process.arch,
     '应用版本: ' + (data.appVersion || '未知'),
@@ -159,7 +159,7 @@ function build(input) {
 
 function describeView(view) {
   if (!view) return '未创建';
-  if (view.hidden) return '隐藏中（有面板打开）';
+  if (view.hidden) return '隐藏中（不在工作台页）';
   if (!view.bounds) return '没有位置：页面没上报矩形';
   const w = Number(view.bounds.width) || 0;
   const h = Number(view.bounds.height) || 0;

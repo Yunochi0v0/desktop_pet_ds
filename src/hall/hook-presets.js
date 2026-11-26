@@ -45,7 +45,7 @@ const PRESETS = [
     name: '专注结束提醒',
     desc: '弹一条系统通知，提醒你站起来动一下，别再连着坐。',
     event: 'focus-end',
-    command: 'osascript -e \'display notification "专注结束，起来动一下" with title "Prompt Pet"\'',
+    command: 'osascript -e \'display notification "专注结束，起来动一下" with title "Desktop Pet"\'',
     platforms: ['darwin'],
   },
   {

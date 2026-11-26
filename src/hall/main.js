@@ -40,12 +40,17 @@ const lifecycle = require('./lifecycle');
 const workspaces = require('./workspaces');
 const guide = require('./guide');
 const dshLocate = require('./dsh-locate');
+const dshExternal = require('./dsh-external');
+const teamBindings = require('./team-bindings');
+const teamBrief = require('./team-brief');
+const teamRunner = require('./team-runner');
 const cmdShim = require('./cmd-shim');
 const { BACKEND } = require('./backend-meta');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
 const stats = require('./stats');
 const migrate = require('./migrate');
+const personaGuard = require('./persona-guard');
 const focus = require('./focus');
 const notices = require('./notices');
 const panels = require('./panels');
@@ -55,10 +60,17 @@ const usage = require('./usage');
 const markdown = require('./markdown');
 const hooks = require('./hooks');
 const hookPresets = require('./hook-presets');
+const { createModelStore } = require('../model-store');
+const affection = require('../affection');
+const sessionStore = require('./session-store');
+const { decideWakePet } = require('./pet-wake');
 
 const HALL_HTML = path.join(__dirname, 'index.html');
 const HALL_PRELOAD = path.join(__dirname, 'preload.js');
 const DSH_PROBE = path.join(__dirname, 'dsh-probe.js');
+// 注入到 DSH 页面主世界的映射脚本（读 DOM、派发点击）
+const DSH_MAP_FILE = path.join(__dirname, 'dsh-map.js');
+const DSH_MAP_SRC = fs.readFileSync(DSH_MAP_FILE, 'utf8');
 
 // 窗口最小尺寸：720 是 13 寸屏左右分屏的常见宽度，
 // 再往下 DSH 的对话区就不够用了。
@@ -88,8 +100,12 @@ let getPetWindow = () => null;
 
 let hallWindow = null;
 let dshView = null;
+let dshViewUrl = '';
 let lastBounds = null;
 let lastLoadError = '';
+// 登录成功后要「停旧服务 → 起新服务」。这段时间里的退出/重连都属于预期，
+// 不能按崩溃处理，否则界面会在登录页和工作台之间来回闪。
+let dshRestarting = false;
 
 let config = {
   dshUrl: DEFAULT_DSH_URL,
@@ -110,7 +126,18 @@ let dshMessage = '';
 
 let dshProc = null;
 let dshStarting = false;
+// 正在启动的那一次尝试的「取消句柄」。
+// 换账号时要先停服务再重启：如果这时 DSH 还在启动中，dshStarting 会一直是 true，
+// 新的 ensureDshServer 直接被挡住 → 登录成功但永远连不上（Windows 上更容易撞上）。
+let cancelDshStart = null;
+// 用户主动退出账号后：不再自动拉起 DSH，直到重新登录 / 填 Key / 手动连接。
+let signedOut = false;
 let dshViewHidden = false;
+// 工作台自绘模式：DSH 页面留在后台跑，但不挂进窗口。
+// 用户点「原生视图」时临时挂回来。
+let workbenchMode = true;
+let nativeWindow = null;
+let mapTimer = null;
 let dshAttached = false;
 
 // 招式库的模型精排：请求 id → resolve。桌宠那边算完再回来。
@@ -124,8 +151,23 @@ let restartAttempt = 0;
 // DSH 生命周期与窗口解耦：关窗后延迟停服
 let dshIdleTimer = null;
 
+// 应用正在退出：此时窗口的 close 事件要放行，别被「回桌宠」拦截挡住
+let appQuitting = false;
+
+// 已经朝桌宠推送过的批准卡 / 团队终态，避免每帧快照重复提示
+const notifiedApprovalKeys = new Set();
+let lastApprovalKeys = new Set();
+let notifiedTeamTerminal = '';
+
+// 团队执行器实例（原来声明在 registerIpc 里，服务停止判断也要读它的状态）
+let teamRunEmitter = null;
+
 // 真实生成状态（由 dsh-probe 上报）
 let dshBusy = false;
+// 当前 DSH 里挂着的批准卡张数（每次映射快照更新）。
+// 桌宠那边要用它决定胶囊显示「申请权限」还是「工作中」，必须是模块级 ——
+// lastMapState 是 registerIpc 里的局部变量，外面读不到（实测踩过）。
+let approvalCount = 0;
 let busyStartedAt = 0;
 let lastNotifyAt = 0;
 
@@ -341,6 +383,207 @@ function readDshWorkspaces() {
   return workspaces.list(dshWorkspaceFile());
 }
 
+// -----------------------------------------------------------------------------
+// 全工作区会话索引
+//
+// DSH 的侧边栏一次只渲染当前工作区的会话，纯 DOM 抓取永远只能看到一组。
+// 这里直接读它自己的会话缓存（storages/session_projcache/sessions/*.json），
+// 每条都带标题、工作目录、最后提问时间，跟工作区注册表一对就齐了。
+// -----------------------------------------------------------------------------
+let sessionIndexCache = { at: 0, data: null };
+const SESSION_INDEX_TTL_MS = 4000;
+
+function dshHomeDir() {
+  const env = process.env.DSH_HOME && process.env.DSH_HOME.trim();
+  return env ? env : path.join(os.homedir(), '.dsh');
+}
+
+// -----------------------------------------------------------------------------
+// DSH 官方设置
+//
+// DSH 的「账号与余额 / 通用设置 / 模型 / 内置插件 / Agent 预设」这些面板，
+// 实际读的就是 profile 的覆盖层 ~/.dsh/profiles/web/cordis.patch.yml。
+// 直接读写这一份，比在隐藏的 WebContentsView 里点 DOM 稳，也能真正生效
+// （写完提示重启 DSH）。
+// -----------------------------------------------------------------------------
+const DSH_PATCH_ENTRY_NAMES = {
+  'ui-theme': '@deepseek-ai/dsh-client-ui-theme',
+  'ui-chat': '@deepseek-ai/dsh-client-ui-chat',
+  'ui-settings-general': '@deepseek-ai/dsh-client-ui-settings-general',
+  'ui-settings-account': '@deepseek-ai/dsh-client-ui-settings-account',
+  'agent-default-model': '@deepseek-ai/dsh-agent-default-model',
+  'agent-preset-registry': '@deepseek-ai/dsh-agent-preset-registry',
+};
+
+function dshPatchPath() {
+  return path.join(dshHomeDir(), 'profiles', 'web', 'cordis.patch.yml');
+}
+
+function loadYaml() {
+  try {
+    return require('js-yaml');
+  } catch {
+    return null;
+  }
+}
+
+function readDshPatchRaw() {
+  try {
+    return fs.readFileSync(dshPatchPath(), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function readDshPatchList() {
+  const lib = loadYaml();
+  if (!lib) throw new Error('缺少 YAML 解析器');
+  const raw = readDshPatchRaw();
+  if (!raw) return [];
+  const list = lib.load(raw);
+  if (!Array.isArray(list)) throw new Error('cordis.patch.yml 不是条目列表');
+  return list;
+}
+
+function ensurePatchEntry(list, id) {
+  let entry = list.find((item) => item && item.id === id);
+  if (!entry) {
+    // 已知包名就带上；未知的只写 id —— cordis 的 patch 按 id 命中 bundle 里已有的 entry，
+    // 随便编一个 name 反而会让 DSH 启动时找不到插件。
+    entry = { id };
+    if (DSH_PATCH_ENTRY_NAMES[id]) entry.name = DSH_PATCH_ENTRY_NAMES[id];
+    list.push(entry);
+  }
+  if (!entry.config || typeof entry.config !== 'object') entry.config = {};
+  return entry;
+}
+
+function writeDshPatchList(list) {
+  const lib = loadYaml();
+  if (!lib) throw new Error('缺少 YAML 解析器');
+  const file = dshPatchPath();
+  const raw = readDshPatchRaw();
+  try {
+    fs.copyFileSync(file, file + '.bak');
+  } catch {
+    /* 第一次写、文件还不存在时没有备份可做 */
+  }
+  // 保留文件顶部的注释块，别把用户自己写的说明冲掉
+  const head = [];
+  for (const line of raw.split('\n')) {
+    if (line.trim() === '' || line.trimStart().startsWith('#')) head.push(line);
+    else break;
+  }
+  const body = lib.dump(list, { lineWidth: 120, noRefs: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, head.join('\n').replace(/\n+$/, '') + '\n' + body, 'utf8');
+  sessionIndexCache = { at: 0, data: null };
+}
+
+function readDshBundles() {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(dshHomeDir(), 'profiles', 'web', 'package.json'), 'utf8')
+    );
+    const list = (pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles) || [];
+    return list.map((name) => String(name));
+  } catch {
+    return [];
+  }
+}
+
+function readDshAccountFlag() {
+  const lib = loadYaml();
+  if (!lib) return false;
+  try {
+    const raw = fs.readFileSync(path.join(dshHomeDir(), '.credentials.yaml'), 'utf8');
+    const data = lib.load(raw) || {};
+    const records = data.records || {};
+    return Boolean(records['deepseek-account-platform/default']);
+  } catch {
+    return false;
+  }
+}
+
+function readDshConfigState() {
+  const list = readDshPatchList();
+  const entry = (id) => list.find((item) => item && item.id === id) || null;
+  const cfg = (id) => {
+    const e = entry(id);
+    return (e && e.config) || {};
+  };
+
+  const theme = cfg('ui-theme').preference || 'dark';
+  const chat = cfg('ui-chat');
+  const model = cfg('agent-default-model');
+  const registry = cfg('agent-preset-registry');
+
+  let presets = list
+    .filter((item) => item && /^preset-/.test(String(item.id || '')))
+    .map((item) => String(item.id).replace(/^preset-/, ''));
+  // profile 只写覆盖层，preset-* 来自 dsh 自带的 bundle，不在这一份里。
+  // 拿不到就退回 DSH 内置的几个，至少不会只剩一个选项。
+  if (!presets.length) presets = ['standard', 'ptc', 'minimal', 'cordis'];
+
+  const providers = Object.keys(cfg('llm-pi-ai').providers || {});
+  const models = [];
+  const providerCfg = (cfg('llm-pi-ai').providers || {})[model.provider || ''];
+  for (const m of (providerCfg && providerCfg.models) || []) {
+    if (m && m.id) models.push({ id: String(m.id), name: String(m.name || m.id) });
+  }
+
+  const shell = cfg('bash-sandbox');
+  const loop = cfg('agent-loop');
+  const sub = cfg('subagent');
+  const web = cfg('web');
+  const log = cfg('session-log-deepseek');
+
+  return {
+    ok: true,
+    path: dshPatchPath(),
+    theme,
+    transcriptView: chat.transcriptView || 'standard',
+    performanceUsage: chat.performanceUsage || 'detailed',
+    provider: model.provider || '',
+    model: model.model || '',
+    models,
+    preset: registry.default || 'standard',
+    presets,
+    providers,
+    bundles: readDshBundles(),
+    loggedIn: readDshAccountFlag(),
+    sections: list.map((item) => String((item && item.id) || '')).filter(Boolean),
+    // 官方设置面板里剩下的分区：值是 profile 覆盖层上的插件配置，没写过就是 null（= 用 DSH 默认）
+    advanced: {
+      shell: {
+        timeoutMs: shell.timeoutMs == null ? null : Number(shell.timeoutMs),
+        maxOutputBytes: shell.maxOutputBytes == null ? null : Number(shell.maxOutputBytes),
+      },
+      loop: { maxParallel: loop.maxParallel == null ? null : Number(loop.maxParallel) },
+      subagent: {
+        maxDepth: sub.maxDepth == null ? null : Number(sub.maxDepth),
+        maxActiveSubagents: sub.maxActiveSubagents == null ? null : Number(sub.maxActiveSubagents),
+      },
+      web: {
+        searchProvider: web.searchProvider == null ? null : String(web.searchProvider),
+        fetchProvider: web.fetchProvider == null ? null : String(web.fetchProvider),
+      },
+      sessionLog: { enabled: log.enabled === true },
+    },
+  };
+}
+
+function readSessionIndex() {
+  const now = Date.now();
+  if (sessionIndexCache.data && now - sessionIndexCache.at < SESSION_INDEX_TTL_MS) {
+    return sessionIndexCache.data;
+  }
+  // 会话仓在 session-store.js：projcache（标题/目录/token 统计）+ workspace.json（工作区/归档）
+  const data = sessionStore.listSessions();
+  sessionIndexCache = { at: now, data };
+  return data;
+}
+
 function isAllowedUrl(raw) {
   try {
     const u = new URL(raw);
@@ -400,10 +643,19 @@ function pushState() {
 // -----------------------------------------------------------------------------
 function petSnapshot() {
   const snap = focusSnapshot();
+  // 团队任务在跑时，Lead 可能只是"等队友"，composer 并不 busy，
+  // 所以忙闲要把两边信号合起来看，否则桌宠会显示「待命中」。
+  const run = teamRunEmitter ? teamRunEmitter.state() : null;
+  const teamBusy = personaGuard.runActive(run);
+  const approvals = approvalCount;
   return {
     state, // work / eat / sleep
     dsh: dshStatus,
     dshMessage,
+    // 桌宠那条胶囊只认这两个粗粒度信号：有没有活、有没有卡等人点
+    busy: Boolean(dshBusy) || teamBusy,
+    approvals,
+    team: teamBusy ? { status: String(run.status || ''), label: String(run.label || '') } : null,
     focus: {
       phase: snap.phase,
       remainingMs: snap.remainingMs,
@@ -419,8 +671,19 @@ function pushPetState() {
   try {
     pet.webContents.send('pet:hall-state', petSnapshot());
   } catch (err) {
-    // 球正在销毁 / 还没加载完，丢掉这一次就够了
+    // 球正在销毁 / 还没加载完，丢掉这一次就够了 —— 但要留痕，
+    // 否则胶囊一直不出现时根本看不出是这里吞掉的。
+    console.warn('[Hall] 推送桌宠状态失败：' + err.message);
   }
+}
+
+// 快照 3 秒一帧，但忙闲和批准卡张数可能连着变；节流一下，别让桌面 IPC 抖
+let lastPetPushAt = 0;
+function pushPetStateThrottled() {
+  const now = Date.now();
+  if (now - lastPetPushAt < 300) return;
+  lastPetPushAt = now;
+  pushPetState();
 }
 
 function pushDshStatus() {
@@ -507,10 +770,24 @@ function clearDshBinCache() {
   dshBinCache = null;
 }
 
+/**
+ * 停掉 DSH。
+ * 返回一个 Promise：进程真的退出（或 6 秒兜底）后 resolve。
+ * 换账号后要「先停干净再起新的」，不能靠固定 500ms —— Windows 上 taskkill
+ * 收回整棵进程树要更久，起早了会抢 ~/.dsh 的存储锁。
+ */
 function stopDshServer() {
   cancelRestart();
   cancelDshIdleStop();
-  if (!dshProc) return;
+
+  if (cancelDshStart) {
+    try { cancelDshStart(); } catch { /* 已经结束了 */ }
+    cancelDshStart = null;
+  }
+  // 无论有没有子进程，都别再让「启动中」挡住下一次 ensure
+  dshStarting = false;
+
+  if (!dshProc) return Promise.resolve();
   const child = dshProc;
   dshProc = null;
   manualStops.add(child);
@@ -550,7 +827,24 @@ function stopDshServer() {
     killTree('SIGKILL');
   }, 5000);
   if (typeof force.unref === 'function') force.unref();
-  child.once('exit', () => clearTimeout(force));
+
+  return new Promise((resolve) => {
+    let done = false;
+    let guard = null;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(force);
+      if (guard) clearTimeout(guard);
+      resolve();
+    };
+    // 兜底：taskkill 都收不掉的进程不该把调用方永久挂住
+    guard = setTimeout(settle, 6000);
+    if (typeof guard.unref === 'function') guard.unref();
+    // 进程退了不等于端口/存储锁立刻可用，尤其 Windows 上 taskkill 收树还要一点时间。
+    // 留给下一次 ensureDshServer 200ms，避免新进程起来就撞锁、退出、再重连。
+    child.once('exit', () => setTimeout(settle, 200));
+  });
 }
 
 // ---- 自动重连 -------------------------------------------------------------
@@ -566,6 +860,9 @@ function cancelRestart() {
 
 function scheduleRestart() {
   if (restartTimer) return;
+  // 正在应用新登录态：重启由 stopDshServer().then(ensureDshServer) 负责，
+  // 这里再插一脚就会变成「起一个死一个」的循环。
+  if (dshRestarting) return;
 
   // 窗口已经关了，就别在后台偷偷起服务；等下次 open 时 ensure 会处理
   if (!hallWindow || hallWindow.isDestroyed()) return;
@@ -603,6 +900,8 @@ function cancelDshIdleStop() {
 function scheduleDshIdleStop() {
   cancelDshIdleStop();
   if (!dshProc) return;
+  // 团队任务还在跑就不排停服：服务一停，Lead/队友全断，任务静默失败
+  if (teamRunEmitter && personaGuard.runActive(teamRunEmitter.state())) return;
   dshIdleTimer = setTimeout(() => {
     dshIdleTimer = null;
     // 期间又打开了就别停
@@ -616,7 +915,19 @@ function scheduleDshIdleStop() {
   if (typeof dshIdleTimer.unref === 'function') dshIdleTimer.unref();
 }
 
+// 本机有没有一个「不是我起的」DSH 在跑。返回一句人能读的描述，没有就返回空串。
+// 自己的 dsh 用 detached 起，pgid === child.pid，整组跳过（见 dsh-external.js）。
+function findExternalDsh() {
+  const found = dshExternal.findExternal({
+    ownPgid: dshProc && dshProc.pid ? dshProc.pid : 0,
+  });
+  if (!found) return '';
+  return found.pid ? `DeepSeek Harness（PID ${found.pid}）` : 'DeepSeek Harness';
+}
+
 function ensureDshServer() {
+  // 用户刚退出账号：不要背着他再把服务拉起来
+  if (signedOut) return;
   // 进程还活着且地址可用：直接复用
   if (dshProc && config.dshUrl) {
     createDshView();
@@ -636,6 +947,19 @@ function ensureDshServer() {
       return;
     }
     setDshStatus('missing');
+    return;
+  }
+
+  // 用户自己开着 DSH 桌面端时，两边会抢同一份 ~/.dsh（登录态、会话、workspace.json）。
+  // 硬起的结果是：工作台这边起不来，或者起来了把桌面端的存储写乱 ——
+  // 用户看到的就是「DSH 开着时工作台不可用」。这里干脆不抢，停在登录页让他先关。
+  const other = findExternalDsh();
+  if (other) {
+    setDshStatus(
+      'blocked',
+      `检测到 ${other}正在运行。它和工作台共用同一份 ~/.dsh，同时开会互相踩。`
+      + '请先完全退出 DSH（⌘Q / 托盘退出），再点下面的按钮重新连接。'
+    );
     return;
   }
 
@@ -684,6 +1008,7 @@ function ensureDshServer() {
     clearTimeout(timer);
 
     if (url) {
+      dshRestarting = false;
       // 自动拉起的 token 每次都会变，只放内存，不写盘
       config.dshUrl = url;
       // 起来了就说明之前的故障已经过去，退避计数归零
@@ -692,6 +1017,7 @@ function ensureDshServer() {
       createDshView();
       return;
     }
+    dshRestarting = false;
     setDshStatus(status, message);
   };
 
@@ -699,6 +1025,15 @@ function ensureDshServer() {
     finish('error', 'DSH 启动超时（90 秒）');
     stopDshServer();
   }, DSH_START_TIMEOUT_MS);
+
+  // 停服务时把「正在启动」这一次也取消掉：否则 dshStarting 卡在 true，
+  // 90 秒后还会再报一次「启动超时」，而新的启动请求一直被挡在门外。
+  cancelDshStart = () => {
+    if (settled) return;
+    settled = true;
+    dshStarting = false;
+    clearTimeout(timer);
+  };
 
   let buffer = '';
   const onData = (chunk) => {
@@ -744,9 +1079,52 @@ function ensureDshServer() {
 }
 
 // -----------------------------------------------------------------------------
+// 工作台映射：把 DSH 页面读成一份快照（会话 / 消息 / 忙闲 / 批准）
+//
+// 页面本身留在后台跑，不挂进窗口；大厅只看快照。
+// -----------------------------------------------------------------------------
+async function injectMapper() {
+  if (!dshView || dshView.webContents.isDestroyed()) return false;
+  try {
+    await dshView.webContents.executeJavaScript(DSH_MAP_SRC, true);
+    return true;
+  } catch (err) {
+    console.warn('[Hall] 注入映射脚本失败：' + err.message);
+    return false;
+  }
+}
+
+function stopMapLoop() {
+  if (mapTimer) clearInterval(mapTimer);
+  mapTimer = null;
+}
+
+function startMapLoop() {
+  stopMapLoop();
+  // SPA 刷新会丢掉 __petMap；每 3 秒确认一次，顺便催它推一帧。
+  mapTimer = setInterval(async () => {
+    if (!dshView || dshView.webContents.isDestroyed()) return;
+    try {
+      const alive = await dshView.webContents.executeJavaScript(
+        'Boolean(window.__petMap && window.__petMap.v)',
+        true
+      );
+      if (!alive) {
+        await injectMapper();
+      } else {
+        await dshView.webContents.executeJavaScript('window.__petMap.flush()', true);
+      }
+    } catch {
+      /* 页面切换中，下一轮再试 */
+    }
+  }, 3000);
+}
+
+// -----------------------------------------------------------------------------
 // DSH 视图
 // -----------------------------------------------------------------------------
 function destroyDshView() {
+  stopMapLoop();
   if (!dshView) return;
   detachDshView();
   try {
@@ -762,6 +1140,7 @@ function destroyDshView() {
     console.warn('[Hall] 关闭 DSH 视图失败：' + err.message);
   }
   dshView = null;
+  dshViewUrl = '';
   dshAttached = false;
 }
 
@@ -795,7 +1174,7 @@ function applyDshBounds() {
   // 隐藏不再用「置零 bounds」：零尺寸会让合成器停掉这块 surface，
   // DSH 页面里正在跑的对话会像被掐断一样（用户看到的是「打开设置就终止了」）。
   // 直接从窗口里挪走，webContents 还活着，再挂回来接上原样继续。
-  if (dshViewHidden || !lastBounds) {
+  if (workbenchMode || dshViewHidden || !lastBounds) {
     detachDshView();
     return;
   }
@@ -841,17 +1220,28 @@ async function pruneDshCookies(webContents) {
 }
 
 function createDshView() {
-  destroyDshView();
-
   if (!config.dshUrl) {
+    destroyDshView();
     setDshStatus('unconfigured');
     return;
   }
   if (!isAllowedUrl(config.dshUrl)) {
+    destroyDshView();
     setDshStatus('error', '只支持 http / https 地址');
     return;
   }
 
+  // 同一个地址就复用现有视图。ensureDshServer 在「进程还活着」的分支也会调到这里，
+  // 以前每次都 destroy + new，登录后重连时 DSH 画面会被反复重建（看起来像一直在弹）。
+  if (dshView && dshViewUrl === config.dshUrl) {
+    applyDshVisibility();
+    applyDshBounds();
+    if (dshStatus !== 'ready') setDshStatus('ready');
+    return;
+  }
+
+  destroyDshView();
+  dshViewUrl = config.dshUrl;
   setDshStatus('loading');
 
   // 新视图会重新注入探针，busy 信号从干净的 false 起算。
@@ -868,6 +1258,21 @@ function createDshView() {
       sandbox: true,
     },
   });
+
+  // 和工作台窗口一样：隐藏后还要继续收 DSH 的推送与批准卡
+  try {
+    dshView.webContents.setBackgroundThrottling(false);
+  } catch (err) {
+    /* 同上，没有就退化成默认 */
+  }
+
+  // 用户反馈 DSH 对话区字号偏小（输入框、消息、设置都挤）。
+  // 整页放大 12% 比改它的 CSS 安全：布局按比例走，不会错位。
+  try {
+    dshView.webContents.setZoomFactor(1.12);
+  } catch (err) {
+    /* 个别 Electron 版本没有 setZoomFactor，退化成原样 */
+  }
 
   // DSH 页面只在自己这一侧同源跳转，外链走系统浏览器
   let dshOrigin = null;
@@ -893,7 +1298,9 @@ function createDshView() {
     }
     setDshStatus('ready');
     applyDshBounds();
-    if (dshViewHidden) return;
+    injectMapper();
+    startMapLoop();
+    if (dshViewHidden || workbenchMode) return;
     try {
       dshView.webContents.focus();
     } catch {}
@@ -996,6 +1403,8 @@ function onSubmit() {
 function onDshBusy(busy) {
   if (dshBusy === busy) return;
   dshBusy = busy;
+  // 桌面上的「工作台 · 工作中」跟着走，不等下一次 state 变化
+  pushPetState();
 
   if (suspended) return;
 
@@ -1123,11 +1532,11 @@ function canSystemNotify() {
 function showSystemNotice(body) {
   try {
     if (!Notification.isSupported()) return;
-    const note = new Notification({ title: 'Prompt Pet', body });
+    const note = new Notification({ title: 'Desktop Pet', body });
     note.on('click', () => {
       if (!hallWindow || hallWindow.isDestroyed()) return;
-      hallWindow.show();
-      hallWindow.focus();
+      // 走 open()：顺便把桌宠收起来（直接从桌宠切回来的场景）
+      open();
     });
     note.show();
   } catch (err) {
@@ -1564,6 +1973,63 @@ function showPet() {
   pushPetState();
 }
 
+/**
+ * 朝桌宠推一条「工作台事件」。
+ *
+ * 三种来源：批准卡出现、团队任务进终态、工作台导入了人格/记忆。
+ * 桌宠窗口此刻多半是 hide 的（打开大厅时被 pet.hide() 藏了），
+ * 这里用 showInactive 把它叫出来 —— 不抢焦点，正在别处打字的人不会掉光标。
+ *
+ * @param {{kind: string, title?: string, text: string, key?: string, runId?: string, workspace?: string, modelName?: string}} payload
+ */
+function notifyPet(payload) {
+  if (!payload || !payload.text) return;
+  const pet = getPetWindow();
+  if (!pet || pet.isDestroyed()) return;
+  // 工作台开着（且没最小化）时不要再把桌宠叫出来：否则每张批准卡都会
+  // showInactive 一次，桌宠窗口直接盖在工作台右侧，用户以为“没藏干净”。
+  // 消息照样发，等回到桌面再在聊天流里看到。
+  const hallAlive = hallWindow && !hallWindow.isDestroyed();
+  const wake = decideWakePet({
+    hallVisible: !!(hallAlive && hallWindow.isVisible()),
+    hallMinimized: !!(hallAlive && hallWindow.isMinimized()),
+    petVisible: pet.isVisible(),
+  });
+  try {
+    if (wake) pet.showInactive();
+  } catch (err) {
+    /* 部分平台没有 showInactive，忽略：消息照样进聊天流 */
+  }
+  try {
+    pet.webContents.send('pet:hall-event', payload);
+  } catch (err) {
+    /* 页面还没加载完，这一条丢掉即可，不阻塞任务 */
+  }
+}
+
+/**
+ * 每帧快照里比对批准卡：只有「新出现的 key」才提示一次。
+ * DSH 处理掉第一张卡后后面的会前移，所以必须按 approvalKey 而不是下标。
+ */
+function watchApprovals(state) {
+  const list = state && Array.isArray(state.approvals) ? state.approvals : [];
+  for (const item of list) {
+    const key = item && item.key;
+    if (!key || lastApprovalKeys.has(key) || notifiedApprovalKeys.has(key)) continue;
+    notifiedApprovalKeys.add(key);
+    const snippet = String(item.label || item.text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    notifyPet({
+      kind: 'approval',
+      title: '等你批准',
+      text: `工作台在等你点一下批准${snippet ? '：' + snippet : '。'}`,
+      key,
+    });
+  }
+  lastApprovalKeys = new Set(list.map((item) => item && item.key).filter(Boolean));
+  // 一个会话里批准卡可能很多，别让去重集合无限长
+  if (notifiedApprovalKeys.size > 240) notifiedApprovalKeys.clear();
+}
+
 function defaultHallBounds() {
   // 用主屏的工作区（不是整块屏幕）：这样不会被菜单栏和 Dock 压住
   const { workArea } = screen.getPrimaryDisplay();
@@ -1632,8 +2098,10 @@ function createHallWindow() {
     ...bounds,
     minWidth: MIN_HALL_WIDTH,
     minHeight: MIN_HALL_HEIGHT,
-    title: 'Prompt Pet · 工作台',
+    title: 'Desktop Pet · 工作台',
     backgroundColor: '#05070c',
+    // Windows 默认会挂一条 File/Edit/View 菜单，工作台用不上，直接收起来
+    autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 18, y: 16 },
     show: false,
@@ -1647,6 +2115,14 @@ function createHallWindow() {
     },
   });
 
+  // 回桌宠后窗口只是 hide，后台还要继续跑映射 / 探针 / 团队执行器：
+  // 隐藏窗口默认会节流渲染进程，3 秒一帧的快照会拖成 1 秒以上甚至暂停。
+  try {
+    hallWindow.webContents.setBackgroundThrottling(false);
+  } catch (err) {
+    /* 老版本 Electron 没有这个方法，退化成默认行为 */
+  }
+
   // 从透明浮出来：窗口本身不透明，靠 setOpacity 做 220ms 淡入。
   // 有平台不支持，禁用了就跳过 —— 绝不能把窗口永久留在 opacity 0。
   let hallOpacityOk = true;
@@ -1658,6 +2134,18 @@ function createHallWindow() {
 
   // 大厅页面不允许被导航走，新窗口一律拒绝
   lockNavigation(hallWindow.webContents);
+
+  // Windows 上偶发渲染进程崩溃（GPU/驱动），窗口会变成白板。
+  // 自动重载一次，别让用户对着空白页不知道发生了什么。
+  hallWindow.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Hall] 工作台渲染进程退出：' + (details && details.reason));
+    if (!details || details.reason === 'clean-exit') return;
+    if (hallWindow.isDestroyed() || hallWindow.__crashReloaded) return;
+    hallWindow.__crashReloaded = true;
+    setTimeout(() => {
+      if (!hallWindow.isDestroyed()) hallWindow.reload();
+    }, 400);
+  });
 
   // Cmd+R 在 macOS 默认会 reload 整个大厅（菜单加速器，renderer 拦不住）。
   // 这里改成重连 DSH：用户按这个组合时想要的是「救一下连接」，不是刷新界面。
@@ -1727,10 +2215,16 @@ function createHallWindow() {
 
   // 用 close 而不是 closed：closed 触发时窗口已经销毁，
   // getBounds() 拿不到东西，isDestroyed() 也是 true。
-  hallWindow.on('close', () => {
+  hallWindow.on('close', (event) => {
     clearTimeout(boundsSaveTimer);
     boundsSaveTimer = null;
     persistHallBounds();
+    // 点窗口的 X 也当「回桌宠」处理：任务可能还在跑，不能顺手把 DSH 视图拆了。
+    // 真正销毁只发生在退出应用（dispose → destroy，不触发 close）。
+    if (!appQuitting) {
+      event.preventDefault();
+      hide();
+    }
   });
 
   hallWindow.on('show', () => {
@@ -1763,10 +2257,37 @@ function createHallWindow() {
   }
 }
 
+/**
+ * 工作台接手前把桌宠收起来。
+ *
+ * 第一次打开走 170ms 交接动画；从桌宠切回来（hallWindow 已存在）也**必须**收，
+ * 否则桌宠会一直露在工作台右侧——这是 11-21 实测的回归。
+ */
+function handOffPet(done) {
+  const pet = getPetWindow();
+  const finish = () => {
+    if (pet && !pet.isDestroyed()) pet.hide();
+    if (typeof done === 'function') done();
+  };
+  if (pet && !pet.isDestroyed() && pet.isVisible()) {
+    try {
+      pet.webContents.send('pet:depart');
+    } catch (err) {
+      // 发不出去就退化成硬切
+    }
+    setTimeout(finish, 170);
+  } else {
+    finish();
+  }
+}
+
 function open() {
   if (hallWindow && !hallWindow.isDestroyed()) {
     hallWindow.show();
     hallWindow.focus();
+    // 回归修复：以前这里直接 return，桌宠没被收起来，
+    // 「工作台 → 桌宠 → 工作台」之后右侧一直露着桌宠窗口。
+    handOffPet();
     return;
   }
   // 又回来了：取消即将执行的停服，DSH 进程原样复用
@@ -1784,24 +2305,30 @@ function open() {
     }
   }
 
-  const pet = getPetWindow();
-  const handOff = () => {
-    if (pet && !pet.isDestroyed()) pet.hide();
-    createHallWindow();
-  };
-
   // 先给球 170ms 缩下去，和窗口淡入叠在一起。
   // 直接 hide() 会让球「凭空消失」，这是割裂感最明显的一处。
-  if (pet && !pet.isDestroyed() && pet.isVisible()) {
-    try {
-      pet.webContents.send('pet:depart');
-    } catch (err) {
-      // 发不出去就退化成原来的硬切
-    }
-    setTimeout(handOff, 170);
-  } else {
-    handOff();
+  handOffPet(createHallWindow);
+}
+
+/**
+ * 回桌宠：藏窗口，不销毁。
+ *
+ * 2026-11-19 之前这里是 hallWindow.close()，会走 closed → destroyDshView()：
+ * 映射循环停了、dsh-probe 的 busy 没了、批准卡 DOM 也没了，DSH 服务 10 分钟后
+ * 被杀 —— 也就是「回桌面 = 任务停摆」，而且停在哪一步用户完全看不见。
+ * 现在改成 hide：视图、探针、映射器、团队执行器全部留在后台继续跑，
+ * 批准 / 完成通过 notifyPet 推到桌宠聊天框。
+ */
+function hide() {
+  if (!hallWindow || hallWindow.isDestroyed()) {
+    showPet();
+    return;
   }
+  persistHallBounds();
+  hallWindow.hide();
+  showPet();
+  // 后台还要继续干活：别让 10 分钟空闲计时器把 DSH 停了
+  cancelDshIdleStop();
 }
 
 function close() {
@@ -1812,7 +2339,7 @@ function close() {
 
 function toggle() {
   if (hallWindow && !hallWindow.isDestroyed() && hallWindow.isVisible()) {
-    close();
+    hide();
   } else {
     open();
   }
@@ -1824,6 +2351,63 @@ function toggle() {
 function registerIpc() {
   if (ipcReady) return;
   ipcReady = true;
+
+  // DSH 页面每 3 秒推一帧快照；缓存一份给团队执行器看忙闲用。
+  let lastMapState = null;
+
+  // 页面里的 __petMap.cmd 是唯一写入口（点菜单、发消息、停生成都走它）。
+  // hall:map-cmd 和团队执行器共用这个函数，免得两处各写一份 executeJavaScript。
+  async function runMapCmd(name, arg) {
+    if (!dshView || dshView.webContents.isDestroyed()) {
+      return { ok: false, message: 'DSH 还没连上' };
+    }
+    const payload = arg && typeof arg === 'object'
+      ? JSON.stringify(arg)
+      : JSON.stringify(String(arg == null ? '' : arg));
+    const code = `window.__petMap ? window.__petMap.cmd(${JSON.stringify(
+      String(name || '')
+    )}, ${payload}) : false`;
+    try {
+      const done = await dshView.webContents.executeJavaScript(code, true);
+      if (done && typeof done === 'object') return { ...done, ok: Boolean(done.ok) };
+      return { ok: Boolean(done) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  }
+
+  /**
+   * 停手：先停主会话，再打断这一轮派出去的队友。
+   *
+   * 「停主会话」只是让 Lead 不再往下走；已经派出去的 Coder/Tester 是独立的
+   * activation，会自顾自跑完 —— 用户看到的「点了取消它还在动」就是这个。
+   * DSH 把打断能力开在 Remote 面上（subagents/interruptByUser），走同源 /api，
+   * 跟 DSH 自己的界面同一条通道，所以这里能真停。
+   */
+  async function stopEverything() {
+    const activeId = lastMapState && lastMapState.active && lastMapState.active.id;
+    let stoppedNow = false;
+    let seen = 0;
+    let accepted = 0;
+    // 一轮不够：Lead 被打断后会被「任务还没做完」叫醒，转头又把队友拎起来。
+    // 所以先停 Lead → 打断队友 → 再停一次 Lead，最多三轮。
+    for (let round = 0; round < 3; round += 1) {
+      const stop = await runMapCmd('stop').catch(() => null);
+      if (stop && stop.ok) stoppedNow = true;
+      let kids = [];
+      try {
+        kids = activeId ? sessionStore.readLiveChildren(activeId) : [];
+      } catch {
+        kids = [];
+      }
+      if (!kids.length) break;
+      seen = Math.max(seen, kids.length);
+      const res = await runMapCmd('interruptChildren', kids.map((c) => c.childId)).catch(() => null);
+      accepted = (res && res.accepted) || 0;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    return { ok: true, stoppedNow, children: seen, accepted, failed: Math.max(0, seen - accepted) };
+  }
 
   ipcMain.on('hall:set-dsh-bounds', (_event, rect) => {
     if (!rect || typeof rect !== 'object') return;
@@ -1879,6 +2463,221 @@ function registerIpc() {
 
   // 钩子走 $SHELL -lc，Windows 上没有可信的登录 shell，直接不开放这个入口。
   const hooksSupported = () => process.platform !== 'win32';
+
+  // ---------------------------------------------------------------- 团队职责绑定
+  ipcMain.handle('hall:team-get', () => {
+    const userData = appRef.getPath('userData');
+    return {
+      ok: true,
+      bindings: teamBindings.readBindings(userData),
+      characters: teamBindings.listCharacters(),
+    };
+  });
+
+  ipcMain.handle('hall:team-set', (_event, payload) => {
+    try {
+      const userData = appRef.getPath('userData');
+      const next = payload && payload.bindings ? payload.bindings : payload;
+      return { ok: true, bindings: teamBindings.writeBindings(userData, next) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:team-check', (_event, payload) => {
+    const arg = payload && typeof payload === 'object' ? payload : {};
+    try {
+      // 前端只在拿到当前会话目录时才传；拿不到就用最近一条会话的目录，
+      // 免得「工作区可写」这一项无声消失。
+      let ws = String(arg.workspace || '');
+      if (!ws) {
+        const idx = readSessionIndex();
+        const first = (idx && idx.sessions && idx.sessions[0]) || null;
+        ws = first && first.cwd ? first.cwd : '';
+      }
+      // 会话自己还有一份子智能体授权表，跟 profile 里的全局白名单不是一回事：
+      // 全局白名单决定「能勾哪些」，会话授权决定「这个会话实际能用哪些」。
+      const sessionId = String(arg.sessionId || (lastMapState && lastMapState.active && lastMapState.active.id) || '');
+      let sessionRoutes = null;
+      if (sessionId) {
+        const got = sessionStore.readSessionPolicy(sessionId);
+        if (got && got.ok) sessionRoutes = got.routes;
+      }
+      return teamBindings.checkTeam({
+        home: os.homedir(),
+        userData: appRef.getPath('userData'),
+        bindings: arg.bindings,
+        workspace: ws,
+        sessionRoutes,
+      });
+    } catch (err) {
+      return { ok: false, mode: 'solo', items: [], routes: [], message: err.message };
+    }
+  });
+
+  // ---------------------------------------------------------------- 团队任务执行
+  //
+  // 执行本身在 DSH 里：Lead 拿到任务单后自己拆、自己派 Coder/Tester。
+  // 这里只负责把任务单塞进去、盯忙闲、记账。
+  function pushTeamRun(run) {
+    if (hallWindow && !hallWindow.isDestroyed()) {
+      hallWindow.webContents.send('hall:team-run', run);
+    }
+    // 团队从「排队/等批准/跑」一变，桌宠胶囊的忙闲也要立刻跟上
+    pushPetState();
+    // 终态推到桌宠：工作台可能已经被收回后台，用户在桌面上等结果
+    if (!run || !run.id) return;
+    const status = String(run.status || '');
+    if (status !== 'done' && status !== 'failed' && status !== 'cancelled') return;
+    const sig = `${run.id}:${status}`;
+    if (notifiedTeamTerminal === sig) return;
+    notifiedTeamTerminal = sig;
+    const label = String(run.label || '团队');
+    const verb = { done: '做完了', failed: '没做成', cancelled: '已取消' }[status] || status;
+    const extra = status !== 'done' && run.message ? `（${run.message}）` : '';
+    notifyPet({
+      kind: `team-${status}`,
+      title: label,
+      text: `工作台 · ${label} ${verb}${extra}`,
+      runId: run.id,
+    });
+  }
+
+  function teamRunnerInstance() {
+    if (teamRunEmitter) return teamRunEmitter;
+    teamRunEmitter = teamRunner.createRunner({
+      mapCmd: runMapCmd,
+      // 用 dshBusy，不用 lastMapState.busy：
+      // 后者是 3 秒一帧的快照、且字段会滞后，实测把「正在跑」看成「没开始跑」。
+      // dshBusy 来自 dsh-probe.js 盯「停止生成」按钮，250ms 防抖，桌宠动画一直用它。
+      readBusy: () => dshBusy,
+      preflight: async ({ mode, workspace, bindings }) => {
+        // 团队模式是会话级开关，切了会话就没了 —— 每次开跑前重新确认一次。
+        if (String(mode || '') === 'team') {
+          const on = await runMapCmd('teamState');
+          if (!on || !on.known) {
+            return {
+              ok: false,
+              items: [{ key: 'dsh-team', label: 'DSH 团队开关', ok: false, hint: on && on.message ? on.message : '读不到团队开关' }],
+            };
+          }
+          if (!on.on) {
+            const turned = await runMapCmd('teamToggle', 'on');
+            if (!turned || !turned.ok) {
+              return {
+                ok: false,
+                items: [{ key: 'dsh-team', label: 'DSH 团队开关', ok: false, hint: '自动打开失败，去模型菜单里手动开' }],
+              };
+            }
+          }
+        }
+        const sid = lastMapState && lastMapState.active && lastMapState.active.id;
+        let sessionRoutes = null;
+        if (sid) {
+          const got = sessionStore.readSessionPolicy(sid);
+          if (got && got.ok) sessionRoutes = got.routes;
+        }
+        return teamBindings.checkTeam({
+          home: os.homedir(),
+          userData: appRef.getPath('userData'),
+          bindings,
+          workspace,
+          sessionRoutes,
+        });
+      },
+      onState: pushTeamRun,
+      readSummary: () => {
+        const msgs = (lastMapState && lastMapState.messages) || [];
+        for (let i = msgs.length - 1; i >= 0; i -= 1) {
+          const m = msgs[i];
+          if (m && m.role === 'assistant' && String(m.text || '').trim()) return m.text;
+        }
+        return '';
+      },
+      record: (line) => {
+        try {
+          const file = path.join(appRef.getPath('userData'), 'team-runs.jsonl');
+          fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
+        } catch {
+          /* 记账失败不影响任务 */
+        }
+      },
+    });
+    return teamRunEmitter;
+  }
+
+  ipcMain.handle('hall:team-run', async (event, payload) => {
+    if (!hallWindow || hallWindow.isDestroyed() || event.sender !== hallWindow.webContents) {
+      return { ok: false, message: '窗口已关闭' };
+    }
+    const arg = payload && typeof payload === 'object' ? payload : {};
+    const task = String(arg.task || '');
+    let mode = String(arg.mode || 'solo') === 'team' ? 'team' : 'solo';
+    let bindings = arg.bindings;
+    if (!bindings) bindings = teamBindings.readBindings(appRef.getPath('userData'));
+    if (!bindings || !bindings.bindings) {
+      return { ok: false, message: '职责绑定读不出来' };
+    }
+    let workspace = String(arg.workspace || '');
+    if (!workspace) {
+      const idx = readSessionIndex();
+      const first = (idx && idx.sessions && idx.sessions[0]) || null;
+      workspace = first && first.cwd ? first.cwd : '';
+    }
+    const active = lastMapState && lastMapState.active ? lastMapState.active : null;
+    if (!active) return { ok: false, message: '先在左边选一个会话' };
+
+    const brief = teamBrief.buildBrief({
+      mode,
+      task,
+      workspace,
+      bindings: bindings.bindings,
+    });
+    const label = mode === 'team' ? 'Lead · ' + (bindings.bindings.lead || {}).character : '单人';
+    return teamRunnerInstance().run({
+      task,
+      mode,
+      workspace,
+      bindings: bindings.bindings,
+      brief,
+      label,
+    });
+  });
+
+  ipcMain.handle('hall:team-cancel', async () => {
+    const r = teamRunnerInstance().cancel('已取消');
+    // 停主会话不会连带停队友：子 Agent 各自是独立的 activation，
+    // 得单独从 Remote 面打断。这里两件事一起做，用户点一次就够。
+    const stopped = await stopEverything();
+    return { ...r, ...stopped };
+  });
+  ipcMain.handle('hall:stop-all', () => stopEverything());
+  ipcMain.handle('hall:team-run-state', () => {
+    const st = teamRunnerInstance().state();
+    return { ok: true, run: st };
+  });
+  ipcMain.handle('hall:team-preview', (_event, payload) => {
+    const arg = payload && typeof payload === 'object' ? payload : {};
+    const mode = String(arg.mode || 'solo') === 'team' ? 'team' : 'solo';
+    let bindings = arg.bindings;
+    if (!bindings) bindings = teamBindings.readBindings(appRef.getPath('userData'));
+    let workspace = String(arg.workspace || '');
+    if (!workspace) {
+      const idx = readSessionIndex();
+      const first = (idx && idx.sessions && idx.sessions[0]) || null;
+      workspace = first && first.cwd ? first.cwd : '';
+    }
+    return {
+      ok: true,
+      brief: teamBrief.buildBrief({
+        mode,
+        task: String(arg.task || ''),
+        workspace,
+        bindings: (bindings && bindings.bindings) || {},
+      }),
+      target: lastMapState && lastMapState.active ? lastMapState.active : null,
+    };
+  });
 
   ipcMain.handle('hall:hooks-get', () => ({
     ok: true,
@@ -1938,6 +2737,34 @@ function registerIpc() {
   }));
 
   /** 打开后端的官网下载页；失败时退回剪贴板，避免按钮静默失效 */
+  /**
+   * 添加工作区：弹一次文件夹选择器，选完直接登记进 DSH 的 workspace.json。
+   * 选择和写入放在同一个调用里，渲染层不用先拿路径再发第二次。
+   */
+  ipcMain.handle('hall:pick-workspace', async () => {
+    const win = hallWindow && !hallWindow.isDestroyed() ? hallWindow : undefined;
+    let picked = null;
+    try {
+      picked = await dialog.showOpenDialog(win, {
+        title: '选择要添加的工作区文件夹',
+        buttonLabel: '添加为工作区',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+    } catch (err) {
+      return { ok: false, message: '打不开文件夹选择器：' + (err && err.message) };
+    }
+    if (!picked || picked.canceled || !picked.filePaths || !picked.filePaths.length) {
+      return { ok: false, canceled: true };
+    }
+    const out = workspaces.add(dshWorkspaceFile(), picked.filePaths[0]);
+    if (out && out.ok) {
+      // 索引带缓存（SESSION_INDEX_TTL_MS），清掉才能立刻看到新分组
+      sessionIndexCache = { at: 0, data: null };
+      out.restartHint = 'DSH 侧栏需要重启后才会显示这个工作区，工作台列表已刷新。';
+    }
+    return out;
+  });
+
   ipcMain.handle('hall:open-backend-download', async () => {
     const url = BACKEND.downloadUrl;
     let ok = false;
@@ -1962,6 +2789,7 @@ function registerIpc() {
   /** 装完回来点「我已安装，重试」：不重启应用，直接重新探测一遍 */
   ipcMain.handle('hall:recheck-backend', () => {
     restartAttempt = 0;
+    signedOut = false;
     cancelRestart();
     clearDshBinCache();
     config.dshUrl = (config.manualDshUrl || '').trim();
@@ -1985,12 +2813,21 @@ function registerIpc() {
   ipcMain.handle('hall:save-api-key', (_event, key) => {
     try {
       const result = credentials.writeApiKey(credentialsPath(), key);
+      // 用户主动填了 Key：解除「已退出」状态，允许重新拉起服务
+      signedOut = false;
       // 自建服务缓存了旧凭证，需要重启才会读到新 key
       if (config.autoStart) {
-        stopDshServer();
         config.dshUrl = '';
+        dshRestarting = true;
         pushDshStatus();
-        setTimeout(() => ensureDshServer(), 500);
+        stopDshServer()
+          .then(() => ensureDshServer())
+          .catch(() => {})
+          .finally(() => {
+            // 兜底：30 秒还没就绪就放开标志，让正常重连逻辑接手
+            const t = setTimeout(() => { dshRestarting = false; }, 30000);
+            if (typeof t.unref === 'function') t.unref();
+          });
       }
       return {
         ok: true,
@@ -2029,19 +2866,22 @@ function registerIpc() {
         issuer: result.issuer,
         deviceId: result.deviceId,
       });
+      signedOut = false;
 
       if (config.autoStart) {
-        stopDshServer();
+        // 换账号后必须让旧进程真正退干净再起新的：
+        // 固定 500ms 在 Windows 上不够 —— taskkill 还在收进程树时就起新服务，
+        // 会抢 ~/.dsh 的存储锁，表现就是「登录显示成功，但 DSH 一直连不上」。
         config.dshUrl = '';
         pushDshStatus();
-        setTimeout(() => ensureDshServer(), 500);
+        stopDshServer().then(() => ensureDshServer());
       }
 
       const hasApiKey = credentials.hasApiKey(credentials.readText(file));
       pushLoginStatus({ phase: 'saved', needsRestart: !config.autoStart, hasApiKey });
       return { ok: true, backupPath: saved.backupPath, needsRestart: !config.autoStart, hasApiKey };
     } catch (err) {
-      const message = err && err.message ? err.message : '登录失败';
+      const message = dshLogin.explainLoginError(err && err.message ? err.message : '登录失败');
       pushLoginStatus({ phase: 'failed', message });
       return { ok: false, message };
     } finally {
@@ -2064,12 +2904,42 @@ function registerIpc() {
     }
   });
 
+  // 退出 DeepSeek 账号：删 grant、停服务、销毁视图，回到登录界面。
+  // API Key 不动；device id 也留着，下次登录还是同一台设备。
+  ipcMain.handle('hall:sign-out', () => {
+    try {
+      const file = credentialsPath();
+      const result = credentials.removeAccountGrant(file);
+
+      signedOut = true;
+      cancelRestart();
+      cancelDshIdleStop();
+      stopDshServer();
+      destroyDshView();
+      config.dshUrl = '';
+      restartAttempt = 0;
+      dshStarting = false;
+      dshBusy = false;
+      lastLoadError = '';
+      setDshStatus('unconfigured');
+
+      return {
+        ok: true,
+        removed: result.removed,
+        hasApiKey: credentials.hasApiKey(credentials.readText(file)),
+      };
+    } catch (err) {
+      return { ok: false, message: err && err.message ? err.message : '退出失败' };
+    }
+  });
+
   ipcMain.handle('hall:set-dsh-url', (_event, url) => {    const next = String(url || '').trim();
     if (next && !isAllowedUrl(next)) {
       return { ok: false, message: '只支持 http / https 地址' };
     }
     config.manualDshUrl = next;
     config.dshUrl = next;
+    signedOut = false;
     saveConfig();
     // 手动指定地址时不再保留自建服务
     if (next && dshProc) stopDshServer();
@@ -2079,6 +2949,7 @@ function registerIpc() {
 
   ipcMain.handle('hall:set-auto-start', (_event, enabled) => {
     config.autoStart = Boolean(enabled);
+    if (config.autoStart) signedOut = false;
     if (!config.autoStart) {
       stopDshServer();
       // 自动地址是临时的，切回手动时清掉，避免拿到过期 token
@@ -2141,6 +3012,7 @@ function registerIpc() {
 
   ipcMain.handle('hall:reconnect', () => {
     // 手动点重连等于重置退避计数，否则之前失败几次就再也不试了
+    signedOut = false;
     restartAttempt = 0;
     cancelRestart();
     // 用户可能刚把 dsh 装上，重新找一次
@@ -2250,12 +3122,13 @@ function registerIpc() {
       };
     }
 
-    if (config.autoStart) {
-      stopDshServer();
-      config.dshUrl = '';
-      pushDshStatus();
-      setTimeout(() => ensureDshServer(), 300);
-    }
+      if (config.autoStart) {
+        // 换了可执行文件位置：等旧进程退干净再按新路径起，
+        // 否则 Windows 上新旧两棵树会抢同一个 ~/.dsh。
+        config.dshUrl = '';
+        pushDshStatus();
+        stopDshServer().then(() => ensureDshServer());
+      }
     return { ok: true, dshBin: value, resolved: located.bin, source: located.source };
   });
 
@@ -2265,17 +3138,18 @@ function registerIpc() {
     // 重启服务 = 重新找一遍，装完 dsh 的用户不用重开桌宠
     clearDshBinCache();
     dshVersionCache = null;
-    stopDshServer();
     config.dshUrl = '';
     pushDshStatus();
 
+    // 手动重启也等旧进程退干净：Windows 上固定 200ms 会撞上新旧两棵进程树
+    const stopped = stopDshServer();
     if (config.autoStart) {
-      setTimeout(() => ensureDshServer(), 200);
+      stopped.then(() => ensureDshServer());
     } else if (config.manualDshUrl) {
-      setTimeout(() => {
+      stopped.then(() => {
         config.dshUrl = config.manualDshUrl;
         createDshView();
-      }, 200);
+      });
     }
     return { ok: true };
   });
@@ -2375,7 +3249,404 @@ function registerIpc() {
     waiter(msg.result || { ok: false, message: '模型没给出结果' });
   });
 
-  ipcMain.on('hall:close', () => close());
+  ipcMain.on('hall:close', () => hide());
+
+  // ---- 工作台映射 ----
+
+  ipcMain.on('hall:view-mode', (_event, mode) => {
+    workbenchMode = String(mode || '') !== 'native';
+    applyDshBounds();
+    if (!workbenchMode) requestDshBounds();
+    if (hallWindow && !hallWindow.isDestroyed()) {
+      hallWindow.webContents.send('hall:view-mode', workbenchMode ? 'workbench' : 'native');
+    }
+  });
+
+  // 在独立 DSH 窗口里点开某个面板。DSH 的按钮只认 React 闭包，DOM click 有时不触发。
+  // 授权引导那几个按钮只认原生 click（React 闭包那条路在这里点不动），
+  // 插件的 tab 两种都行，所以统一走原生 click。
+  const DSH_CLICK_JS = `(sel) => {
+    const el = typeof sel === 'string' ? document.querySelector(sel) : sel;
+    if (!el) return false;
+    el.click();
+    return true;
+  }`;
+
+  // 每个新窗口都要自己走一遍 DSH 的 6 步授权引导（状态不在 cookie 里，按 webContents 算）。
+  // 引导层盖在界面上，不点掉的话「插件」按钮点得到、界面却看不见。
+  // 靠「页面上还有没有引导文案」判断走没走完。光看「找不到按钮」会误判：
+  // 页面刚加载、React 还没渲染时也找不到按钮，一上来就会以为已经过了引导。
+  const GRANT_TICK_JS = `(() => {
+    const click = ${DSH_CLICK_JS};
+    const txt = document.body ? document.body.innerText : '';
+    const onb = /ACCESS PERMISSION REQUIRED|需要访问许可|\[\s*\d+\s*\/\s*0?6\s*\]/.test(txt);
+    if (!onb) return 'clear';
+    const btns = Array.from(document.querySelectorAll('button,[role="button"]'));
+    const grant = btns.find((x) =>
+      /GRANT ACCESS|授予访问权限|CONFIRM IDENTITY|确认身份|CONTINUE|继续/i.test((x.textContent || '').trim())
+    );
+    if (grant) {
+      if (grant.disabled) return 'wait';
+      grant.click();
+      return 'grant';
+    }
+    const skip = btns.find((x) => /^SKIP$/i.test((x.textContent || '').trim()));
+    if (skip) { skip.click(); return 'skip'; }
+    return 'wait';
+  })()`;
+
+  const sleepMs = (ms) => new Promise((res) => setTimeout(res, ms));
+
+  async function clearOnboarding(win, tries = 30) {
+    if (!win || win.isDestroyed()) return false;
+    let streak = 0;
+    for (let i = 0; i < tries; i += 1) {
+      let r = null;
+      try {
+        r = await win.webContents.executeJavaScript(GRANT_TICK_JS, true);
+      } catch (err) {
+        r = null; // 导航中执行会抛错，等下一轮
+      }
+      if (r === 'clear') {
+        streak += 1;
+        if (streak >= 2) return true;
+      } else {
+        streak = 0;
+      }
+      await sleepMs(400);
+    }
+    return false;
+  }
+
+  const PLUGIN_TICK_JS = `(() => {
+    const click = ${DSH_CLICK_JS};
+    const tab = Array.from(document.querySelectorAll('button,[role="tab"]'))
+      .find((x) => (x.textContent || '').trim() === '插件市场');
+    if (tab && tab.getAttribute('aria-selected') === 'true') return 'market';
+    const plug = document.querySelector('[aria-label="插件"]');
+    if (!plug) return 'wait';
+    if (!window.__petPlugged) {
+      click(plug);
+      window.__petPlugged = true;
+      return 'opened';
+    }
+    if (tab) {
+      click(tab);
+      return 'switch';
+    }
+    return 'wait';
+  })()`;
+
+  async function revealPlugins(win) {
+    if (!win || win.isDestroyed()) return false;
+    await clearOnboarding(win);
+    for (let i = 0; i < 16; i += 1) {
+      let r = null;
+      try {
+        r = await win.webContents.executeJavaScript(PLUGIN_TICK_JS, true);
+      } catch (err) {
+        return false;
+      }
+      if (r === 'market') return true;
+      await sleepMs(500);
+    }
+    return false;
+  }
+
+  ipcMain.handle('hall:open-native', async (event, target) => {
+    if (!config.dshUrl) return { ok: false, message: '还没连上 DSH' };
+    const want = String(target || '').trim();
+    if (nativeWindow && !nativeWindow.isDestroyed()) {
+      nativeWindow.focus();
+      if (want === 'plugins') await revealPlugins(nativeWindow);
+      return { ok: true };
+    }
+    let origin = null;
+    try {
+      origin = new URL(config.dshUrl).origin;
+    } catch {
+      origin = null;
+    }
+    nativeWindow = new BrowserWindow({
+      width: 1180,
+      height: 820,
+      title: 'DSH',
+      backgroundColor: '#0b111b',
+      webPreferences: { contextIsolation: true, nodeIntegration: false },
+    });
+    lockNavigation(nativeWindow.webContents, origin);
+    const win = nativeWindow;
+    nativeWindow.loadURL(config.dshUrl).catch(() => {});
+    win.webContents.on('did-finish-load', () => {
+      if (want === 'plugins') revealPlugins(win);
+      else clearOnboarding(win);
+    });
+    nativeWindow.on('closed', () => {
+      nativeWindow = null;
+    });
+    return { ok: true };
+  });
+
+  ipcMain.handle('hall:map-cmd', async (event, name, arg) => {
+    if (!hallWindow || hallWindow.isDestroyed() || event.sender !== hallWindow.webContents) {
+      return { ok: false, message: '窗口已关闭' };
+    }
+    // 模型目录这类命令要带回数据（groups / current），别压成布尔值
+    return runMapCmd(name, arg);
+  });
+
+  // ---- DSH 内置设置 / 插件 ----
+
+  function dshProfileDir() {
+    return path.join(os.homedir(), '.dsh', 'profiles', 'web');
+  }
+
+  function readDshPluginState() {
+    const dir = dshProfileDir();
+    const pkgPath = path.join(dir, 'package.json');
+    let pkg = null;
+    try {
+      pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    } catch (err) {
+      return { ok: false, message: '读不到 ' + pkgPath };
+    }
+    const deps = Object.assign({}, pkg.dependencies || {}, pkg.devDependencies || {});
+    const bundles = (((pkg.dsh || {}).profile || {}).bundles || []).slice();
+    const items = Object.keys(deps).sort().map((name) => ({ name, version: deps[name] }));
+    return { ok: true, dir, items, bundles, busy: Boolean(pluginJob) };
+  }
+
+  let pluginJob = null;
+
+  function runDshPlugin(args) {
+    return new Promise((resolve) => {
+      if (pluginJob) {
+        resolve({ ok: false, message: '上一个插件操作还没结束' });
+        return;
+      }
+      const bin = resolveDshBinary() || 'dsh';
+      let child = null;
+      try {
+        child = spawn(bin, ['plugin', '--profile', 'web'].concat(args), {
+          cwd: os.homedir(),
+          env: Object.assign({}, process.env, { CI: '1' }),
+        });
+      } catch (err) {
+        resolve({ ok: false, message: err.message });
+        return;
+      }
+      pluginJob = child;
+      let out = '';
+      let settled = false;
+      const finish = (res) => {
+        if (settled) return;
+        settled = true;
+        pluginJob = null;
+        resolve(res);
+      };
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          /* 已经退出 */
+        }
+        finish({ ok: false, message: '超时：pnpm 三分钟没结束' });
+      }, 180000);
+      child.stdout.on('data', (d) => {
+        out += d.toString();
+      });
+      child.stderr.on('data', (d) => {
+        out += d.toString();
+      });
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        finish({ ok: false, message: err.message });
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        const tail = out.trim().split('\n').slice(-3).join(' · ').slice(0, 240);
+        finish({
+          ok: code === 0,
+          code,
+          message: (code === 0 ? '完成' : '失败') + (tail ? ' · ' + tail : ''),
+        });
+      });
+    });
+  }
+
+  function validPackageName(name) {
+    return /^(@[a-z0-9][a-z0-9-._]*\/)?[a-z0-9][a-z0-9-._]*$/i.test(name);
+  }
+
+  ipcMain.handle('hall:plugins', () => readDshPluginState());
+
+  ipcMain.handle('hall:plugin-install', (_event, name) => {
+    const n = String(name || '').trim();
+    if (!validPackageName(n)) return { ok: false, message: '包名不合法' };
+    return runDshPlugin(['add', n]);
+  });
+
+  ipcMain.handle('hall:plugin-remove', (_event, name) => {
+    const n = String(name || '').trim();
+    if (!validPackageName(n)) return { ok: false, message: '包名不合法' };
+    return runDshPlugin(['remove', n]);
+  });
+
+  // ---- DSH profile 配置（官方设置的真实来源）------------------------------
+  ipcMain.handle('hall:dsh-config', () => {
+    try {
+      return readDshConfigState();
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:dsh-config-set', (_event, patch) => {
+    try {
+      const list = readDshPatchList();
+      const key = String((patch && patch.key) || '');
+      const value = patch && patch.value;
+      if (key === 'field') {
+        const entry = String((value && value.entry) || '').trim();
+        const field = String((value && value.field) || '').trim();
+        if (!entry || !field) return { ok: false, message: '缺少 entry 或 field' };
+        ensurePatchEntry(list, entry).config[field] = value.value;
+        writeDshPatchList(list);
+        return { ok: true, restart: true };
+      }
+      if (key === 'theme') {
+        if (!['dark', 'light'].includes(value)) return { ok: false, message: '主题只有 dark / light' };
+        ensurePatchEntry(list, 'ui-theme').config.preference = value;
+      } else if (key === 'model') {
+        const provider = String((value && value.provider) || '').trim();
+        const model = String((value && value.model) || '').trim();
+        if (!provider || !model) return { ok: false, message: '模型需要 provider 和 model' };
+        const entry = ensurePatchEntry(list, 'agent-default-model');
+        entry.config.provider = provider;
+        entry.config.model = model;
+      } else if (key === 'preset') {
+        const preset = String(value || '').trim();
+        if (!preset) return { ok: false, message: '预设不能为空' };
+        ensurePatchEntry(list, 'agent-preset-registry').config.default = preset;
+      } else {
+        return { ok: false, message: '不认识的设置项：' + key };
+      }
+      writeDshPatchList(list);
+      return { ok: true, restart: true };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:session-index', () => {
+    try {
+      return readSessionIndex();
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // 手动同步：清掉 TTL 与日志缓存，重新读 DSH 的注册表（归档状态也跟着刷新）
+  // 回滚：把 cordis.patch.yml.bak 还原（写错时的逃生门）
+  ipcMain.handle('hall:dsh-config-restore', () => {
+    try {
+      const file = dshPatchPath();
+      if (!fs.existsSync(file + '.bak')) return { ok: false, message: '没有备份可还原' };
+      fs.copyFileSync(file + '.bak', file);
+      return { ok: true, message: '已还原到上一次写入前的版本' };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:session-sync', () => {
+    try {
+      sessionStore.clearCache();
+      sessionIndexCache = { at: 0, data: null };
+      return readSessionIndex();
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // 单个会话的完整对话（解压 DSH 日志，拿到原始 markdown）
+  ipcMain.handle('hall:session-detail', (_event, id) => {
+    try {
+      return sessionStore.readDetail(String(id || ''));
+    } catch (err) {
+      return { ok: false, error: 'session-detail-failed', detail: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:session-archive', (_event, payload) => {
+    try {
+      const id = String((payload && payload.id) || '');
+      if (!id) return { ok: false, message: '缺少会话 id' };
+      const res = sessionStore.archiveSession(id, Boolean(payload && payload.archived));
+      sessionIndexCache = { at: 0, data: null };
+      return res;
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:session-delete', (_event, id) => {
+    try {
+      const res = sessionStore.removeSession(String(id || ''));
+      sessionIndexCache = { at: 0, data: null };
+      return res;
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:dsh-settings', async () => {
+    if (!dshView || dshView.webContents.isDestroyed()) {
+      return { ok: false, message: 'DSH 还没连上' };
+    }
+    try {
+      const data = await dshView.webContents.executeJavaScript(
+        'window.__petMap && window.__petMap.readSettings ? window.__petMap.readSettings() : null',
+        true
+      );
+      if (!data) return { ok: false, message: '映射器还没注入，等 DSH 页面加载完再试' };
+      const sections = (data.items || []).map((it) => ({
+        id: it.label,
+        label: it.label,
+        // toggle === '启用' 表示当前是停用状态
+        summary: it.toggle ? (it.toggle === '停用' ? '已启用' : '已停用') : (it.openable ? '可直接配置' : ''),
+        openable: Boolean(it.openable),
+      }));
+      return { ok: true, page: data.page || '', sections };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.on('hall:dsh-map', (event, state) => {
+    if (!dshView || dshView.webContents.isDestroyed()) return;
+    if (event.sender !== dshView.webContents) return;
+    if (!hallWindow || hallWindow.isDestroyed()) return;
+    if (!workbenchMode) return;
+    lastMapState = state;
+    approvalCount = Array.isArray(state.approvals) ? state.approvals.length : 0;
+    hallWindow.webContents.send('hall:map-state', state);
+    // 桌宠侧只关心「有没有新批准卡」，这里顺手比对一次
+    try {
+      watchApprovals(state);
+    } catch (err) {
+      console.warn('[Hall] 批准卡比对失败：' + err.message);
+    }
+    // 批准卡张数会变（0 → 1 → 0），胶囊要跟着从「工作中」切到「申请权限」
+    pushPetStateThrottled();
+    // 情感同步开着时，工作台里的用户消息也计入好感度（D79）
+    try {
+      scoreAffectionFromMap(state);
+    } catch (err) {
+      /* 打分失败不影响映射 */
+    }
+  });
+
   ipcMain.on('hall:set-dsh-visible', (_event, visible) => {
     dshViewHidden = !visible;
     applyDshBounds();
@@ -2386,6 +3657,41 @@ function registerIpc() {
 
   // ---- 人格系统（第一阶段：注入 + 开关）----
 
+  /**
+   * 人格改动前的统一闸门（D75）。
+   *
+   * 团队模式开着 / 团队任务在跑时，人格写进 AGENTS.md 会直接盖住任务单里的
+   * 职责口径；迁移和清空还会在任务中途换掉 Lead 手上的指令。两种都拒。
+   * 团队开关读的是 DSH 页面的 DOM，读不到时按「没开」放行，别把普通用户挡在外面。
+   */
+  async function personaBlocked(wsDir) {
+    let teamMode = false;
+    try {
+      if (dshView && !dshView.webContents.isDestroyed()) {
+        const on = await runMapCmd('teamState');
+        teamMode = Boolean(on && on.known && on.on);
+      }
+    } catch (err) {
+      /* 读不到就当没开 */
+    }
+    const run = teamRunEmitter ? teamRunEmitter.state() : null;
+    const res = personaGuard.check({ teamMode, run, workspace: wsDir });
+    return { ...res, teamMode, runStatus: run ? String(run.status || '') : '' };
+  }
+
+  // 给设置页用：决定「导入 / 迁移」按钮要不要变灰
+  ipcMain.handle('hall:persona-guard', async () => {
+    const gate = await personaBlocked(resolveWorkspaceDir());
+    return {
+      ok: true,
+      allowed: gate.ok,
+      code: gate.code,
+      message: gate.message,
+      teamMode: gate.teamMode,
+      runStatus: gate.runStatus,
+    };
+  });
+
   ipcMain.handle('hall:persona-status', () => {
     try {
       return { ok: true, ...persona.status(resolveWorkspaceDir()) };
@@ -2394,10 +3700,12 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('hall:persona-apply', (_event, payload) => {
+  ipcMain.handle('hall:persona-apply', async (_event, payload) => {
     try {
       const { level, scope } = payload || {};
       const wsDir = resolveWorkspaceDir();
+      const gate = await personaBlocked(wsDir);
+      if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
       const res = persona.apply(wsDir, { level, scope });
       // 人格换文件时，记忆块跟着搬
       memory.relocate(wsDir);
@@ -2407,9 +3715,11 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('hall:persona-disable', () => {
+  ipcMain.handle('hall:persona-disable', async () => {
     try {
       const wsDir = resolveWorkspaceDir();
+      const gate = await personaBlocked(wsDir);
+      if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
       const res = persona.disable(wsDir);
       // 人格关掉后记忆块也要撤掉，否则文件里会留下孤儿块
       memory.relocate(wsDir);
@@ -2482,6 +3792,364 @@ function registerIpc() {
     ok: true,
     presets: personaPresets.PRESETS.map(({ id, name, desc, text }) => ({ id, name, desc, text })),
   }));
+
+  // ---- 从桌宠模型导入人格（2026-11-17：快照，不是持续同步）----
+  //
+  // 口径（用户确认）：工作台选一个模型，把该模型当前的人格文本写进工作区
+  // 托管块；之后两边各自独立，桌宠侧再改不影响工作台。
+  function petModelStore() {
+    return createModelStore({ userDataDir: appRef.getPath('userData') });
+  }
+
+  ipcMain.handle('hall:persona-model-options', () => {
+    try {
+      const store = petModelStore();
+      const activeId = store.getActiveRaw() ? store.getActiveRaw().id : '';
+      const models = store.list().map((m) => ({
+        id: m.id,
+        name: m.name,
+        providerLabel: m.providerLabel,
+        // 只传布尔值：下拉只需要知道能不能选，没必要把 8000 字人格搬到界面层
+        hasPersona: Boolean(String(m.personaResolved || m.persona || '').trim()),
+        active: m.id === activeId,
+      }));
+      return { ok: true, models };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:persona-import-model', async (_event, payload) => {
+    try {
+      const modelId = String((payload && payload.modelId) || '');
+
+      const wsDir = resolveWorkspaceDir();
+      if (!wsDir || !fs.existsSync(wsDir)) return { ok: false, message: '工作区目录不存在' };
+
+      // 团队模式 / 团队任务在跑时先拒（D75）：
+      // 放在「模型有没有人格」之前，否则团队模式下会先报一个不相干的错误
+      const gate = await personaBlocked(wsDir);
+      if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
+
+      const store = petModelStore();
+      const model = store.get(modelId);
+      if (!model) return { ok: false, message: '模型不存在' };
+
+      const text = String(model.personaResolved || model.persona || '').trim();
+      if (!text) {
+        return { ok: false, message: '这个模型还没有独立人格：先去桌宠「模型中心」填人格' };
+      }
+
+      // 写进 .pet/persona.md，再由 persona.apply 注入 AGENTS.md 的托管块
+      persona.writeAtomic(path.join(persona.petDir(wsDir), 'persona.md'), `${text}\n`);
+      const cfg = persona.readConfig(wsDir);
+      const level = cfg.level === 'off' ? 'tone' : cfg.level;
+      const res = persona.apply(wsDir, { level, scope: cfg.scope });
+      try {
+        memory.relocate(wsDir);
+      } catch (err) {
+        /* 记忆块搬失败不影响人格 */
+      }
+      // 桌宠侧也留一条粗粒度记忆：不用写工作细节，
+      // 只要它知道「我在这个工作台里接过活」，回到桌面聊起来有连续性。
+      const wsName = path.basename(wsDir) || '工作区';
+      notifyPet({
+        kind: 'work-memory',
+        title: '工作台',
+        text: `（工作台）我在「${wsName}」里接入了 ${model.name} 的人格和记忆，之后会在那边一起做事。`,
+        workspace: wsDir,
+        modelName: model.name,
+      });
+      return { ok: true, modelName: model.name, ...res, status: persona.status(wsDir) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // ---- 人格系统 · 桌宠模式 / 记忆同步 / 情感同步（D79）----
+  //
+  // 两区合并后的口径：
+  //   1) 人格：工作台内人格（写 AGENTS.md）+ 桌宠模式人格（从模型快照搬过来），
+  //      各自可启用；注入时合成同一个托管块，因为 DSH 只认一个。
+  //   2) 记忆：只有勾了「桌宠模式人格」才出现，方向是 工作台记忆 → 桌宠记忆。
+  //   3) 情感：同一份 favor 双向回写，打分规则和桌宠共用 affection.js。
+  //
+  // 桌宠的 favor / episodes 由渲染层的 state-store 持有（120ms 合并写盘），
+  // 主进程直接改 state.json 会被下一次 flush 覆盖，所以统一走请求-应答。
+
+  function petBridge(action, payload, timeoutMs) {
+    const pet = getPetWindow();
+    if (!pet || pet.isDestroyed()) {
+      return Promise.resolve({ ok: false, message: '桌宠窗口还没起来' });
+    }
+    const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = 0;
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        ipcMain.removeListener('pet:sync-result', onResult);
+        resolve(value);
+      };
+      const onResult = (_event, msg) => {
+        if (!msg || msg.id !== id) return;
+        finish(msg);
+      };
+      timer = setTimeout(() => finish({ ok: false, message: '桌宠没有响应' }), timeoutMs || 4000);
+      ipcMain.on('pet:sync-result', onResult);
+      try {
+        pet.webContents.send('pet:sync-request', { id, action, payload: payload || {} });
+      } catch (err) {
+        finish({ ok: false, message: '发给桌宠失败：' + err.message });
+      }
+    });
+  }
+
+  // ---- 人格：桌宠模式 ----
+  ipcMain.handle('hall:pet-persona-status', () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const pet = persona.readPetPersona(wsDir);
+      return { ok: true, workspace: wsDir, petPersona: pet };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:pet-persona-apply', async (_event, payload) => {
+    try {
+      const modelId = String((payload && payload.modelId) || '');
+      const importMemory = Boolean(payload && payload.importMemory);
+      const petLevel = payload && payload.level === 'tone' ? 'tone' : 'full';
+      const wsDir = resolveWorkspaceDir();
+      if (!wsDir || !fs.existsSync(wsDir)) return { ok: false, message: '工作区目录不存在' };
+
+      // 团队模式 / 团队任务在跑时不许写（D75）
+      const gate = await personaBlocked(wsDir);
+      if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
+
+      const store = petModelStore();
+      const model = store.get(modelId);
+      if (!model) return { ok: false, message: '模型不存在' };
+
+      const text = String(model.personaResolved || model.persona || '').trim();
+      if (!text) {
+        return { ok: false, message: '这个模型还没有人格：先去桌宠「模型中心」填人格' };
+      }
+
+      // 可选：把桌宠那边的记忆一起搬过来（桌宠 → 工作台）
+      let memoryCount = 0;
+      if (importMemory) {
+        const pulled = await petBridge('memory.pull', { modelId }, 6000);
+        if (pulled && pulled.ok && Array.isArray(pulled.items) && pulled.items.length) {
+          const res = memory.importEntries(
+            wsDir,
+            pulled.items
+              .filter((it) => it && String(it.text || '').trim())
+              .map((it) => ({
+                at: new Date(Number(it.ts) || Date.now()).toISOString().slice(0, 10),
+                kind: '事实',
+                text: `（桌宠）${String(it.text).trim()}`,
+              })),
+          );
+          memoryCount = res.added || 0;
+        } else if (pulled && !pulled.ok) {
+          console.warn('[Hall] 桌宠记忆没有取到：' + (pulled.message || '未知原因'));
+        }
+      }
+
+      // level 只代表「工作台内人格」的选择：用户没开它，就不能顺带把默认语气写进去
+      const before = persona.readConfig(wsDir);
+      persona.writePetPersona(wsDir, {
+        enabled: true,
+        modelId,
+        modelName: model.name,
+        text,
+        level: petLevel,
+        importMemory,
+        memoryCount,
+        at: Date.now(),
+      });
+
+      const res = persona.apply(wsDir, {
+        level: before.wsPersonaOn ? before.level : 'off',
+        scope: before.scope,
+      });
+      try {
+        memory.relocate(wsDir);
+      } catch (err) {
+        /* 记忆块搬失败不影响人格 */
+      }
+
+      const wsName = path.basename(wsDir) || '工作区';
+      notifyPet({
+        kind: 'work-memory',
+        title: '工作台',
+        text: `（工作台）我在「${wsName}」里沿用了你的人格${memoryCount ? `和 ${memoryCount} 条记忆` : ''}，之后会在那边一起做事。`,
+        workspace: wsDir,
+        modelName: model.name,
+      });
+
+      return { ok: true, modelName: model.name, memoryCount, ...res, status: persona.status(wsDir) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:pet-persona-disable', async () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      if (!wsDir || !fs.existsSync(wsDir)) return { ok: false, message: '工作区目录不存在' };
+      const gate = await personaBlocked(wsDir);
+      if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
+
+      const before = persona.readConfig(wsDir);
+      persona.clearPetPersona(wsDir);
+      const res = persona.apply(wsDir, {
+        level: before.wsPersonaOn ? before.level : 'off',
+        scope: before.scope,
+      });
+      try {
+        memory.relocate(wsDir);
+      } catch (err) {
+        /* 同上 */
+      }
+      return { ok: true, ...res, status: persona.status(wsDir) };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // ---- 记忆：工作台 → 桌宠（单向）----
+  ipcMain.handle('hall:pet-memory-sync', async () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const st = persona.readPetPersona(wsDir);
+      if (!st.enabled || !st.modelId) {
+        return { ok: false, message: '先启用「桌宠模式人格」，记忆才有地方可去' };
+      }
+      const entries = memory.readEntries(wsDir);
+      if (!entries.length) return { ok: false, message: '工作台还没有记忆条目' };
+
+      const items = entries.slice(0, 40).map((e) => {
+        const ts = Date.parse(e.at);
+        return {
+          ts: Number.isFinite(ts) ? ts : Date.now(),
+          topic: '工作台',
+          text: `（工作台）${e.text}`.slice(0, 160),
+          importance: 0.55,
+        };
+      });
+      const res = await petBridge('memory.push', { modelId: st.modelId, items }, 6000);
+      if (!res || !res.ok) return { ok: false, message: (res && res.message) || '同步失败' };
+      return { ok: true, added: res.added || 0, total: res.total || 0 };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  // ---- 情感：同一份 favor，双向回写 ----
+  function affectionCfgPath(wsDir) {
+    return path.join(persona.petDir(wsDir), 'affection.json');
+  }
+
+  function readAffectionCfg(wsDir) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(affectionCfgPath(wsDir), 'utf8'));
+      return { enabled: raw.enabled === true };
+    } catch (err) {
+      return { enabled: false };
+    }
+  }
+
+  // 每个快照都读文件太浪费；IPC 改开关时刷新，工作区变了由调用方重置
+  let affectionCfg = { enabled: false };
+  let affectionCfgWs = '';
+  let lastScoredAt = '';
+  let scoringBusy = false;
+
+  ipcMain.handle('hall:affection-status', async () => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      affectionCfg = readAffectionCfg(wsDir);
+      const pet = await petBridge('favor.get', {}, 3000);
+      return {
+        ok: true,
+        enabled: affectionCfg.enabled,
+        favor: pet && pet.ok ? pet.favor : null,
+        tension: pet && pet.ok ? pet.tension : '',
+        message: pet && pet.ok ? '' : (pet && pet.message) || '',
+      };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  ipcMain.handle('hall:affection-enable', (_event, payload) => {
+    try {
+      const wsDir = resolveWorkspaceDir();
+      const enabled = Boolean(payload && payload.enabled);
+      persona.writeAtomic(
+        affectionCfgPath(wsDir),
+        `${JSON.stringify({ enabled, at: Date.now() }, null, 2)}\n`,
+      );
+      affectionCfg = { enabled };
+      affectionCfgWs = wsDir;
+      lastScoredAt = '';
+      return { ok: true, enabled };
+    } catch (err) {
+      return { ok: false, message: err.message };
+    }
+  });
+
+  /**
+   * 工作台侧打分：只看最后一条「用户」消息，和上一句不同才结算。
+   * 规则来自 affection.js，和桌宠是同一份表，不会两边算出不同的分。
+   */
+  function scoreAffectionFromMap(state) {
+    if (scoringBusy) return;
+    // 换了工作区，开关状态要跟着换（配置是 per-workspace 的）
+    const wsDir = resolveWorkspaceDir();
+    if (wsDir !== affectionCfgWs) {
+      affectionCfg = readAffectionCfg(wsDir);
+      affectionCfgWs = wsDir;
+      lastScoredAt = '';
+    }
+    if (!affectionCfg.enabled) return;
+    const list = state && Array.isArray(state.messages) ? state.messages : [];
+    let last = null;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i] && list[i].role === 'user' && String(list[i].text || '').trim()) {
+        last = list[i];
+        break;
+      }
+    }
+    if (!last) return;
+    const text = String(last.text).trim().slice(0, 500);
+    const stamp = `${last.at || ''}|${text}`;
+    if (stamp === lastScoredAt) return;
+
+    const event = affection.detectEvent(text);
+    const delta = affection.favorDeltaOf(event);
+    lastScoredAt = stamp;
+    // 工作台一天几十条任务对话，日常句按 -1 计会把人扣空。
+    // 这里只认明确的情绪事件（夸/骂/投喂/敷衍），其余不结算。
+    if (!delta || event === 'neutral') return;
+
+    scoringBusy = true;
+    petBridge('favor.apply', { delta, text, scene: '工作台' }, 3000)
+      .then((res) => {
+        if (res && res.ok && hallWindow && !hallWindow.isDestroyed()) {
+          hallWindow.webContents.send('hall:affection-changed', { favor: res.favor, delta });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        scoringBusy = false;
+      });
+  }
 
   ipcMain.handle('hall:open-workspace-folder', (_event, payload) => {
     try {
@@ -2579,7 +4247,7 @@ function registerIpc() {
   });
 
   // 清空某个工作区的人格与记忆（台词保留）
-  ipcMain.handle('hall:clear-workspace', (_event, payload) => {
+  ipcMain.handle('hall:clear-workspace', async (_event, payload) => {
     try {
       const target = payload && typeof payload.path === 'string' ? payload.path.trim() : '';
       if (!target) return { ok: false, message: '没有选中工作区' };
@@ -2587,6 +4255,8 @@ function registerIpc() {
       if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
         return { ok: false, message: '这个文件夹已经不在了' };
       }
+      const gate = await personaBlocked(resolved);
+      if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
 
       const res = migrate.clearWorkspace(resolved);
       return { ok: true, ...res.status, memory: res.memory };
@@ -2595,7 +4265,7 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('hall:migrate-persona', (_event, payload) => {
+  ipcMain.handle('hall:migrate-persona', async (_event, payload) => {
     try {
       const target = payload && typeof payload.path === 'string' ? payload.path.trim() : '';
       const from = payload && typeof payload.from === 'string' && payload.from.trim()
@@ -2604,6 +4274,12 @@ function registerIpc() {
       const mode = payload && payload.mode === 'move' ? 'move' : 'copy';
       const activate = !payload || payload.activate !== false;
       if (!target) return { ok: false, message: '没有选中工作区' };
+
+      // 源和目标都要查：move 会从源里删块，两边都可能正是团队在跑的那个工作区
+      for (const dir of [from, target]) {
+        const gate = await personaBlocked(dir);
+        if (!gate.ok) return { ok: false, code: gate.code, message: gate.message };
+      }
 
       const res = migrate.migrate(from, target, { mode });
       if (activate) {
@@ -2789,8 +4465,8 @@ function registerIpc() {
 
   ipcMain.handle('hall:focus-window', () => {
     if (hallWindow && !hallWindow.isDestroyed()) {
-      hallWindow.show();
-      hallWindow.focus();
+      // 与 open() 保持一致：显示工作台的同时收起桌宠
+      open();
     }
     return { ok: true };
   });
@@ -3063,6 +4739,15 @@ function locateGuide() {
 function init(opts) {
   appRef = opts.app;
   getPetWindow = opts.getPetWindow || (() => null);
+
+  // 退出时窗口的 close 必须放行。
+  // 以前只在 dispose()（挂在 will-quit）里设 appQuitting，可 will-quit 要等
+  // 所有窗口关完才触发 —— 而 hallWindow 的 close 又要看 appQuitting 才放行。
+  // 互相等，结果就是「退出程序」只把桌宠收了，工作台窗口还杵在那儿。
+  // before-quit 早于关窗，在这里立旗才对。
+  appRef.on('before-quit', () => {
+    appQuitting = true;
+  });
   // 先接管 console，后面的配置读取、DSH 启动日志才能落盘
   logger.init(appRef.getPath('userData'));
   loadConfig();
@@ -3102,7 +4787,27 @@ function init(opts) {
   console.log('[Hall] 已初始化（手填地址: ' + (config.manualDshUrl || '无') + '）');
 }
 
+function forceKillDshTree() {
+  const child = dshProc;
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } else {
+      // detached 起的 dsh 自成进程组，负 pid 一次收掉整组
+      process.kill(-child.pid, 'SIGKILL');
+    }
+  } catch {
+    try { child.kill('SIGKILL'); } catch { /* 已经退了 */ }
+  }
+}
+
 function dispose() {
+  // 先放行 close：dispose 之后窗口的销毁不该再被「回桌宠」拦住
+  appQuitting = true;
   for (const child of activeHooks) {
     try {
       child.kill('SIGKILL');
@@ -3139,6 +4844,9 @@ function dispose() {
   cancelRestart();
   cancelDshIdleStop();
   destroyDshView();
+  // stopDshServer 是「SIGTERM → 5 秒后才 SIGKILL」，但应用退出了就没人执行那个定时器。
+  // detached 的子进程不会跟着死，会留一堆孤儿占着 ~/.dsh。退出路径直接整组 SIGKILL。
+  forceKillDshTree();
   stopDshServer();
   if (hallWindow && !hallWindow.isDestroyed()) {
     hallWindow.destroy();

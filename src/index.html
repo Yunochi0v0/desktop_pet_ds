@@ -16,18 +16,17 @@
          style.css / renderer.js，会导致页面没样式、脚本不执行。
          显式放行 file: 可以避免这个坑，同时依然禁止一切远程脚本。
 
-      ② Phase 3 新增 connect-src —— 这一条不加，AI 请求必然失败。
-         `fetch()` 属于 connect-src 管辖；没有显式声明时它回落到 default-src，
-         而 default-src 是 'self' file:，于是对 https://api.deepseek.com 的请求
-         会在发出去之前就被 CSP 拦下，控制台只留下一句含糊的
-         "Refused to connect ... because it violates the CSP directive"。
-         所以这里显式只放行 DeepSeek 这一个域名（不是通配 *）。
+      ② 2026-11-17 起聊天请求全部走主进程（ai:complete），页面不再直连供应商，
+         所以 connect-src 收回到 'self' file:。供应商地址是用户填的，
+         不可能逐个放行 —— 收到主进程正是为了这件事。
+      ③ img-src 新增 petart: —— 自定义立绘由主进程用独立协议读出，
+         页面拿不到 userData 的绝对路径。
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file:; img-src 'self' data: file:; connect-src 'self' file: https://api.deepseek.com;"
+      content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file:; img-src 'self' data: file: petart:; connect-src 'self' file:;"
     />
-    <title>Prompt Pet</title>
+    <title>Desktop Pet</title>
     <link rel="stylesheet" href="style.css" />
     <!-- P0-2：引导与悬停提示。必须排在 style.css 之后（同优先级时后者胜出）。 -->
     <link rel="stylesheet" href="onboarding.css" />
@@ -40,7 +39,7 @@
       两层分开的原因见 style.css 顶部说明 —— 动画和拖拽都用 transform，
       放在同一个元素上会互相覆盖。
 
-      角色立绘是已经抠好底的透明 PNG（内部白色如围巾、腰包、眼睛高光都保留），
+      角色立绘是已经抠好底的透明 PNG（内部白色如裙摆、徽章、眼睛高光都保留），
       由 .deepworks 里的脚本从上传的原图处理而来。
 
       ⚠️ 立绘规则（Phase 3.16 起）：
@@ -60,7 +59,7 @@
       draggable="false" 很关键：否则拖拽时 Chromium 会启动图片的原生拖拽，
       冒出一个半透明的「幽灵图片」，把自定义拖拽搞乱。
     -->
-    <div id="pet" role="img" aria-label="Prompt Pet 桌宠">
+    <div id="pet" role="img" aria-label="Desktop Pet 桌宠">
       <!--
         Phase 3.29：独立的 duang 缩放层。
         为什么非要再加一层：
@@ -129,13 +128,13 @@
       class="bubble"
       data-arrow="down"
       role="dialog"
-      aria-label="和 Prompt Pet 说话"
+      aria-label="和 Desktop Pet 说话"
       aria-hidden="true"
     >
       <div class="bubble-inner">
         <div class="bubble-head">
           <span class="bubble-dot" aria-hidden="true"></span>
-          <span id="bubble-title" class="bubble-title">白熊娘</span>
+          <span id="bubble-title" class="bubble-title">DS</span>
 
           <div class="bubble-head-actions">
             <!--
@@ -342,7 +341,7 @@
             选中态用 aria-checked 表达，renderer.js 只改这个属性，样式全部交给 CSS。
           -->
           <div class="bubble-depth">
-            <span id="depth-label" class="bubble-depth-label">思考深度</span>
+            <span id="depth-label" class="bubble-depth-label">立绘</span>
 
             <div class="bubble-depth-seg" role="radiogroup" aria-labelledby="depth-label">
               <button
@@ -404,44 +403,31 @@
            「下拉框被按钮切掉一半」的画面。
           -->
           <div class="settings-scroll">
-          <!-- ---------- 区块一：API Key ----------
-               Phase 3.30：思考深度搬到聊天框下方后，这张卡片只剩密钥，
-               标题也从「API 与模型」改成「API Key」，免得用户在里面找模型选项。 -->
-          <section class="settings-card" aria-labelledby="settings-api-title">
+          <!-- ---------- 区块一：模型 ----------
+               2026-11-17 起，API Key 不再单独占一张卡：模型中心负责
+               添加 / 切换 / 立绘 / 人格导入导出。这里只留一个入口和一眼状态。 -->
+          <section class="settings-card" aria-labelledby="settings-model-title">
             <div class="settings-card-head">
-              <h3 id="settings-api-title" class="settings-card-title">API Key</h3>
-              <span class="settings-card-meta">本机保存</span>
+              <h3 id="settings-model-title" class="settings-card-title">模型</h3>
+              <span id="model-card-meta" class="settings-card-meta">当前</span>
             </div>
 
-            <div class="settings-field">
-              <label class="settings-label" for="key-input">API Key</label>
-
-              <!--
-                type="password"：用系统统一的圆点遮罩，明文不进截图、不被旁人一眼看到。
-                P0-4 起磁盘上也不再是明文：Key 存 userData/secret.bin，
-                由主进程用 safeStorage 加密（macOS 钥匙串 / Windows DPAPI），
-                见 DECISIONS D24。
-              -->
-              <input
-                id="key-input"
-                class="bubble-input bubble-input--key settings-control"
-                type="password"
-                placeholder="sk-..."
-                spellcheck="false"
-                autocomplete="off"
-                aria-label="DeepSeek API Key"
+            <div class="settings-model-row">
+              <img
+                id="model-card-art"
+                class="settings-model-art"
+                src="./assets/pet-high.png"
+                alt=""
               />
-
-              <!-- 提示语一行：左边是状态（renderer.js 写入），右边是低调的「清除」文字按钮。
-                   清除 key 属于低频且有破坏性的操作，所以不做成独立按钮，只留一条文字链。 -->
-              <p class="settings-note settings-note--row">
-                <span id="key-status" class="key-status">还没填钥匙：能聊，但只有几句本地台词</span>
-                <button id="key-clear" class="settings-link" type="button" title="清除已保存的 Key">
-                  清除
-                </button>
-              </p>
+              <div class="settings-model-info">
+                <p id="model-card-name" class="settings-model-name">DeepSeek</p>
+                <p id="key-status" class="settings-note key-status">配置 Key 与立绘</p>
+              </div>
             </div>
 
+            <div class="settings-row settings-row--buttons">
+              <button id="model-open" class="settings-btn" type="button">管理模型</button>
+            </div>
           </section>
 
           <!-- ---------- 区块二：记忆管理 ---------- -->
@@ -567,32 +553,10 @@
             </div>
           </section>
 
-          <!-- ---------- 区块五：换台机器（P0-4） ----------
-               导出的是「她记得你的事」：聊天记录、好感、心情、画像、待办。
-               刻意不含 API Key —— 密钥跟着机器走，不该跟着文件到处传。 -->
-          <section class="settings-card" aria-labelledby="settings-persona-title">
-            <div class="settings-card-head">
-              <h3 id="settings-persona-title" class="settings-card-title">换台机器</h3>
-              <span class="settings-card-meta">人格存档</span>
-            </div>
 
-            <p class="settings-note">
-              导出她记得你的事：聊天记录、好感、心情、画像。不含 API Key。
-            </p>
-
-            <div class="settings-row settings-row--buttons">
-              <button id="persona-export" class="settings-btn" type="button">导出人格</button>
-              <button id="persona-import" class="settings-btn" type="button">导入人格</button>
-            </div>
-
-            <p id="persona-status" class="settings-note key-status"></p>
-          </section>
           </div>
 
-          <!-- ---------- 底部：唯一的全局主按钮 ---------- -->
-          <div class="settings-actions">
-            <button id="key-save" class="bubble-send settings-save" type="button">保存设置</button>
-          </div>
+
         </div>
 
         <!--
@@ -945,6 +909,10 @@
     <script src="offline-persona.js"></script>
     <!-- 每日小结的数据层：纯函数，无 DOM，单测里直接 require -->
     <script src="daily-summary.js"></script>
+    <!-- 工作台胶囊的文案/优先级：纯函数，单测里直接 require -->
+    <script src="hall-chip-content.js"></script>
+    <!-- 亲密度 / 心结：纯函数，单测里直接 require（必须在 renderer.js 之前） -->
+    <script src="affection.js"></script>
     <script src="shared/platform-keys.js"></script>
 <script src="renderer.js"></script>
   </body>

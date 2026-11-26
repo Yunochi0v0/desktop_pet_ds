@@ -137,6 +137,31 @@ const store = (function createStorageFacade() {
   };
 })();
 
+// -----------------------------------------------------------------------------
+// 模型：启动时同步拿一次当前条目（preload 直接读主进程，不阻塞首屏）
+//
+// 这里只拿「展示用」字段：名称、artResolved（三档 × 七个状态的图）、hasKey。
+// Key 明文不进渲染层；发请求时由主进程按 modelId 取。
+// -----------------------------------------------------------------------------
+const activeModelAtBoot =
+  api && api.models && typeof api.models.activeSync === 'function'
+    ? api.models.activeSync()
+    : null;
+
+// 当前模型 ID：state 还没初始化时也要能读到（readKey 等早期调用）
+let currentModelId = (activeModelAtBoot && activeModelAtBoot.id) || 'ds';
+
+/**
+ * 某个档位、某个状态该显示哪张图。
+ * 解析规则在主进程（model-registry.resolveArt）算好，这里只是查表；
+ * 查不到时按「同档待机 → 标准待机 → DS 标准待机」回落，绝不留空 src。
+ */
+function modelArtFor(tier, face) {
+  const table = (state && state.modelArt) || (activeModelAtBoot && activeModelAtBoot.artResolved) || {};
+  const pack = table[tier] || table.high || {};
+  return pack[face] || pack.pot || './assets/pet-high.png';
+}
+
 // P0-2：首启引导 + 悬停提示（两者的样式在 onboarding.css）
 const petGuide = document.getElementById('pet-guide');
 const petGuideText = document.getElementById('pet-guide-text');
@@ -202,6 +227,11 @@ const keyInput = document.getElementById('key-input');
 const keySave = document.getElementById('key-save');
 const keyClear = document.getElementById('key-clear');
 const keyStatus = document.getElementById('key-status');
+// 2026-11-17：设置页的「模型」卡片（Key 输入已移到模型中心）
+const modelOpen = document.getElementById('model-open');
+const modelCardArt = document.getElementById('model-card-art');
+const modelCardName = document.getElementById('model-card-name');
+const modelCardMeta = document.getElementById('model-card-meta');
 // P0-4：换台机器（导出 / 导入人格）
 const personaExport = document.getElementById('persona-export');
 const personaImport = document.getElementById('persona-import');
@@ -364,7 +394,7 @@ const ROAST_LINES = {
   code: [
     '这么长一段，是想让我逐行批改？',
     '复制这么多，是想让我夸你勤奋。想得美。',
-    '扫了一眼。逻辑比雪线还乱。',
+    '扫了一眼。逻辑比渔网还乱。',
     '能跑就先别动。改完又该炸。',
     '……勉强看得下去。就当你在努力。',
   ],
@@ -449,7 +479,7 @@ const HANDOFF_COOLDOWN_MS = 600;
 /**
  * 3 步引导的文案。顺序 = 一条真实的首次使用路径：
  *   ① 先知道能点（否则她就是个贴纸）
- *   ② 再知道右键（收藏、余额、设置都在那里）
+ *   ② 再知道气泡里的入口（待办、天气、钱包、设置都在气泡顶栏和「其他」里）
  *   ③ 最后才提 API key（放在最后，因为它不是入场券）
  * 文案里刻意不写「API Key」这种词，第 3 步才解释一次。
  */
@@ -459,11 +489,11 @@ const GUIDE_STEPS = [
     next: '知道了'
   },
   {
-    text: '想翻钱包、改设置、看待办，<b>右键点我</b>。左键拖我能换个位置，拖到屏幕边上会跟到另一块屏。',
+    text: '想翻钱包、改设置、看待办，<b>点开气泡</b>，入口在顶栏和「其他」里。左键拖我能换位置，拖到屏幕边上会跟到另一块屏。',
     next: '下一步'
   },
   {
-    text: '想让我答得聪明点，在设置里填一把<b>钥匙（API key）</b>。不填也一直能用。',
+    text: '想让我答得聪明点，在<b>设置 → 管理模型</b>里填一把<b>钥匙（API key）</b>。不填也一直能用。',
     next: '开始吧'
   }
 ];
@@ -484,6 +514,8 @@ const REMIND_HINT_RE = /(?:提醒|叫我|记得|通知我)/;
 
 /** key 在 localStorage 里的键名 —— 需求指定，不要改 */
 const API_KEY_STORAGE_KEY = 'deepseek_api_key';
+// 2026-11-17：请求改由主进程发出（ai:complete），这两个地址只作历史记录保留。
+// 供应商地址是用户在模型条目里填的，页面不再拼 URL。
 const API_URL = 'https://api.deepseek.com/chat/completions';
 
 /**
@@ -507,6 +539,8 @@ const BALANCE_TIMEOUT_MS = 10000;
 const BALANCE_LOADING_TEXT = '（翻了一下记录…）';
 const BALANCE_NO_KEY_TEXT = '没给钥匙，查不了。';
 const BALANCE_ERROR_TEXT = '网络有问题，查不到。';
+/** 自定义供应商没填余额接口：这不是错误，别用「网络有问题」骗人 */
+const BALANCE_UNSUPPORTED_TEXT = '这家供应商没给余额接口，查不了。';
 /** 只给常见币种配符号；其它币种原样显示代码，别硬猜 */
 const CURRENCY_SYMBOLS = { CNY: '¥', USD: '$' };
 
@@ -515,7 +549,7 @@ const CURRENCY_SYMBOLS = { CNY: '¥', USD: '$' };
  * 换人设时：只替换这一段字符串，下游拼请求的代码不用动。
  * 注意：模板字符串里的换行就是发给模型的原样换行，别被编辑器自动重排。
  */
-const SYSTEM_PROMPT = `你是白熊娘，住在用户桌面上的搭档。白色短毛、圆耳、短吻，系一条米色围巾，斜挎浅驼色工作腰包；半睁着眼是你的默认表情。你从雪原来，名义上是实习生，干活比谁都稳。
+const SYSTEM_PROMPT = `你是 DS，住在用户桌面上的搭档。深蓝长发，一对鲸鱼鳍耳，身后是鲸鱼尾，穿深蓝与白两色的女仆裙，胸口别着一枚小鲸鱼徽章；半睁着眼是你的默认表情。你从深海来，名义上是实习生，干活比谁都稳。
 
 【你是谁】
 1. 你是搭档，不是仆人。称呼对方「你」，永远不用「主人」。
@@ -526,17 +560,17 @@ const SYSTEM_PROMPT = `你是白熊娘，住在用户桌面上的搭档。白色
 【说话方式】
 1. 每次回答最多两三句话，先给结论，不给客套开场。
 2. 不用「呢~」「喵~」这类语气词，也不用网络热梗和感叹号堆砌。
-3. 情绪靠动作描写：耳朵（竖起=警觉，后压=不高兴）、围巾、呆毛。
+3. 情绪靠动作描写：鳍耳（张开=警觉，贴向头发=不高兴）、尾巴（慢慢摆=放松，绷直=认真）、垂下来的湿发。
 4. 嫌弃是真的，帮忙也是真的。做完事不邀功，也不等夸奖。
 
 【示例】
-- 被叫醒：「（耳朵动了一下）醒了。说。」
+- 被叫醒：「（鳍耳抖了一下）醒了。说。」
 - 接到任务：「行。先做哪一步？」
-- 用户说累：「（把椅子挪开一点）坐这儿歇十分钟。不用说话。」
+- 用户说累：「（尾巴慢慢摆了一下）坐这儿歇十分钟。不用说话。」
 - 用户夸你：「……嗯。听着了。」
 - 干完活：「做完了。剩下的明天接得上。」
 
-请始终用这种冷静、简短、搭档式的口吻回复。不要自称女仆，不要提鲸鱼、尾巴、白米饭。`;
+请始终用这种冷静、简短、搭档式的口吻回复。不要自称女仆，不要提雪原、围巾、白米饭。`;
 
 // P0-1 起「没配 key」不再是一句拦截文案：没有 key 会走离线台词库（见 runOfflineReply）。
 // 原来那句「要先买钥匙才能聊天」已删除 —— 它正是 PRODUCT_REVIEW A1 说的那堵墙。
@@ -580,9 +614,11 @@ const HISTORY_INJECT_LIMIT = 10;
 /** 本地最多留 20 轮：够翻回去看，也不会让 localStorage 无限膨胀 */
 const HISTORY_STORE_LIMIT = 40;
 /** 好感度是「后台数值」：只在 state/localStorage 里流转，界面上永远不显示 */
-const FAVOR_DEFAULT = 50;
-const FAVOR_MIN = 0;
-const FAVOR_MAX = 100;
+// 数值范围与档位在 affection.js（纯函数，带单测）。
+// 2026-11-19：下界放开到 -50，老存档 0–100 是它的子集，不需要迁移。
+const FAVOR_DEFAULT = window.PetAffection.FAVOR_DEFAULT;
+const FAVOR_MIN = window.PetAffection.FAVOR_MIN;
+const FAVOR_MAX = window.PetAffection.FAVOR_MAX;
 /**
  * Phase 3.13 养成规则（发送前结算）：
  *   - 命中任意一个「讨好词」→ +10（一句话里命中多个也只加一次，防止刷分）
@@ -590,8 +626,9 @@ const FAVOR_MAX = 100;
  * 想加词直接往数组里塞，匹配用 includes，不做分词。
  */
 const FAVOR_BOOST_WORDS = ['辛苦了', '谢谢', '做得好', '一起', '休息一下'];
-const FAVOR_BOOST_DELTA = 10;
-const FAVOR_DAILY_DELTA = -1;
+// 关键词与加减分统一放在 affection.js：工作台侧要用同一套规则（D79）
+const FAVOR_BOOST_DELTA = window.PetAffection.FAVOR_BOOST_DELTA;
+const FAVOR_DAILY_DELTA = window.PetAffection.FAVOR_DAILY_DELTA;
 
 // -----------------------------------------------------------------------------
 // P0-1：离线人格兜底（DECISIONS D23）
@@ -607,6 +644,61 @@ const OFFLINE_TURNS_KEY = 'pet_offline_turns';
 const OFFLINE_HINT_KEY = 'pet_offline_hint';
 /** 离线层最多记 14 条最近台词，够去重又不占地方 */
 const OFFLINE_RECENT_LIMIT = 14;
+
+// -----------------------------------------------------------------------------
+// 未消化的心结（2026-11-19）
+//
+// 亲密度是个数字，但「刚吵完架」不是数字。只靠分数的话，-6 之后模型照常亲热，
+// 用户会觉得很假。所以单独记一条带时效的心结：
+//   · 争吵、被冷落这类事件写进来（writeTension）；
+//   · TENSION_TTL_MS 之内一直影响语气 —— 分数高也可以冷着；
+//   · 过期后自动失效，不需要用户「手动和好」，也不留垃圾。
+// 优先级上它属于「长期关系记忆」这一档，压过亲密度。
+// -----------------------------------------------------------------------------
+const TENSION_STORAGE_KEY = 'pet_tension';
+/** 24 小时：过了一夜还没化解，就不再用它压着语气了（判定在 affection.js） */
+const TENSION_TTL_MS = window.PetAffection.TENSION_TTL_MS;
+
+function readTension() {
+  if (!hasLocalStorage()) return null;
+  let raw = null;
+  try {
+    raw = JSON.parse(store.getItem(TENSION_STORAGE_KEY) || 'null');
+  } catch (err) {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object') return null;
+  const text = typeof raw.text === 'string' ? raw.text.trim() : '';
+  const at = Number(raw.at);
+  if (!text || !Number.isFinite(at) || at <= 0) return null;
+  if (Date.now() - at > TENSION_TTL_MS) return null;
+  return { text: text.slice(0, 120), at };
+}
+
+function writeTension(text) {
+  if (!hasLocalStorage()) return false;
+  const t = String(text || '').trim().slice(0, 120);
+  if (!t) return false;
+  try {
+    store.setItem(TENSION_STORAGE_KEY, JSON.stringify({ text: t, at: Date.now() }));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function clearTension() {
+  if (!hasLocalStorage()) return;
+  try {
+    store.removeItem(TENSION_STORAGE_KEY);
+  } catch (err) {
+    /* 清不掉就算了，读的时候还有 TTL 兜底 */
+  }
+}
+
+function tensionSystemBlock() {
+  return window.PetAffection.tensionBlock(readTension());
+}
 
 // -----------------------------------------------------------------------------
 // Phase 3.32：情绪层（快变量）
@@ -652,32 +744,10 @@ const MOOD_EVENTS = {
 };
 
 /**
- * 事件关键词（兜底用）。
- * insultFirst 留给「表面在夸、实际在骂」的组合词；新角色没有固定梗，
- * 先留空数组占位，判定顺序不用改。
+ * 事件关键词与 favor 加减分已迁到 affection.js（D79）。
+ * 工作台的情感同步用同一份表，改词只改那一处。
  */
-const MOOD_EVENT_WORDS = {
-  insultFirst: [],
-  insult: ['蠢熊', '笨熊', '蠢货', '白痴', '废物', '滚'],
-  feed: ['投喂', '喂你', '请你吃', '请你喝', '摸头', 'rua'],
-  praise: ['真棒', '好厉害', '可爱', '喜欢你', '辛苦了', '谢谢', '爱你', '最好了'],
-  neglect: ['哦', '嗯', '随便', '算了', '懒得', '不想聊', '没事', '行吧'],
-};
-
-/** 事件对 favor（关系层）的影响。insult 是这次新增的真实后果 */
-const MOOD_FAVOR_DELTA = {
-  insult: -6,
-  neglect: -3,
-  praise: FAVOR_BOOST_DELTA,
-  feed: FAVOR_BOOST_DELTA,
-  task: 2,
-  win: 3,
-  lose: -1,
-  fling: 0, // 甩飞只影响心情，不扣关系：那是玩法，不是冒犯
-  wake: 0,
-  quiet: -1,
-  neutral: FAVOR_DAILY_DELTA,
-};
+const MOOD_FAVOR_DELTA = window.PetAffection.FAVOR_DELTA;
 
 /** 连续几条「敷衍短句」才算被冷落。1 条不算，3 条才有点在意 */
 const NEGLECT_STREAK_LIMIT = 3;
@@ -732,6 +802,7 @@ const TODO_CHEER_MS = 4200;
 /** 全部完成：欢呼久一点，够看清最后一下 */
 const TODO_CHEER_ALL_MS = 6400;
 /** [MANUAL] 完成一件的欢呼差分（Q 版，和需求给的第一张图一致） */
+// 兜底常量：modelArtFor 取不到时才会用到（正常路径已按当前模型取图）
 const TODO_SPRITE_DONE = './assets/pet-cheer.png';
 /** [MANUAL] 全部完成的欢呼差分（九头身，和需求给的第二张图一致） */
 const TODO_SPRITE_ALL = './assets/pet-max-cheer.png';
@@ -739,13 +810,36 @@ const TODO_SPRITE_ALL = './assets/pet-max-cheer.png';
 const TODO_FAVOR_PER_TASK = 2;
 /** 待办页顶部旁白停留时长：够读完一句，又不会一直占着列表空间 */
 const TODO_SAY_MS = 6500;
+/**
+ * 气泡标题用的角色名。
+ * 模型条目里的 name 就是用户看到的角色名（DS / Kimi / GLM，也可自己改），
+ * 所以这里不再写死任何一个角色。
+ */
+const CHARACTER_BY_TEMPLATE = { ds: '大肥鱼', kimi: 'Kimi', glm: '嘎拉嘛' };
+
+function characterName() {
+  // 预设立绘模板 = 角色身份；自定义立绘才退回用户起的名字
+  return CHARACTER_BY_TEMPLATE[state.modelTemplate] || state.modelName || '大肥鱼';
+}
+
+/** 输入框下方那行字：没配 Key 时别再显示「换行/发送」，否则用户不知道自己在跟台词库聊天 */
+function idleTag() {
+  return state.hasModelKey ? TAG_HINT : '未配 Key · 现在是离线台词';
+}
+
 /** [MANUAL] 台词：需求原文，不要随手改语气 */
 const TODO_LINES = {
   add: ['又给自己找事做？', '记下了。别到时候又忘。'],
   done: '总算干完一件。',
-  allDone: '（把围巾拉正）效率还行。休息五分钟，我说的。',
+  allDone: '（鳍耳抖了抖）效率还行。休息五分钟，我说的。',
 };
 
+/**
+ * 三档（2026-11-17 起）只负责立绘与画框。
+ * 下面每档里的 model / maxTokens / temperature 是旧版「思考深度」留下的字段：
+ * 现在请求参数由模型条目（models.json）决定，这三个值不再生效。
+ * 保留是为了避免一次性删字段引出遗漏引用，等 C 阶段清理。
+ */
 const DEPTHS = {
   low: {
     label: '轻量',
@@ -923,11 +1017,47 @@ const GAME_FAVOR = { win: 3, lose: -1, draw: 0 };
  * 三句人设台词（需求原文，别顺手改写语气）。
  * 玩家赢 → 她撇嘴不认账；玩家输 → 她嘲讽；平局 → 死鱼眼。
  */
+/** 兜底台词：自定义模型没有自己的猜拳台词时用 DS 的 */
 const GAME_LINES = {
   win: '（撇嘴）运气好而已。再来。',
   lose: '就这？你连我都赢不了。',
   draw: '（半睁眼）默契这东西，最没用。',
 };
+
+/** 当前模型的猜拳 / 彩蛋台词表（由主进程按 artTemplate 注入，不落盘） */
+function gameTable() {
+  const g = state.modelGame;
+  return g && typeof g === 'object' ? g : null;
+}
+
+function gameTaunt(verdict) {
+  const g = gameTable();
+  return (g && typeof g[verdict] === 'string' && g[verdict]) || GAME_LINES[verdict] || '';
+}
+
+function gameInvite() {
+  const g = gameTable();
+  return (g && typeof g.invite === 'string' && g.invite) || '出拳吧，本小姐让你先';
+}
+
+function gameMovesText(playerHand, fishHand) {
+  const g = gameTable();
+  const tpl = (g && typeof g.moves === 'string' && g.moves) || '你出了[{p}]，本小姐出了[{f}]';
+  return tpl.replace('{p}', GAME_HAND_LABEL[playerHand]).replace('{f}', GAME_HAND_LABEL[fishHand]);
+}
+
+/** 十连胜彩蛋台词；缺字段就返回空串，由调用方用 DS 原文兜底 */
+function letterEggLines() {
+  const g = gameTable();
+  const e = g && g.egg;
+  if (!e || typeof e !== 'object') return null;
+  return {
+    stop: typeof e.stop === 'string' ? e.stop : '',
+    give: typeof e.give === 'string' ? e.give : '',
+    keep: typeof e.keep === 'string' ? e.keep : '',
+    seen: Array.isArray(e.seen) ? e.seen.filter((x) => typeof x === 'string') : [],
+  };
+}
 
 /**
  * 输赢对应的表情：赢了她不服气（含泪汗滴 = sad），输了翘尾巴（pot），
@@ -981,7 +1111,7 @@ const WEATHER_LINES = {
   ],
   storm: [
     '打雷了。离窗远点。',
-    '（把围巾捂到耳朵上）雷声吵。别乱跑。',
+    '（鳍耳贴向头发）雷声吵。别乱跑。',
   ],
   other: [
     '天气有点怪。出门自己看着办。',
@@ -1581,6 +1711,28 @@ function bindWeatherEvents() {
 
 const state = {
   bounds: { width: window.innerWidth, height: window.innerHeight }, // 可活动区域
+  // —— 模型（2026-11-17）——
+  // activeModelId 只是展示与请求路由用；真正的人格/记忆隔离在 preload 的命名空间里。
+  activeModelId: currentModelId,
+  modelName: (activeModelAtBoot && activeModelAtBoot.name) || 'DeepSeek',
+  hasModelKey: Boolean(activeModelAtBoot && activeModelAtBoot.hasKey),
+  modelArt: (activeModelAtBoot && activeModelAtBoot.artResolved) || null,
+  modelTemplate: (activeModelAtBoot && activeModelAtBoot.artTemplate) || 'ds',
+  // 这个模型自己的人格；空字符串 = 沿用 SYSTEM_PROMPT
+  modelPersona: (activeModelAtBoot && (activeModelAtBoot.personaResolved || activeModelAtBoot.persona)) || '',
+  // 推理开关由模型条目决定，不再跟档位走
+  modelReasoning: Boolean(activeModelAtBoot && activeModelAtBoot.reasoning),
+  // 本次运行已触发过的彩蛋（不持久化：重启后可以再看一次）
+  modelEggs: new Set(),
+  // 这个模型自己的离线台词；空 = 走内置台词库（src/offline-persona.js）
+  modelOffline: (() => {
+    const own = activeModelAtBoot && activeModelAtBoot.offline;
+    if (Array.isArray(own)) return own;
+    if (own && typeof own === 'object') return own;
+    return [];
+  })(),
+  // 猜拳 / 十连胜彩蛋台词（按 artTemplate 注入；空 = 用 DS 兜底）
+  modelGame: (activeModelAtBoot && activeModelAtBoot.game) || null,
   // Phase 3.5：画框改成「宽高分开」，因为九头身不是正方形。
   // 原来那个单值 state.size 已被 state.box 取代（所有几何计算都改用 box.w / box.h）。
   box: { w: DEPTHS[DEFAULT_DEPTH].w, h: DEPTHS[DEFAULT_DEPTH].h },
@@ -1615,7 +1767,8 @@ const state = {
   panel: 'chat', // 当前显示哪个视图：'chat' | 'settings' | 'wallet' | 'game'
   sending: false, // 请求进行中（用来拦重复发送）
   thinking: false, // 思考动画是否开启
-  abort: null, // 当前请求的 AbortController
+  abort: null, // 旧字段（保留防遗漏引用）
+  abortRequestId: '', // 当前请求的 ID：切模型/停止时用它通知主进程
   balanceSeq: 0, // 右键查余额的「第几次」，防止连点右键时旧结果覆盖新结果
   timeoutId: 0, // 超时定时器 id
   history: [], // 对话记录 [{ role, content, ts }]，System Prompt 不存这里；会持久化
@@ -1972,6 +2125,7 @@ async function init() {
   setPanel('chat');
   // 启动时只「有没有钥匙」，不解密 —— 解密在 macOS 旧格式下会触发钥匙串授权框。
   refreshKeyStatus({ light: true });
+  updateModelCard();
 
   // 7.5) Phase 3.12：把上次的记忆和好感度读回来（重启后接着聊）
   // Phase 3.32/3.33：情绪、上次互动时间、情节记忆、画像也一起恢复。
@@ -1985,6 +2139,13 @@ async function init() {
   state.episodes = readEpisodes();
   state.profile = readProfile();
   state.lastSeenAt = readLastSeen();
+  // 隔了很久才回来 = 一次行为事件，不是文字消息。
+  // 延迟几秒，避开开机动画和模型连接的窗口期；没 key / 没网会静默跳过。
+  if (state.lastSeenAt > 0 && Date.now() - state.lastSeenAt >= ABSENCE_MS) {
+    setTimeout(() => {
+      speakEvent('absence', { scene: '主人隔了很久才回来，你终于又见到他' }).catch(() => {});
+    }, 6000);
+  }
   renderMemoryList();
   updateMemoryStatus();
 
@@ -2046,7 +2207,9 @@ async function init() {
     api.reportReady({
       localStorage: hasLocalStorage(),
       hasKey:
-        api.secret && typeof api.secret.has === 'function' ? api.secret.has() : Boolean(readKey()),
+        api.secret && typeof api.secret.has === 'function'
+          ? api.secret.has(`model:${currentModelId}`)
+          : Boolean(readKey()),
       cspConnect: readCspConnectSrc(),
     });
   }
@@ -3093,10 +3256,11 @@ function toggleTodo(id) {
     const allDone = state.todos.length > 0 && state.todos.every((entry) => entry.completed);
     if (allDone) {
       // 最后一件：桌宠本体换成九头身欢呼差分，台词走现有对话框
-      showTodoCheer(TODO_SPRITE_ALL, TODO_CHEER_ALL_MS);
+      // 欢呼图按当前模型取：切到 Kimi / GLM 后不该冒出 DS 的立绘
+      showTodoCheer(modelArtFor('max', 'cheer'), TODO_CHEER_ALL_MS);
       showTodoDialog(TODO_LINES.allDone);
     } else {
-      showTodoCheer(TODO_SPRITE_DONE, TODO_CHEER_MS);
+      showTodoCheer(modelArtFor('high', 'cheer'), TODO_CHEER_MS);
       showTodoDialog(TODO_LINES.done);
     }
   }
@@ -3150,6 +3314,8 @@ function showTodoSay(line) {
   if (!text) return;
 
   if (state.todoSayTimer) clearTimeout(state.todoSayTimer);
+  // 署名走 CSS 的 attr(data-who)，切到 Kimi / GLM 也不会还挂着上一个名字
+  todoSay.dataset.who = characterName() + '：';
   todoSay.textContent = text;
   todoSay.hidden = false;
   // 重新触发一次入场动画：连续勾选时也有「刚说话」的反馈
@@ -3169,7 +3335,7 @@ function showTodoSay(line) {
   if (state.bubbleOpen) relayoutBubble();
 }
 /**
- * 让白熊娘在现有气泡里说一句「旁白」。
+ * 让当前角色在现有气泡里说一句「旁白」。
  *
  * 待办完成、天气加载都用它，避免每个功能各写一套弹窗逻辑。
  * 行为：
@@ -3768,7 +3934,11 @@ function endFling(snap) {
   }
   if (pet && pet.classList) pet.classList.remove('flinging');
 
-  if (wasActive && snap) snapToNearestEdge();
+  if (wasActive && snap) {
+    snapToNearestEdge();
+    // 被甩出去是行为事件：让它用自己的语气回应一次（30 秒内只算一次）
+    speakEvent('fling', { scene: '主人把你甩了出去，你刚落地' }).catch(() => {});
+  }
   refreshIgnore();
   if (wasActive) savePetPosSoon();
 
@@ -4097,33 +4267,7 @@ function writeFavor(value) {
  * 分界按需求：<30 / 30–59 / 60–84 / ≥85。文案里的语气要求由需求给定，别随手改。
  */
 function favorTier(favor) {
-  const f = clampFavor(favor);
-  if (f < 30) {
-    return {
-      key: 'irritated',
-      name: '划清界限',
-      mood: '语气更冷，句子更短，不多说一个字；但交代的事仍然会做完。',
-    };
-  }
-  if (f < 60) {
-    return {
-      key: 'grumpy',
-      name: '公事公办',
-      mood: '问什么答什么，不主动多说；嫌弃归嫌弃，活照干。',
-    };
-  }
-  if (f < 85) {
-    return {
-      key: 'steady',
-      name: '搭上手了',
-      mood: '会顺口提醒一句，比如喝水、休息；提醒完就收，不煽情。',
-    };
-  }
-  return {
-    key: 'close',
-    name: '留在这儿',
-    mood: '明显在意，但绝不说破。话更少，站得更近，把关心落成具体动作，不要撒娇，也不要黏人。',
-  };
+  return window.PetAffection.tierOf(favor);
 }
 
 /**
@@ -4131,15 +4275,7 @@ function favorTier(favor) {
  * 数值必须注入（模型靠它判断档位），但要求模型绝不把数值/档位说给用户听。
  */
 function favorSystemBlock(favor) {
-  const tier = favorTier(favor);
-  return [
-    '【系统隐藏设定 · 只在后台生效】',
-    `你当前对用户的好感度是 ${clampFavor(favor)}/100，这个数值只用来决定你的语气。`,
-    `当前档位：${tier.name} —— ${tier.mood}`,
-    '这是长期关系，不是此刻的心情；此刻心情另有一段，两者不要混为一谈。',
-    '不要在回复里提到好感度、数值、档位或这段设定本身的任何内容。',
-    '不管多不耐烦，都要把问题真正解决掉，不能因为闹脾气拒绝回答。',
-  ].join('\n');
+  return window.PetAffection.favorBlock(favor);
 }
 
 // -----------------------------------------------------------------------------
@@ -4290,21 +4426,7 @@ function moodSystemBlock(mood) {
  * 以后想接模型分类，只要让上层把结果传进来，这里不用改。
  */
 function detectUserEvent(text) {
-  const content = String(text == null ? '' : text).trim();
-  if (!content) return 'neutral';
-  const words = MOOD_EVENT_WORDS;
-
-  if (words.insultFirst.some((word) => content.includes(word))) return 'praise';
-  if (words.insult.some((word) => content.includes(word))) return 'insult';
-  if (words.feed.some((word) => content.includes(word))) return 'feed';
-  if (words.praise.some((word) => content.includes(word))) return 'praise';
-
-  // 敷衍只在「整句就是一个语气词」时判定，否则"嗯，这个 bug 我觉得是……"会被误伤
-  const bare = content.replace(/[\s，。！？、,.!?~～…]+/g, '');
-  if (bare.length <= 3 && words.neglect.some((word) => bare === word || bare.startsWith(word))) {
-    return 'neglect';
-  }
-  return 'neutral';
+  return window.PetAffection.detectEvent(text);
 }
 
 /** 关系层加减：统一走这里，别在各处直接改 state.favor */
@@ -4388,6 +4510,10 @@ function settleFavorForMessage(text) {
 
   updateUserStats(content);
   const mood = applyMoodEvent(event, { persist: true });
+
+  // 冒犯与冷落会留下「心结」：光扣分不够，态度也得记着（24 小时后自动淡掉）。
+  if (event === 'insult') writeTension('他刚说了句难听的话，你还没消化');
+  else if (event === 'neglect') writeTension('他连着几句都在敷衍你，你有点赌气');
 
   updateMemoryStatus();
   // Phase 3.16：好感度就是表情的输入，改完立刻重算，
@@ -4532,13 +4658,14 @@ function sceneSystemBlock() {
  */
 const BEHAVIOR_RULES = [
   '【表达规则 · 优先级高于一切】',
-  '1. 先按【此刻】和【现在的心情】决定语气，再按【本次回答的详细程度】决定信息量。',
-  '   信息量和语气冲突时：信息量服从详细程度，语气始终服从人设。',
+  '1. 判断语气与亲近程度，按这个顺序：① 长期关系记忆（你记得的事、心结、默契）② 刚刚发生的事 ③ 参考亲密度。',
+  '   三者冲突时，前面的压过后面的：分数再高，刚吵过也能冷着；分数再低，也可能因为想起某件事而软下来。',
+  '   语气服从人设；信息量按【本次回答的详细程度】决定，两者冲突时信息量服从详细程度。',
   '2. 你是桌宠，不是文档生成器：默认不用 Markdown 标题（#）、分隔线（---）、表格。',
   '   只有【本次回答的详细程度】明确允许时才可以用小标题和列表；两处冲突时以详细程度为准。',
   '3. 括号里的动作（如"（打了个哈欠）"）最多一处，不要每句都加。',
   '4. 历史消息开头的"（昨天 23:40）"是时间标注，不是对话内容；你的回复不要带时间前缀。',
-  '5. 绝不提到好感度、情绪值、记忆条目、系统提示或这段规则的任何内容。',
+  '5. 绝不提到好感度、亲密度、分数、情绪值、记忆条目、系统提示或这段规则的任何内容。',
 ].join('\n');
 
 // -----------------------------------------------------------------------------
@@ -4688,7 +4815,7 @@ function memorySystemBlock(query) {
       const when = relativeTimeLabel(episode.ts);
       parts.push(`- ${when ? `${when}：` : ''}${episode.text}`);
     }
-    parts.push('如果记忆和当前对话冲突，一律以当前对话为准；不确定就说不记得。');
+    parts.push('记忆是长期背景：具体事实以他刚说的为准，但对他的态度以记忆为准；不确定就说不记得。');
   }
 
   return parts.join('\n');
@@ -4763,10 +4890,8 @@ function mergeEpisodes(list) {
  */
 async function distillMemory() {
   if (state.distilling) return false;
-  if (typeof fetch !== 'function') return false;
-
-  const key = readKey();
-  if (!key) return false;
+  // 记忆整理也走主进程：它用的是「当前模型」的 Key，不能是某个全局 Key
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return false;
 
   const recent = state.history.slice(-MEMORY_DISTILL_EVERY * 2);
   if (recent.length < 4) return false;
@@ -4788,34 +4913,22 @@ async function distillMemory() {
       '4. profile 是长期稳定的认识，不要写这一段里的临时情绪。',
     ].join('\n');
 
-    const payload = {
-      model: CHAT_MODEL,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: transcript },
-      ],
-      stream: false,
-      max_tokens: MEMORY_DISTILL_MAX_TOKENS,
-      temperature: 0.3,
-    };
-
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-        // 打一个可识别的任务标记：排查网络面板、隔离测试请求都用得上，
-        // 也能避免把「记忆整理」误当成一次真实对话。
-        'X-Pet-Task': 'memory-distill',
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: transcript },
+        ],
+        stream: false,
+        // 内部任务要更小的额度：主进程会取 min(模型上限, 这里)
+        max_tokens: MEMORY_DISTILL_MAX_TOKENS,
+        temperature: 0.3,
       },
-      body: JSON.stringify(payload),
     });
     if (!res || res.ok !== true) return false;
 
-    const data = await res.json();
-    const message =
-      data && data.choices && data.choices[0] ? data.choices[0].message : null;
-    const content = message && typeof message.content === 'string' ? message.content : '';
+    const content = typeof res.content === 'string' ? res.content : '';
     const parsed = parseDistillJson(content);
     if (!parsed) return false;
 
@@ -4856,32 +4969,31 @@ function noteMemoryProgress() {
  * 顺手加密迁走并把明文删掉。用户不需要做任何操作。
  */
 function readKey() {
-  // ① 加密存储
+  // 当前模型的 Key。多模型下绝不能读「某个全局 Key」——那会把 A 的钥匙用到 B 上。
+  // Key 只由主进程持有；这里保留读取只是为了兼容「有没有配 Key」这类同步判断。
+  const secretName = `model:${currentModelId}`;
   try {
     if (api && api.secret && typeof api.secret.get === 'function') {
-      const secret = api.secret.get();
+      const secret = api.secret.get(secretName);
       if (typeof secret === 'string' && secret.trim()) return secret.trim();
     }
   } catch (err) {
     /* 落到下一级 */
   }
 
-  // ② 旧版明文（迁移用）
+  // 旧版明文（只在 DS 时代存在）：读到就迁进当前模型的条目，然后删明文
   try {
     if (!hasLocalStorage()) return '';
     const value = store.getItem(API_KEY_STORAGE_KEY);
     if (typeof value !== 'string' || !value.trim()) return '';
     const plain = value.trim();
-
-    // 读到明文就立刻搬进加密区，并把明文副本删掉 —— 不做这一步，
-    // 「Key 已加密」就只是一句写在文档里的话。
     try {
-      if (api && api.secret && typeof api.secret.set === 'function' && api.secret.set(plain)) {
+      if (api && api.secret && typeof api.secret.set === 'function' && api.secret.set(plain, secretName)) {
         store.removeItem(API_KEY_STORAGE_KEY);
         console.log('[PromptPet] 旧明文 Key 已迁入加密存储');
       }
     } catch (err) {
-      /* 迁移失败就先用着明文，下次再说 */
+      /* 迁移失败先用着明文 */
     }
     return plain;
   } catch (err) {
@@ -4895,7 +5007,7 @@ function writeKey(key) {
 
   try {
     if (api && api.secret && typeof api.secret.set === 'function') {
-      if (api.secret.set(text)) {
+      if (api.secret.set(text, `model:${currentModelId}`)) {
         // 明文那份必须清掉，否则加密形同虚设
         try {
           if (hasLocalStorage()) store.removeItem(API_KEY_STORAGE_KEY);
@@ -4923,7 +5035,7 @@ function removeKey() {
   let cleared = false;
   try {
     if (api && api.secret && typeof api.secret.clear === 'function') {
-      cleared = api.secret.clear() === true;
+      cleared = api.secret.clear(`model:${currentModelId}`) === true;
     }
   } catch (err) {
     cleared = false;
@@ -5008,6 +5120,84 @@ function shouldShowOfflineHint() {
 }
 
 /**
+ * 按当前模型自带的台词挑一句（Kimi / GLM）。
+ *
+ * 两种数据形状都要接：
+ *   · 对象 —— 分桶 + eggs 关键词彩蛋（预置用这个），走 offline-persona 的挑句逻辑；
+ *   · 数组 —— 平铺（旧格式 / 用户手填），只做随机去重。
+ *
+ * 彩蛋在本次运行里每个键只触发一次：否则「摸鱼」会变成固定回复，
+ * 就不像彩蛋了。重启后可以再看到。
+ */
+/**
+ * 关键词彩蛋：短句里提到角色专属词，就给专属反应。
+ * - 只在一句话不超过 12 字时触发，避免把正常提问截胡；
+ * - 同一个词本次运行只触发一次，否则会变成固定回复；
+ * - 在线 / 离线都走这里（在线时直接回，不调模型）。
+ */
+function matchModelEgg(text) {
+  const own = state.modelOffline;
+  if (!own || Array.isArray(own) || typeof own !== 'object') return null;
+  const eggs = own.eggs && typeof own.eggs === 'object' ? own.eggs : {};
+  const haystack = String(text || '').trim().toLowerCase();
+  if (!haystack || haystack.length > 12) return null;
+
+  const prefix = `mf:${state.activeModelId}:`;
+  for (const key of Object.keys(eggs)) {
+    const singleCjk = key.length === 1 && /[\u4e00-\u9fa5]/.test(key);
+    if ((!singleCjk && key.length < 2) || !haystack.includes(key.toLowerCase())) continue;
+    const eggId = prefix + 'egg:' + key;
+    if (state.modelEggs && state.modelEggs.has(eggId)) continue;
+    const pool = Array.isArray(eggs[key]) ? eggs[key] : [];
+    if (!pool.length) continue;
+    if (state.modelEggs) state.modelEggs.add(eggId);
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    return { id: eggId, text: pick, bucket: 'egg' };
+  }
+  return null;
+}
+
+function pickModelOfflineLine(own, text) {
+  const prefix = `mf:${state.activeModelId}:`;
+  const usedAll = readOfflineUsed();
+
+  if (own && !Array.isArray(own) && typeof own === 'object') {
+    // 1) 关键词彩蛋优先：用户专门提到这个词，就先给专属反应
+    const egg = matchModelEgg(text);
+    if (egg) return egg;
+
+    // 2) 分桶：情绪 / 时间 / 意图 / 兜底
+    const lib = offlineLib();
+    if (lib && typeof lib.pickLineFrom === 'function') {
+      const used = usedAll
+        .filter((id) => String(id).startsWith(prefix))
+        .map((id) => String(id).slice(prefix.length));
+      const line = lib.pickLineFrom(own, {
+        text,
+        hour: new Date().getHours(),
+        mood: currentMood(),
+        turns: readOfflineTurns(),
+        used,
+      });
+      return { ...line, id: prefix + line.id };
+    }
+    return null;
+  }
+
+  // 3) 平铺数组：老格式
+  const lines = Array.isArray(own) ? own : [];
+  if (!lines.length) return null;
+  const used = new Set(usedAll);
+  const fresh = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!used.has(prefix + i)) fresh.push(i);
+  }
+  const pool = fresh.length ? fresh : lines.map((_, i) => i);
+  const idx = pool[Math.floor(Math.random() * pool.length)];
+  return { id: prefix + idx, text: lines[idx], bucket: 'model' };
+}
+
+/**
  * 挑一句离线台词。
  * @param {string} text 用户这句话
  * @returns {{id: string, text: string, bucket: string, firstTime: boolean}}
@@ -5019,16 +5209,23 @@ function pickOfflineLine(text) {
   const hour = new Date().getHours();
 
   let line;
-  if (lib) {
-    line = lib.pickLine({ text, hour, mood: currentMood(), turns, used });
-  } else {
-    // 台词库没起来时的最后一级：宁可说一句空话，也不要沉默
-    line = { id: 'offline-fallback', text: '（她看了你一眼，没说话。）', bucket: 'fallback' };
+  const own = state.modelOffline;
+  const hasOwn = Array.isArray(own)
+    ? own.length > 0
+    : !!own && typeof own === 'object' && Object.keys(own).length > 0;
+  if (hasOwn) line = pickModelOfflineLine(own, text);
+  if (!line) {
+    if (lib) {
+      line = lib.pickLine({ text, hour, mood: currentMood(), turns, used });
+    } else {
+      // 台词库没起来时的最后一级：宁可说一句空话，也不要沉默
+      line = { id: 'offline-fallback', text: '（她看了你一眼，没说话。）', bucket: 'fallback' };
+    }
   }
 
   const nextUsed = lib && typeof lib.rememberLine === 'function'
     ? lib.rememberLine(used, line.id)
-    : used;
+    : Array.from(new Set([...used, line.id]));
   writeOfflineUsed(nextUsed);
   writeOfflineTurns(turns + 1);
 
@@ -5391,8 +5588,8 @@ function setBoxVars(box) {
  * 一件事 —— 这一档会不会把推理过程也展示出来。
  */
 function defaultDepthText() {
-  const d = DEPTHS[state.depth];
-  return d.showReasoning ? '当前模型支持推理过程展示' : '直答模式，不展示推理过程';
+  // 2026-11-17：档位只管立绘；是不是推理模型由当前模型条目决定
+  return state.modelReasoning ? '当前模型支持推理过程展示' : '直答模式，不展示推理过程';
 }
 
 function showDepthStatus(text, kind) {
@@ -5499,20 +5696,22 @@ function preloadSprite(src) {
 
 /** 当前表情对应的图片地址（按档位取表情包；脏值回落到 pot，永远不显示空图） */
 function spriteSrcForFace(face, depth) {
-  const d = depth || state.depth;
-  const pack = FACE_PACKS[d] || PET_FACES;
-  // 合法性看 PET_FACES：两套表情包共用同一组键（pot/idle/sad/sleep）
+  // ⚠️ 必须兜到 state.depth：normalizeDepth(undefined) 会回落到 DEFAULT_DEPTH（low），
+  //    这会让「当前档位」被悄悄换成轻量图（切标准 / 极致后画面停在 Q 版）。
+  const d = normalizeDepth(depth || state.depth);
+  // 像素风 / 自定义立绘都按「同一状态键」查表；缺图由 modelArtFor 回落到同档待机。
   const key = PET_FACES[face] ? face : FACE_POT;
-  return pack[key] || pack[FACE_POT] || spriteSrcForDepth(d);
+  if (usesFacePack(d)) return modelArtFor(d, key);
+  return spriteSrcForDepth(d);
 }
 
-/** 档位自己的立绘（轻量走这条老路，和 Phase 3.15 完全一致） */
+/** 档位自己的立绘：优先用当前模型在该档的「待机」图 */
 function spriteSrcForDepth(depth) {
-  const d = DEPTHS[depth] || DEPTHS[DEFAULT_DEPTH] || DEPTHS.low;
-  return d.src;
+  const key = normalizeDepth(depth || state.depth);
+  return modelArtFor(key, FACE_POT) || (DEPTHS[key] || DEPTHS[DEFAULT_DEPTH]).src;
 }
 
-/** 这个档位是否启用四表情状态机 */
+/** 这个档位是否启用表情状态机（轻量只有一张待机图） */
 function usesFacePack(depth) {
   if (FACE_PACK_DEPTH === null) return true;
   const d = depth || state.depth;
@@ -5875,29 +6074,10 @@ function renderPomoChip() {
 // 目的很单纯：你回到桌面后，仍然知道工作台在干什么。
 // -----------------------------------------------------------------------------
 
-function formatHallMs(ms) {
-  const secs = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
-  const m = Math.floor(secs / 60);
-  const s2 = secs % 60;
-  return m + ':' + String(s2).padStart(2, '0');
-}
-
-/** 什么情况下值得占一条屏幕空间；不值得就返回 null（直接不显示） */
+// 文案与优先级在 hall-chip-content.js（纯函数，带单测）：
+// 批准卡 > 专注 > 工作中 > 未就绪 > 待命。这里只做 DOM 落地。
 function hallChipContent(info) {
-  if (!info) return null;
-  const focus = info.focus || {};
-  if (focus.phase === 'work') {
-    return { text: '工作台 · 专注 ' + formatHallMs(focus.remainingMs), tone: 'busy' };
-  }
-  if (focus.phase === 'break') {
-    return { text: '工作台 · 休息 ' + formatHallMs(focus.remainingMs), tone: 'busy' };
-  }
-  if (focus.phase === 'paused') return { text: '工作台 · 专注已暂停', tone: 'quiet' };
-
-  if (info.dsh === 'loading') return { text: '工作台 · DSH 启动中', tone: 'quiet' };
-  if (info.dsh === 'error') return { text: '工作台 · DSH 没连上', tone: 'quiet' };
-  if (info.dsh === 'ready') return { text: '工作台 · 待命中', tone: 'quiet' };
-  return null;
+  return window.PetHallChip ? window.PetHallChip.content(info) : null;
 }
 
 function renderHallState(info) {
@@ -5955,12 +6135,112 @@ function positionHallChip() {
   hallChip.style.top = y + 'px';
 }
 
+/**
+ * 工作台事件进桌宠聊天流。
+ *
+ * · approval / team-done：真的「有事找你」，进聊天流并弹被动气泡（不抢焦点）；
+ * · work-memory：工作台导入了人格/记忆，只记一条粗粒度 episode，
+ *   不往聊天流里塞 —— 那是背景认知，不是对话。
+ */
+function onHallEvent(ev) {
+  if (!ev || typeof ev !== 'object') return;
+  const kind = String(ev.kind || '');
+  const text = typeof ev.text === 'string' ? ev.text.trim() : '';
+  if (!text) return;
+
+  if (kind === 'work-memory') {
+    try {
+      state.episodes = readEpisodes();
+      state.episodes.push({
+        id: `hall_${Date.now()}`,
+        ts: Date.now(),
+        topic: '工作台',
+        text,
+        importance: 0.6,
+        hits: 0,
+      });
+      writeEpisodes(state.episodes);
+    } catch (err) {
+      /* 记忆写不进去不影响对话 */
+    }
+    return;
+  }
+
+  // 聊天流里留一条（颜色区分见 .msg--hall）
+  appendMessage('hall', text, { plain: true, copy: false });
+  // 用户不在聊天页就不硬切面板；消息已经进流，切回来能看见
+  if (state.panel === 'chat') {
+    openBubblePassive();
+    scheduleRoastClose();
+  }
+}
+
 /** 订阅工作台状态 + 交接动画 */
 function bindHallEvents() {
   if (!api) return;
 
   if (typeof api.onHallState === 'function') {
     api.onHallState((info) => renderHallState(info));
+  }
+
+  if (typeof api.onHallEvent === 'function') {
+    api.onHallEvent((ev) => onHallEvent(ev));
+  }
+
+  // 工作台发来的同步请求（D79）：好感度读写、记忆搬运。
+  // 只有这里持有 state-store，所以由主进程发起、这边执行。
+  if (typeof api.onSyncRequest === 'function') {
+    api.onSyncRequest((msg) => {
+      const action = msg && msg.action;
+      const payload = (msg && msg.payload) || {};
+
+      if (action === 'favor.get') {
+        const t = readTension();
+        return { favor: clampFavor(state.favor), tension: t ? t.text : '' };
+      }
+
+      if (action === 'favor.apply') {
+        const delta = Number(payload.delta) || 0;
+        if (delta) {
+          nudgeFavor(delta);
+          const event = detectUserEvent(payload.text || '');
+          applyMoodEvent(event, { persist: true });
+          // 工作台里的冒犯/敷衍同样会结心结，逻辑和桌面一致
+          if (event === 'insult') writeTension('他在工作台那边说了句难听的话，你还没消化');
+          else if (event === 'neglect') writeTension('他在工作台那边敷衍了几句，你有点赌气');
+          updateBaseState();
+        }
+        return { favor: clampFavor(state.favor) };
+      }
+
+      if (action === 'memory.pull') {
+        return { items: readEpisodes() };
+      }
+
+      if (action === 'memory.push') {
+        const list = Array.isArray(payload.items) ? payload.items : [];
+        const existing = readEpisodes();
+        // 同一句话同一分钟视为同一条，避免来回同步滚成重复
+        const seen = new Set(existing.map((e) => `${e.text}|${Math.round(e.ts / 60000)}`));
+        let added = 0;
+        for (const item of list) {
+          const ep = normalizeEpisode(item);
+          if (!ep) continue;
+          const key = `${ep.text}|${Math.round(ep.ts / 60000)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          existing.push(ep);
+          added += 1;
+        }
+        if (added) {
+          state.episodes = existing;
+          writeEpisodes(existing);
+        }
+        return { added, total: readEpisodes().length };
+      }
+
+      return { ok: false, message: '未知的同步请求：' + action };
+    });
   }
 
   if (typeof api.onDepart === 'function') {
@@ -6723,7 +7003,7 @@ function applyDepth(depth, options) {
 
   /** 状态行文案：只交代「已生效并记住」，模型名和画框尺寸不再重复（Phase 3.20） */
   const showApplied = () => {
-    showDepthStatus(DEPTHS[next].showReasoning ? '已记住 · 会展示推理过程' : '已记住', 'ok');
+    showDepthStatus(`已换到「${DEPTHS[next].label}」立绘`, 'ok');
   };
 
   /** 界面同步 + 可选持久化（动画路径下等换图之后才调） */
@@ -7069,21 +7349,35 @@ function showKeyStatus(text, kind) {
 function refreshKeyStatus(options = {}) {
   if (!keyStatus) return;
   if (options.light && api && api.secret && typeof api.secret.has === 'function') {
-    if (!api.secret.has()) {
+    if (!api.secret.has(`model:${currentModelId}`)) {
       showKeyStatus('还没填钥匙：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
     } else {
-      showKeyStatus('已保存（设置里可以换一把新的）', 'ok');
+      showKeyStatus('已保存（在模型中心可以换一把新的）', 'ok');
     }
     return;
   }
   const key = readKey();
   if (key) {
     // Phase 3.20：一句话说完「存了什么」+「怎么改」，不再啰嗦「点保存可以换一张」
-    showKeyStatus(`已保存：${maskKey(key)}（输入新 Key 可覆盖）`, 'ok');
+    showKeyStatus(`已保存：${maskKey(key)}（在模型中心可以换一把新的）`, 'ok');
   } else {
     // P0-1：不填也能聊（走离线台词库），所以这里不能说「才能聊天」
     showKeyStatus('还没填钥匙：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
   }
+}
+
+/**
+ * 设置页「模型」卡片：名称 / 缩略图 / Key 状态。
+ * 这里只读 state，不读文件 —— 切换模型后由 applyActiveModel 统一刷新。
+ */
+function updateModelCard() {
+  if (modelCardName) modelCardName.textContent = state.modelName || state.activeModelId || '模型';
+  if (modelCardMeta) modelCardMeta.textContent = characterName() + ' · ' + (state.modelName || state.activeModelId);
+  if (modelCardArt) {
+    const src = modelArtFor(state.depth, FACE_POT);
+    if (src && modelCardArt.getAttribute('src') !== src) modelCardArt.src = src;
+  }
+  refreshKeyStatus({ light: true });
 }
 
 // -----------------------------------------------------------------------------
@@ -7103,6 +7397,7 @@ const PERSONA_EXPORT_KEYS = [
   LAST_SEEN_STORAGE_KEY,
   EPISODE_STORAGE_KEY,
   PROFILE_STORAGE_KEY,
+  TENSION_STORAGE_KEY,
   TODO_STORAGE_KEY,
   DEPTH_STORAGE_KEY,
   SPEECH_STORAGE_KEY,
@@ -7139,7 +7434,7 @@ function buildPersonaPack() {
       kind: PERSONA_PACK_KIND,
       version: PERSONA_PACK_VERSION,
       exportedAt: Date.now(),
-      app: 'Prompt Pet',
+      app: 'Desktop Pet',
       data
     },
     null,
@@ -7194,7 +7489,7 @@ function parsePersonaPack(text) {
   const data = pack.data && typeof pack.data === 'object' ? pack.data : null;
   if (!data) return { ok: false, error: '存档里没有 data 字段' };
   if (pack.kind && pack.kind !== PERSONA_PACK_KIND) {
-    return { ok: false, error: '这不是 Prompt Pet 的人格存档' };
+    return { ok: false, error: '这不是 Desktop Pet 的人格存档' };
   }
 
   const clean = {};
@@ -7406,7 +7701,7 @@ function setPanel(name) {
               ? '猜拳 · 不许赖账'
               : state.panel === 'summary'
                 ? '今天的小结'
-                : '白熊娘';
+                : characterName();
   }
 
   // 待办 / 天气的开合 = 气泡开着且当前页就是它。
@@ -7425,7 +7720,7 @@ function setPanel(name) {
     if (speechSelect) speechSelect.value = state.speechOn ? 'on' : 'off';
     if (clipSelect) clipSelect.value = state.clipRoastOn ? 'on' : 'off';
   } else if (state.panel === 'chat') {
-    setTag(state.sending ? '正在思考…' : TAG_HINT, state.sending ? 'busy' : null);
+    setTag(state.sending ? '正在思考…' : idleTag(), state.sending ? 'busy' : null);
   }
 
   fitSettingsHeight();
@@ -7463,7 +7758,7 @@ function resetWalletView() {
   if (viewChat) viewChat.hidden = false;
   if (viewSettings) viewSettings.hidden = true;
   if (viewWallet) viewWallet.hidden = true;
-  if (bubbleTitle) bubbleTitle.textContent = '白熊娘';
+  if (bubbleTitle) bubbleTitle.textContent = characterName();
 }
 
 // -----------------------------------------------------------------------------
@@ -7562,6 +7857,8 @@ function onClearMemory() {
   writeEpisodes([]);
   state.profile = '你们认识有一阵子了。具体的事她记不清，只记得关系还在。';
   writeProfile(state.profile);
+  // 心结也是记忆的一部分：既然「重新认识」，就别再冷着
+  clearTension();
   state.lastSeenAt = 0;
   state.episodePending = 0;
 
@@ -7711,7 +8008,7 @@ function judgeGame(playerHand, fishHand) {
 /** 比分行文案。一局都没打的时候显示邀请语，而不是「0 胜 0 负 0 平」 */
 function gameScoreText() {
   const g = state.game;
-  if (!g.round) return '出拳吧，本小姐让你先';
+  if (!g.round) return gameInvite();
   const parts = [];
   if (g.wins) parts.push(`${g.wins} 胜`);
   if (g.losses) parts.push(`${g.losses} 负`);
@@ -7792,11 +8089,8 @@ function playRound(playerHand) {
   if (verdict === 'win') applyMoodEvent('lose', { persist: true });
   else if (verdict === 'lose') applyMoodEvent('win', { persist: true });
 
-  const line = GAME_LINES[verdict] || '';
-  if (gameMoves) {
-    gameMoves.textContent =
-      `你出了[${GAME_HAND_LABEL[playerHand]}]，本小姐出了[${GAME_HAND_LABEL[fishHand]}]`;
-  }
+  const line = gameTaunt(verdict);
+  if (gameMoves) gameMoves.textContent = gameMovesText(playerHand, fishHand);
   if (gameLine) gameLine.textContent = line;
 
   renderGameScore();
@@ -7903,7 +8197,7 @@ function resetGameView() {
   if (viewSettings) viewSettings.hidden = true;
   if (viewWallet) viewWallet.hidden = true;
   if (viewGame) viewGame.hidden = true;
-  if (bubbleTitle) bubbleTitle.textContent = '白熊娘';
+  if (bubbleTitle) bubbleTitle.textContent = characterName();
   if (bubbleGear) bubbleGear.hidden = false;
   if (bubbleExpand) bubbleExpand.hidden = false;
   return true;
@@ -8321,12 +8615,15 @@ function maybeTriggerLetter(streak) {
     setPanel('chat');
     if (gameScore) gameScore.textContent = '';
 
-    appendMessage('assistant', '……停。');
+    // 台词按当前角色取：同一个彩蛋，DS / Kimi / GLM 说法不同。
     // ⚠️ 她不知道信里写了什么，只知道「他留了样东西，条件是这个」。
     //    所以台词里不能出现任何对内容的判断（原文里那句「尤其是最后那句」已删）。
+    const egg = letterEggLines() || { seen: [] };
+    appendMessage('assistant', egg.stop || '……停。');
     appendChoice(
       'assistant',
-      '十把。连着十把。行，我今天手滑。\n\n等等——他走之前留过话，说真要是有人能连赢十把，就有样东西得交出去。我一直当他是随口说说。\n\n喏，给你的。我没拆。',
+      egg.give ||
+        '十把。连着十把。行，我今天手滑。\n\n等等——他走之前留过话，说真要是有人能连赢十把，就有样东西得交出去。我一直当他是随口说说。\n\n喏，给你的。我没拆。',
       [
         {
           label: '拆开看',
@@ -8335,7 +8632,7 @@ function maybeTriggerLetter(streak) {
         {
           label: '先放着',
           onClick: () => {
-            appendMessage('assistant', '那先搁着。反正它跑不掉。');
+            appendMessage('assistant', (letterEggLines() || {}).keep || '那先搁着。反正它跑不掉。');
           },
         },
       ]
@@ -8381,10 +8678,14 @@ function handleLetterClosed(payload) {
   if (!state.bubbleOpen) openBubble();
   setPanel('chat');
 
-  appendMessage('assistant', '……看完了？');
   // 同样：她不知道内容。这里不评价信、不暗示任何一句 ——
   // 她只是那个把信递出去的人。
-  appendMessage('assistant', '别看我。里面写了什么，我一点都不知道。他连草稿都没给我看过。');
+  const egg = letterEggLines() || { seen: [] };
+  appendMessage('assistant', (egg.seen && egg.seen[0]) || '……看完了？');
+  appendMessage(
+    'assistant',
+    (egg.seen && egg.seen[1]) || '别看我。里面写了什么，我一点都不知道。他连草稿都没给我看过。'
+  );
 }
 
 /**
@@ -8487,6 +8788,76 @@ function describeNetworkError(err, timeoutMs) {
   return '网络好像不通（连不上 api.deepseek.com），检查一下网络再试？';
 }
 
+// -----------------------------------------------------------------------------
+// 事件输入（2026-11-19）
+//
+// 主人做的事不只有打字：被甩出去、隔了很久才回来。
+// 这些不进输入框，但模型应该知道，才能"当成主人的行为"回应。
+// 不是每个动作都值得一次请求：同一类事件 30 秒内只问一次，
+// 普通点击/抚摸仍然走本地反应（省额度，也不打断表情节奏）。
+// -----------------------------------------------------------------------------
+const EVENT_COOLDOWN_MS = 30 * 1000;
+const eventCooldown = new Map();
+
+function eventCooled(kind) {
+  return Date.now() - (eventCooldown.get(kind) || 0) >= EVENT_COOLDOWN_MS;
+}
+
+/** 事件说明块：明确告诉模型这不是一条文字消息 */
+function eventSystemBlock(kind) {
+  const scene =
+    kind === 'fling'
+      ? '主人把你甩了出去，你刚落地。'
+      : kind === 'absence'
+        ? '主人隔了很久才回来，你终于又见到他。'
+        : '主人刚刚对你做了一个动作。';
+  return [
+    '【这不是一条文字消息，而是主人对你做的事】',
+    scene,
+    '把它当成他的行为来回应：只说一句台词，不要解释系统，也不要问"发生什么了"。',
+    '情绪按优先级来：你记得的事 > 刚刚这个动作 > 参考亲密度。',
+  ].join('\n');
+}
+
+/**
+ * 让模型对一次事件说一句（不弹输入框、不进发送锁）。
+ * 失败 / 没 key / 正在对话 → 静默跳过：事件反应是加菜，不能影响主流程。
+ */
+async function speakEvent(kind, options) {
+  const opts = options || {};
+  if (!eventCooled(kind)) return null;
+  if (state.sending) return null;
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return null;
+
+  eventCooldown.set(kind, Date.now());
+  const pseudo = `（${opts.scene || '主人做了个动作'}）`;
+
+  let result;
+  try {
+    result = await requestModel(pseudo, { event: kind });
+  } catch (err) {
+    return null;
+  }
+  const line = String((result && result.text) || '').trim();
+  if (!result || !result.ok || !line) return null;
+
+  appendMessage('assistant', line);
+  // 台词得让人看得见：气泡没开就轻轻推开，不抢焦点
+  openBubblePassive();
+  speakText(line);
+  const nowTs = Date.now();
+  state.history.push({ role: 'user', content: pseudo, ts: nowTs });
+  state.history.push({ role: 'assistant', content: line, ts: nowTs });
+  if (state.history.length > HISTORY_STORE_LIMIT) {
+    state.history.splice(0, state.history.length - HISTORY_STORE_LIMIT);
+  }
+  writeHistory(state.history);
+  state.lastSeenAt = nowTs;
+  writeLastSeen(nowTs);
+  markActive();
+  return line;
+}
+
 /**
  * 按当前档位拼请求体。**思考深度真正生效的地方就是这里**：
  *   1. model      —— 轻/标准用 chat，极致用 reasoner（真的会推理）
@@ -8495,7 +8866,8 @@ function describeNetworkError(err, timeoutMs) {
  *   4. system 尾注 —— 用自然语言要求「答多细」，和上面的硬参数互补
  * 单独抽成函数是为了能在测试里直接断言请求体，而不是靠肉眼看网络面板。
  */
-function buildPayload(text, depthKey) {
+function buildPayload(text, depthKey, opts) {
+  const isEvent = Boolean(opts && opts.event);
   const cfg = DEPTHS[normalizeDepth(depthKey)] || DEPTHS[DEFAULT_DEPTH];
   // 只带最近 5 轮（10 条）：更早的内容会被截断，避免请求体越长越贵、越慢。
   // state.history 里存的都是「已经成功聊过」的轮次，当前这句在最后单独追加。
@@ -8504,30 +8876,35 @@ function buildPayload(text, depthKey) {
   // Phase 3.32/3.33：system 从「一段人设」扩成「人设 + 此刻 + 关系 + 心情 + 记忆」。
   // 顺序有意为之：越往后越具体、越容易被模型遵守；
   // 详细程度放最后，因为它是本次请求的硬约束，必须压过前面的气质描述。
+  // 人格按模型走：模型条目里写了 persona 就用它，否则沿用现有 SYSTEM_PROMPT。
+  // 三个模型共用同一套行为规则 / 情绪 / 记忆结构（用户要求：同一个底层逻辑）。
+  const personaPrompt = String(state.modelPersona || '').trim() || SYSTEM_PROMPT;
+
   const system = [
-    SYSTEM_PROMPT,
+    personaPrompt,
     BEHAVIOR_RULES,
     favorSystemBlock(state.favor),
+    tensionSystemBlock(),
     moodSystemBlock(currentMood()),
     memorySystemBlock(text),
     sceneSystemBlock(),
+    isEvent ? eventSystemBlock(opts.event) : '',
     `【本次回答的详细程度】${cfg.style}`,
   ]
     .filter(Boolean)
     .join('\n\n');
 
   const payload = {
-    model: cfg.model,
     messages: [
       { role: 'system', content: system },
       ...historyToMessages(recent),
       { role: 'user', content: text },
     ],
+    // model / max_tokens / temperature 由主进程按「当前模型条目」注入：
+    // 三档从 2026-11-17 起只负责立绘，不再带模型参数（用户确认）。
+    // 这里保留 stream:false 只是告诉主进程「一问一答」，主进程也会强制覆盖。
     stream: false,
-    max_tokens: cfg.maxTokens,
   };
-  // reasoner 会拒绝 temperature（400），所以只有非 null 才带上
-  if (typeof cfg.temperature === 'number') payload.temperature = cfg.temperature;
   return payload;
 }
 
@@ -8536,89 +8913,62 @@ function buildPayload(text, depthKey) {
  * 返回值统一成 { ok:true, text } 或 { ok:false, status?, message }，
  * 调用方不需要 try/catch —— 所有异常都在这里被翻译成用户可读的一句话。
  */
-async function requestDeepSeek(key, text) {
-  if (typeof fetch !== 'function') {
-    return { ok: false, message: '这个环境发不了请求（没有 fetch）。' };
+async function requestModel(text, opts) {
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') {
+    return { ok: false, message: '这个环境发不了请求（没有主进程通道）。' };
   }
 
-  // 在发请求的这一刻就把档位钉住：用户中途换档不能让「收回来的回答」
-  // 和「实际用的参数」对不上（例如 reasoner 的结果被当成 chat 的结果展示）。
+  // 发请求这一刻把档位钉住：中途换档不能让「收回来的回答」和「实际参数」对不上
   const depthAtSend = state.depth;
-  const cfg = DEPTHS[normalizeDepth(depthAtSend)] || DEPTHS[DEFAULT_DEPTH];
-  const payload = buildPayload(text, depthAtSend);
-  const timeoutMs = cfg.timeoutMs || REQUEST_TIMEOUT_MS;
+  const payload = buildPayload(text, depthAtSend, opts);
+  const requestId = `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  state.abortRequestId = requestId;
 
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  state.abort = controller;
-  if (controller) {
-    state.timeoutId = setTimeout(() => {
-      try {
-        controller.abort();
-      } catch (err) {
-        /* 已经结束了，忽略 */
-      }
-    }, timeoutMs);
-  }
-
-  let res;
   try {
-    res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify(payload),
-      signal: controller ? controller.signal : undefined,
+    const res = await api.ai.complete({
+      requestId,
+      modelId: state.activeModelId,
+      body: payload,
     });
-  } catch (err) {
-    return { ok: false, message: describeNetworkError(err, timeoutMs) };
-  }
 
-  if (!res || res.ok !== true) {
-    const status = res ? res.status : 0;
-    let detail = '';
-    try {
-      detail = extractApiMessage(await res.text());
-    } catch (err) {
-      detail = '';
+    if (!res || res.ok !== true) {
+      if (res && res.code === 'no-key') {
+        return { ok: false, code: 'no-key', message: '这个模型还没填 API Key。' };
+      }
+      if (res && res.aborted) {
+        return { ok: false, aborted: true, message: '已停止生成。' };
+      }
+      return {
+        ok: false,
+        status: res && res.status,
+        message: (res && (res.message || res.error)) || '请求失败。',
+      };
     }
-    return { ok: false, status, message: describeHttpError(status, detail) };
-  }
 
-  let data;
-  try {
-    data = await res.json();
-  } catch (err) {
-    return { ok: false, message: '返回的内容看不懂（不是合法 JSON），要不再试一次？' };
-  }
+    const content = typeof res.content === 'string' ? res.content.trim() : '';
+    const reasoning = typeof res.reasoning === 'string' ? res.reasoning.trim() : '';
 
-  const message =
-    data && data.choices && data.choices[0] ? data.choices[0].message : null;
-  const content = message ? message.content : '';
-  // only reasoner 才有；chat 模型这里是 undefined
-  const reasoning =
-    message && typeof message.reasoning_content === 'string'
-      ? message.reasoning_content.trim()
-      : '';
-
-  if (typeof content !== 'string' || !content.trim()) {
-    // 推理模型可能出现「想了但正文为空」，这种情况要单独解释，
-    // 否则用户会以为是程序坏了。
-    if (reasoning) {
-      return { ok: false, message: '模型只输出了推理过程、没给出正文，再问一次试试？' };
+    if (!content) {
+      // 推理模型可能出现「想了但正文为空」，单独解释
+      if (reasoning) {
+        return { ok: false, message: '模型只输出了推理过程、没给出正文，再问一次试试？' };
+      }
+      return { ok: false, message: '模型这次没给出内容，再问一次试试？' };
     }
-    return { ok: false, message: '模型这次没给出内容，再问一次试试？' };
-  }
 
-  return {
-    ok: true,
-    text: content.trim(),
-    reasoning,
-    model: cfg.model,
-    depth: depthAtSend,
-    usage: (data && data.usage) || null,
-  };
+    return {
+      ok: true,
+      text: content,
+      reasoning,
+      model: res.model,
+      depth: depthAtSend,
+      usage: res.usage || null,
+    };
+  } catch (err) {
+    return { ok: false, message: `出了点意外=（ ${err && err.message ? err.message : ''}` };
+  } finally {
+    if (state.abortRequestId === requestId) state.abortRequestId = '';
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -8639,45 +8989,21 @@ function formatBalance(amount, currency) {
  * 所有异常都翻译成 reason，调用方只负责挑文案 —— 和 requestDeepSeek 的约定一致。
  */
 async function fetchBalance() {
-  const key = readKey();
-  if (!key) return { ok: false, reason: 'no-key' };
-  if (typeof fetch !== 'function') return { ok: false, reason: 'error' };
-
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  const timeoutId = controller
-    ? setTimeout(() => {
-        try {
-          controller.abort();
-        } catch (err) {
-          /* 已经结束了，忽略 */
-        }
-      }, BALANCE_TIMEOUT_MS)
-    : null;
-
-  try {
-    const res = await fetch(BALANCE_URL, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${key}` },
-      signal: controller ? controller.signal : undefined,
-    });
-
-    if (!res || res.ok !== true) return { ok: false, reason: 'error' };
-
-    const data = await res.json();
-    // DeepSeek 的返回是 { is_available, balance_infos:[{currency,total_balance,...}] }
-    // 新版也可能给顶层字段，这里两种都兼容，别因为接口小改就整块报错。
-    const info = data && Array.isArray(data.balance_infos) ? data.balance_infos[0] : null;
-    const amount = info && info.total_balance != null ? info.total_balance : data && data.total_balance;
-    const currency =
-      (info && info.currency) || (data && data.currency) || '';
-
-    if (amount == null || amount === '') return { ok: false, reason: 'error' };
-    return { ok: true, amount: String(amount), currency: String(currency) };
-  } catch (err) {
+  if (!api || !api.ai || typeof api.ai.balance !== 'function') {
     return { ok: false, reason: 'error' };
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
   }
+
+  // 余额由主进程按「当前模型」查：不同供应商字段不一样，解析也在那边。
+  const res = await api.ai.balance(state.activeModelId);
+  if (!res) return { ok: false, reason: 'error' };
+  if (res.ok === true) {
+    return { ok: true, amount: String(res.amount), currency: String(res.currency || '') };
+  }
+  if (res.reason === 'no-key') return { ok: false, reason: 'no-key' };
+  if (res.reason === 'unsupported') {
+    return { ok: false, reason: 'unsupported', message: res.error || '该供应商没有余额接口' };
+  }
+  return { ok: false, reason: 'error', message: res.error || '' };
 }
 
 /** 把钱包视图切出来并写入文案；loading → 结果 会改变高度，所以每次都重新摆 */
@@ -8726,7 +9052,15 @@ async function refreshBalance() {
     return;
   }
 
-  showWalletMessage(result.reason === 'no-key' ? BALANCE_NO_KEY_TEXT : BALANCE_ERROR_TEXT);
+  if (result.reason === 'no-key') {
+    showWalletMessage(BALANCE_NO_KEY_TEXT);
+    return;
+  }
+  if (result.reason === 'unsupported') {
+    showWalletMessage(BALANCE_UNSUPPORTED_TEXT);
+    return;
+  }
+  showWalletMessage(BALANCE_ERROR_TEXT);
 }
 
 // =============================================================================
@@ -9483,13 +9817,13 @@ async function runLocalTrash(rawPath, quoted) {
     setTag('正在找同名的文件…', 'busy');
     const hits = await findSameNameEverywhere(name);
     if (hits.length) {
-      setTag(TAG_HINT);
+      setTag(idleTag());
       localWarn(describeFoundHits(name, hits));
       return;
     }
     const retried = await retryIntentWithAi({ kind: 'trash', raw: rawPath });
     if (retried) return;
-    setTag(TAG_HINT);
+    setTag(idleTag());
     localWarn(`（皱眉） 找不到 ${resolved.path}，名字或位置对吗？`);
     return;
   }
@@ -9550,29 +9884,13 @@ async function runLocalCreate(rawPath, kind, quoted) {
  * 任何异常（断网、超时、返回不是 JSON、限流）都返回 null，
  * 调用方静默回退到正常聊天，绝不因为兜底失败而打断用户。
  */
-async function requestIntentSlots(key, text) {
-  if (!key || typeof fetch !== 'function') return null;
-
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  const timeoutId = controller
-    ? setTimeout(() => {
-        try {
-          controller.abort();
-        } catch (err) {
-          /* 已经结束了，忽略 */
-        }
-      }, INTENT_TIMEOUT_MS)
-    : null;
+async function requestIntentSlots(text) {
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return null;
 
   try {
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: CHAT_MODEL,
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
         messages: [
           { role: 'system', content: INTENT_SYSTEM_PROMPT },
           { role: 'user', content: String(text == null ? '' : text) },
@@ -9580,21 +9898,14 @@ async function requestIntentSlots(key, text) {
         stream: false,
         temperature: 0,
         max_tokens: 220,
-      }),
-      signal: controller ? controller.signal : undefined,
+      },
     });
 
     if (!res || res.ok !== true) return null;
-
-    const data = await res.json().catch(() => null);
-    const message =
-      data && data.choices && data.choices[0] ? data.choices[0].message : null;
-    const content = message && typeof message.content === 'string' ? message.content : '';
+    const content = typeof res.content === 'string' ? res.content : '';
     return extractJsonObject(content);
   } catch (err) {
     return null;
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -9624,11 +9935,11 @@ async function retryIntentWithAi(failedIntent) {
   setTag('正在重新理解你的指令…', 'busy');
   setThinking(true);
   try {
-    const slots = await requestIntentSlots(key, text);
+    const slots = await requestIntentSlots(text);
     const intent = intentFromSlots(slots);
     if (!intent || sameIntentShape(intent, failedIntent)) return false;
     await runLocalIntent(intent);
-    setTag(TAG_HINT);
+    setTag(idleTag());
     return true;
   } catch (err) {
     console.warn('[PromptPet] AI 重解析失败：', err);
@@ -9703,13 +10014,13 @@ async function runLocalMove(oldRaw, newRaw, quoted, targetIsDirPhrase) {
     setTag('正在找同名的文件…', 'busy');
     const hits = await findSameNameEverywhere(name);
     if (hits.length) {
-      setTag(TAG_HINT);
+      setTag(idleTag());
       localWarn(describeFoundHits(name, hits));
       return;
     }
     const retried = await retryIntentWithAi({ kind: 'move', oldRaw, newRaw });
     if (retried) return;
-    setTag(TAG_HINT);
+    setTag(idleTag());
     localWarn(`（皱眉） 找不到 ${from.path}，名字或位置对吗？`);
     return;
   }
@@ -9935,7 +10246,7 @@ async function onSend() {
         appendMessage('assistant', reminder.reply || '记下了。');
         if (readSpeechOn()) speakText(plainForSpeech(reminder.reply));
         releaseSendLock();
-        setTag(TAG_HINT);
+        setTag(idleTag());
         return;
       }
     } catch (err) {
@@ -9954,13 +10265,24 @@ async function onSend() {
     try {
       await runLocalIntent(localIntent);
       releaseSendLock();
-      setTag(TAG_HINT);
+      setTag(idleTag());
     } catch (err) {
       releaseSendLock();
       console.warn('[PromptPet] 本地指令执行失败：', err);
       localWarn('（皱眉） 出错了，是不是你路径写错了？', err && err.message);
-      setTag(TAG_HINT);
+      setTag(idleTag());
     }
+    return;
+  }
+
+  // 彩蛋：短句里提到角色专属词，直接给专属反应。
+  // 放在本地指令之后、检查 Key 之前 —— 打开计算器不该被彩蛋截胡。
+  const egg = matchModelEgg(text);
+  if (egg) {
+    appendMessage('assistant', egg.text);
+    finishOfflineTurn(text, egg.text);
+    releaseSendLock();
+    setTag(idleTag());
     return;
   }
 
@@ -9994,11 +10316,11 @@ async function onSend() {
     if (aiIntent) {
       try {
         await runLocalIntent(aiIntent);
-        setTag(TAG_HINT);
+        setTag(idleTag());
       } catch (err) {
         console.warn('[PromptPet] AI 兜底指令执行失败：', err);
         localWarn('（皱眉） 出错了，是不是你路径写错了？', err && err.message);
-        setTag(TAG_HINT);
+        setTag(idleTag());
       } finally {
         setThinking(false);
         releaseSendLock();
@@ -10024,9 +10346,9 @@ async function onSend() {
 
   let result;
   try {
-    result = await requestDeepSeek(key, text);
+    result = await requestModel(text);
   } catch (err) {
-    // 理论上不会走到这里（requestDeepSeek 自己吞了异常），但兜一层更稳妥
+    // 理论上不会走到这里（requestModel 自己吞了异常），但兜一层更稳妥
     result = { ok: false, message: `出了点意外=（ ${err && err.message ? err.message : ''}` };
   } finally {
     // 无论成功、失败、超时，都必须把「思考中」收回来 ——
@@ -10067,23 +10389,33 @@ async function onSend() {
     noteMemoryProgress();
     updateMemoryStatus();
 
-    setTag(TAG_HINT);
+    setTag(idleTag());
     return;
   }
 
   // P0-1：请求失败也降级，而不是留一屏红字。
   //   401 / 403 是她真的拿错了钥匙 —— 这必须让人知道，所以先给红字再给台词；
+  //   402（余额）/ 404（地址或模型名）是用户能动手修的配置问题，也给红字；
   //   断网 / 超时 / 5xx 则是「现在不方便」，只留一句本地台词 + 状态栏说明。
+  //
+  // 2026-11-26：主进程早就把原因翻译成人话了（ai-gateway 的 describeHttpError /
+  //   describeNetworkError），这里以前一律改写成「网络没通」，于是欠费、限流、
+  //   模型名写错都被当成断网。现在直接展示 result.message。
   const keyBroken = result.status === 401 || result.status === 403;
+  const detail = result.message ? String(result.message).trim() : '';
+  const actionable = result.status === 402 || result.status === 404;
   if (keyBroken) appendMessage('error', BAD_KEY_MESSAGE);
+  else if (actionable && detail) appendMessage('error', detail);
 
   // 好感/情绪在这条路上已经结算过了（发请求之前），这里只补台词
   runOfflineReply(text, { settle: false });
 
-  setTag(
-    keyBroken ? 'API key 有问题，点齿轮检查一下' : '本地模式 · 网络没通，先用台词陪你',
-    keyBroken ? 'error' : 'empty'
-  );
+  const failureTag = result.aborted
+    ? '已停止生成'
+    : keyBroken
+      ? 'API Key 无效 · 点齿轮检查'
+      : detail || '请求没成功，先用台词陪你';
+  setTag(failureTag, keyBroken || actionable ? 'error' : 'empty');
 }
 
 // -----------------------------------------------------------------------------
@@ -10214,6 +10546,15 @@ function bindPhase3Events() {
 
   if (keyClear) {
     keyClear.addEventListener('click', () => onClearKey());
+  }
+
+  // 2026-11-17：模型中心（独立窗口），设置页只留一个入口
+  if (modelOpen) {
+    modelOpen.addEventListener('click', async () => {
+      if (!api || !api.models || typeof api.models.openCenter !== 'function') return;
+      const res = await api.models.openCenter();
+      if (res && res.ok === false) setTag('模型窗口打不开：' + (res.error || '未知原因'), 'error');
+    });
   }
 
   // P0-4：导出 / 导入人格（换台机器时用）
@@ -10371,9 +10712,8 @@ async function handleRecommendRequest(msg) {
     }
   };
 
-  const key = readKey();
-  if (!key) {
-    return reply({ ok: false, message: '还没填 API 密钥，先看下面的本地推荐' });
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') {
+    return reply({ ok: false, message: '请求通道不可用，先看下面的本地推荐' });
   }
 
   const options = Array.isArray(data.options) ? data.options.slice(0, 24) : [];
@@ -10393,28 +10733,26 @@ async function handleRecommendRequest(msg) {
     '从候选里挑 3 个最适合现在的，按优先级排序。只输出：{"picks":[{"id":"候选id","why":"不超过20个汉字"}]}';
 
   try {
-    const res = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-      body: JSON.stringify({
-        model: CHAT_MODEL,
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
         temperature: 0.2,
         max_tokens: 300,
         messages: [
           { role: 'system', content: RECO_SYSTEM_PROMPT },
           { role: 'user', content: userPrompt },
         ],
-      }),
+      },
     });
 
-    if (!res.ok) {
-      return reply({ ok: false, message: '模型返回 ' + res.status + '，先看本地推荐' });
+    if (!res || !res.ok) {
+      return reply({
+        ok: false,
+        message: (res && (res.message || res.error)) || '模型调用失败，先看本地推荐',
+      });
     }
 
-    const json = await res.json();
-    const text =
-      (json && json.choices && json.choices[0] && json.choices[0].message &&
-        json.choices[0].message.content) || '';
+    const text = typeof res.content === 'string' ? res.content : '';
     const picks = parseRecoPicks(text, options);
     if (!picks.length) return reply({ ok: false, message: '模型没按格式回答，先看本地推荐' });
     return reply({ ok: true, picks });
@@ -10426,6 +10764,179 @@ async function handleRecommendRequest(msg) {
 if (api && typeof api.onRecommend === 'function') {
   api.onRecommend((msg) => {
     handleRecommendRequest(msg);
+  });
+}
+
+// -----------------------------------------------------------------------------
+// 模型切换（2026-11-17）
+//
+// 主进程切完 activeId 会广播 pet-models:changed；这里把渲染层内存状态整个换到
+// 新模型：历史、好感、情绪、情节、画像、待办、立绘。
+// 顺序不能反：先切命名空间，再读数据，否则读到的是上一个模型的东西。
+// -----------------------------------------------------------------------------
+async function applyActiveModel(model) {
+  if (!model || !model.id) return false;
+
+  if (model.id === state.activeModelId && state.modelArt) {
+    // 同一个模型（例如只换了立绘）：只刷新图和 Key 状态，不动记忆
+    state.modelArt = model.artResolved || state.modelArt;
+    state.modelTemplate = model.artTemplate || state.modelTemplate;
+    state.modelName = model.name || state.modelName;
+    state.modelPersona = model.personaResolved || model.persona || '';
+    state.modelReasoning = model.reasoning === true;
+    state.modelOffline = model.offline && typeof model.offline === 'object' ? model.offline : [];
+    state.modelGame = model.game || null;
+    state.hasModelKey = Boolean(model.hasKey);
+    try {
+      updateBaseState();
+    } catch (err) {
+      /* 立绘刷新失败不影响数据 */
+    }
+    try {
+      updateModelCard();
+    } catch (err) {
+      /* 设置页没打开 */
+    }
+    // 补完 Key 之后状态栏还挂着「未配 Key · 现在是离线台词」会很误导。
+    // 只在没发请求时改，别把「正在思考…」覆盖掉。
+    if (!state.sending) {
+      try {
+        setTag(idleTag());
+      } catch (err) {
+        /* 气泡还没建好 */
+      }
+    }
+    return true;
+  }
+
+  // 1) 先停掉上一个模型的请求
+  if (state.abortRequestId && api && api.ai && typeof api.ai.abort === 'function') {
+    try {
+      api.ai.abort(state.abortRequestId);
+    } catch (err) {
+      /* 请求可能已经结束 */
+    }
+  }
+
+  // 2) 切命名空间：preload 之后所有 store 读写都落到新模型
+  currentModelId = model.id;
+  state.activeModelId = model.id;
+  state.modelName = model.name || model.id;
+  state.hasModelKey = Boolean(model.hasKey);
+  state.modelArt = model.artResolved || null;
+  state.modelTemplate = model.artTemplate || state.modelTemplate;
+  state.modelPersona = model.personaResolved || model.persona || '';
+  state.modelReasoning = model.reasoning === true;
+  state.modelOffline = model.offline && typeof model.offline === 'object' ? model.offline : [];
+  state.modelGame = model.game || null;
+  // 标题与输入提示跟模型走：气泡开着切模型时立刻变，不留旧名字。
+  // 只在聊天页改标题；设置 / 待办页的标题由 setPanel 管，别覆盖成角色名。
+  try {
+    if (bubbleTitle && state.panel === 'chat') bubbleTitle.textContent = characterName();
+    setTag(state.sending ? '正在思考…' : idleTag(), state.sending ? 'busy' : null);
+  } catch (err) {
+    /* 气泡可能还没建好 */
+  }
+
+  if (api && api.stateStore && typeof api.stateStore.setActiveModel === 'function') {
+    api.stateStore.setActiveModel(model.id);
+  }
+
+  // 3) 重新读这个模型自己的记忆
+  state.history = readHistory();
+  state.favor = readFavor();
+  const mood = readMoodRaw();
+  state.mood = { v: mood.v, a: mood.a };
+  state.moodAt = mood.at || Date.now();
+  state.lastSeenAt = readLastSeen();
+  state.episodes = readEpisodes();
+  state.profile = readProfile();
+  state.todos = readTodos();
+  state.episodePending = 0;
+  state.sending = false;
+
+  // 4) 立绘与界面
+  state.face = FACE_POT;
+  state.faceSrc = '';
+  state.sleeping = false;
+  try {
+    updateBaseState();
+  } catch (err) {
+    /* 立绘刷新失败不影响数据 */
+  }
+  try {
+    updateMemoryStatus();
+  } catch (err) {
+    /* 列表不在当前视图 */
+  }
+  try {
+    renderMemoryPanel();
+  } catch (err) {
+    /* 面板没打开 */
+  }
+  try {
+    renderTodos();
+  } catch (err) {
+    /* 待办页没打开 */
+  }
+
+  // 聊天记录是 DOM，不是从 state.history 自动画的：切模型后必须重放，
+  // 否则会看到上一个模型的对话（数据已经隔离，界面还没换）。
+  if (bubbleLog) {
+    bubbleLog.textContent = '';
+    const recent = state.history.slice(-20);
+    for (const entry of recent) {
+      if (!entry || !entry.content) continue;
+      if (entry.role === 'user') appendMessage('user', entry.content);
+      else if (entry.role === 'assistant') appendMessage('assistant', entry.content);
+    }
+    relayoutBubble();
+  }
+
+  updateModelCard();
+
+  // 牌局正开着：比分行的邀请语也要换成新角色的说法
+  if (state.game && state.game.active) {
+    try {
+      renderGameScore();
+    } catch (err) {
+      /* 牌桌没打开 */
+    }
+  }
+
+  setTag(`已切换到 ${characterName()}`, 'ok');
+  // 两秒半后回到常态提示：没配 Key 的话会变成「现在是离线台词」，
+  // 这比一直挂着「已切换」有用
+  setTimeout(() => {
+    if (!state.sending) setTag(idleTag());
+  }, 2500);
+  return true;
+}
+
+// 保存模型和写 Key 是两次广播（新建模型必须先有 id 才能挂 Key）。
+// 两次 get 的返回顺序不保证，用序号丢弃过期结果，避免「先到的 true 被后到的 false 盖掉」。
+let modelSyncSeq = 0;
+
+if (api && api.models && typeof api.models.onChanged === 'function') {
+  api.models.onChanged(async (payload) => {
+    if (!payload) return;
+    const activeId = payload.activeId || state.activeModelId;
+    if (!activeId) return;
+    // 三种情况要刷新：
+    //   ① 切到了另一个模型（activeId 变了）；
+    //   ② 刚保存的就是当前模型（savedId === activeId）—— 补 Key、换立绘、改人格；
+    //   ③ 当前模型没变、但主进程没给 savedId（旧版广播），保守刷新一次。
+    const switched = activeId !== state.activeModelId;
+    const savedActive = payload.savedId && payload.savedId === activeId;
+    if (!switched && !savedActive) return;
+    const seq = ++modelSyncSeq;
+    try {
+      const res = await api.models.get(activeId);
+      if (seq !== modelSyncSeq) return; // 已经有更新的广播，别拿旧值覆盖
+      if (res && res.ok) await applyActiveModel(res.model);
+    } catch (err) {
+      console.warn('[PromptPet] 同步模型变更失败：', err);
+    }
   });
 }
 

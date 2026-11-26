@@ -131,3 +131,16 @@ window.addEventListener(
   },
   { once: false }
 );
+
+// ---- 映射器状态转发 ----
+// dsh-map.js 跑在页面主世界，只能 window.postMessage 出来；
+// preload 在隔离世界，但共享同一个 window 的 message 通道。
+window.addEventListener('message', (event) => {
+  const data = event && event.data;
+  if (!data || data.__petMap !== true || !data.state) return;
+  try {
+    ipcRenderer.send('hall:dsh-map', data.state);
+  } catch {
+    /* 页面正在卸载 */
+  }
+});

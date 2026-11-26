@@ -156,8 +156,85 @@ async function inspect(dir, { sessionRoot } = {}) {
   return out;
 }
 
+/**
+ * 把一个文件夹登记成 DSH 工作区（= DSH 侧栏的「添加工作区」）。
+ *
+ * 直接改 ~/.dsh/storages/workspace.json：DSH 侧栏和工作台会话列表都读这一份，
+ * 写进去之后工作台立刻能看到新分组；DSH 侧栏要它自己重读才会出现。
+ * 已登记过的路径不重复添加，直接返回原来的 id。
+ *
+ * 返回：{ ok:true, id, title, existed } 或 { ok:false, message }。
+ */
+function add(file, dir, options = {}) {
+  const raw = String(dir || '').trim();
+  if (!raw) return { ok: false, message: '没有选择文件夹' };
+  let st = null;
+  try {
+    st = fs.statSync(raw);
+  } catch {
+    return { ok: false, message: '这个文件夹不存在或没有权限' };
+  }
+  if (!st.isDirectory()) return { ok: false, message: '选中的不是文件夹' };
+
+  const target = path.resolve(raw);
+  let data = null;
+  try {
+    data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    data = null;
+  }
+  if (!data || typeof data !== 'object') {
+    data = {
+      unit: { name: 'workspace', version: 2 },
+      global: { initialized: true, workspaceIds: [], archivedSessionIds: [] },
+      tables: { workspaces: {} },
+    };
+  }
+  if (!data.tables || typeof data.tables !== 'object') data.tables = {};
+  if (!data.tables.workspaces || typeof data.tables.workspaces !== 'object') {
+    data.tables.workspaces = {};
+  }
+  if (!data.global || typeof data.global !== 'object') data.global = {};
+  if (!Array.isArray(data.global.workspaceIds)) data.global.workspaceIds = [];
+  if (!Array.isArray(data.global.archivedSessionIds)) data.global.archivedSessionIds = [];
+
+  const table = data.tables.workspaces;
+  for (const [id, item] of Object.entries(table)) {
+    if (item && typeof item.path === 'string' && path.resolve(item.path) === target) {
+      return { ok: true, id, title: item.title || path.basename(target), existed: true };
+    }
+  }
+
+  const id = options.id || require('node:crypto').randomUUID();
+  const title = path.basename(target) || target;
+  table[id] = {
+    path: target,
+    title,
+    sessionIds: [],
+    createdAt: new Date().toISOString(),
+  };
+  if (!data.global.workspaceIds.includes(id)) data.global.workspaceIds.push(id);
+
+  // 先写临时文件再 rename：中途崩了也不会留下半截 JSON
+  const tmp = file + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* 清不掉临时文件也不影响主流程 */
+    }
+    return { ok: false, message: '写入失败：' + (err && err.message) };
+  }
+  return { ok: true, id, title, existed: false };
+}
+
 module.exports = {
   parseTable,
+  add,
   readTable,
   list,
   encodeSegment,

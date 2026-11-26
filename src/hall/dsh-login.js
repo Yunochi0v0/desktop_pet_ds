@@ -80,6 +80,24 @@ function describeHttpError(status, raw) {
   return detail ? `平台返回 HTTP ${status}（${detail}）` : `平台返回 HTTP ${status}`;
 }
 
+/**
+ * 把登录过程中的底层错误翻译成用户能处理的话。
+ *
+ * Windows 上最常见的两类：公司代理/防火墙让 fetch 直接 `fetch failed`，
+ * 或系统时间偏差导致 TLS 握手失败。原样抛出去用户只会看到
+ * 「登录失败」，然后退回填 DSH 地址。
+ */
+function explainLoginError(message) {
+  const raw = String(message || '').trim() || '登录失败';
+  if (/fetch failed|network|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ECONNRESET/i.test(raw)) {
+    return '连不上 platform.deepseek.com（网络/代理/防火墙）。可点「复制登录链接」到浏览器里手动完成，或检查代理设置后重试。';
+  }
+  if (/certificate|CERT_|self.signed|unable to verify/i.test(raw)) {
+    return '平台证书校验失败（常见于公司代理或系统时间不准）。请校准系统时间，或换一个网络后重试。';
+  }
+  return raw;
+}
+
 let running = null;
 
 function base64url(buffer) {
@@ -92,15 +110,23 @@ function createPkce() {
   return { verifier, challenge };
 }
 
+function escapeHtml(text) {
+  return String(text == null ? '' : text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function resultPage(ok, title, message) {
   const mark = ok ? '✓' : '!';
   const color = ok ? '#5eead4' : '#fca5a5';
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${title}</title>
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b111b;color:#e8edf5;font:15px/1.65 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif">
 <div style="text-align:center;max-width:360px;padding:36px">
 <div style="font-size:32px;margin-bottom:14px;color:${color}">${mark}</div>
-<p style="margin:0 0 8px;font-weight:600;letter-spacing:.2px">${title}</p>
-<p style="margin:0;font-size:13px;color:#8fa3bd">${message}</p>
+<p style="margin:0 0 8px;font-weight:600;letter-spacing:.2px">${escapeHtml(title)}</p>
+<p style="margin:0;font-size:13px;color:#8fa3bd">${escapeHtml(message)}</p>
 </div></body></html>`;
 }
 
@@ -174,6 +200,23 @@ async function authorize({ deviceId, locale = 'zh_CN', loginSource = 'web', open
     }, { once: true });
   });
 
+  // 回调页要等 token 换完才有资格说「成功」。
+  // 旧实现在 resolve(code) 之前就 return 了成功页，exchange 失败时浏览器照样显示
+  // 「登录成功」—— 用户看到的就是「说成功了，但根本没连上」。
+  let pendingResponse = null;
+  let pageClosed = false;
+  const closePage = (ok, title, message) => {
+    if (pageClosed || !pendingResponse) return;
+    pageClosed = true;
+    try {
+      pendingResponse.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' })
+        .end(resultPage(ok, title, message));
+    } catch {
+      /* 页面已经被用户关掉 */
+    }
+    pendingResponse = null;
+  };
+
   try {
     const redirectUri = `http://127.0.0.1:${port}${CALLBACK_PATH}`;
 
@@ -207,8 +250,8 @@ async function authorize({ deviceId, locale = 'zh_CN', loginSource = 'web', open
           return;
         }
 
-        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-          .end(resultPage(true, '登录成功', '可以关闭这个页面了，桌宠会自动继续。'));
+        // 先只把 code 交出去，页面挂着等 exchange 的结果
+        pendingResponse = response;
         resolve(code);
       });
     });
@@ -228,7 +271,21 @@ async function authorize({ deviceId, locale = 'zh_CN', loginSource = 'web', open
     if (!authorizeUrl) throw new Error('平台没有返回授权地址');
 
     notify({ phase: 'waiting', authorizeUrl, expiresIn: init.expires_in });
-    if (typeof openExternal === 'function') await openExternal(authorizeUrl);
+    // Windows 上 shell.openExternal 偶尔会被安全软件拦掉。
+    // 拦掉了**不要中断登录**：链接已经在上一行推给界面了，
+    // 用户可以点「复制登录链接」自己粘到浏览器里继续。
+    // 以前这里直接 throw，用户就只剩「填 DSH 地址」一条路（11-21 的 Windows 反馈）。
+    if (typeof openExternal === 'function') {
+      try {
+        await openExternal(authorizeUrl);
+      } catch (err) {
+        // 完整地址可能很长，日志里留一份（state 打码）
+        console.error('[登录] 自动打开浏览器失败：'
+          + authorizeUrl.replace(/state=[^&]+/, 'state=***')
+          + ' — ' + ((err && err.message) || '系统拒绝'));
+        notify({ phase: 'waiting', authorizeUrl, expiresIn: init.expires_in, browserFailed: true });
+      }
+    }
 
     const code = await Promise.race([codeReady, aborted]);
 
@@ -246,7 +303,12 @@ async function authorize({ deviceId, locale = 'zh_CN', loginSource = 'web', open
     if (!exchanged || !exchanged.token) throw new Error('平台没有返回账号令牌');
 
     notify({ phase: 'done' });
+    closePage(true, '登录成功', '可以关闭这个页面了，桌宠会自动继续。');
     return { token: exchanged.token, issuer: PLATFORM_ORIGIN, deviceId: id };
+  } catch (err) {
+    // 走到这里说明 token 没换成：页面必须说失败，不能继续挂着「成功」
+    closePage(false, '登录没有完成', (err && err.message) || '请回到桌宠重试');
+    throw err;
   } finally {
     clearTimeout(timer);
     running = null;
@@ -267,5 +329,6 @@ module.exports = {
   cancel,
   clientHeaders,
   describeHttpError,
+  explainLoginError,
   PLATFORM_ORIGIN,
 };

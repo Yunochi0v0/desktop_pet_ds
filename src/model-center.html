@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: petart: file:; connect-src 'self';"
+    />
+    <title>模型</title>
+    <link rel="stylesheet" href="model-center.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="top-title">
+        <h1>模型</h1>
+        <p class="top-sub">每个模型有自己的人格、情感与记忆</p>
+      </div>
+      <div class="top-active">
+        <span class="top-active-label">当前</span>
+        <span id="active-name" class="top-active-name">—</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- ============ 左栏：切换模型 ============ -->
+      <aside class="card switch-card">
+        <div class="card-head">
+          <h2>切换模型</h2>
+          <button id="btn-new" class="btn btn-ghost btn-sm" type="button">+ 新模型</button>
+        </div>
+
+        <ul id="model-list" class="model-list" role="listbox" aria-label="模型列表"></ul>
+
+        <div class="persona-box">
+          <div class="persona-head">
+            <h3>人格存档</h3>
+            <span class="muted">只影响当前模型</span>
+          </div>
+          <p class="hint">
+            导出/导入的是「这个模型记得的事」：聊天、好感、情绪、画像、待办。不含 Key 和立绘。
+          </p>
+          <div class="row-buttons">
+            <button id="btn-export" class="btn btn-ghost" type="button">导出人格</button>
+            <button id="btn-import" class="btn btn-ghost" type="button">导入人格</button>
+          </div>
+          <p id="persona-status" class="status"></p>
+        </div>
+      </aside>
+
+      <!-- ============ 右栏：加入 / 编辑模型 ============ -->
+      <section class="card form-card">
+        <div class="card-head">
+          <h2 id="form-title">加入新模型</h2>
+          <span id="form-mode" class="pill">新模型</span>
+        </div>
+
+        <form id="model-form" class="form" autocomplete="off">
+          <div class="grid">
+            <label class="field">
+              <span>名称</span>
+              <input id="f-name" type="text" placeholder="例如：我的本地模型" maxlength="40" />
+            </label>
+
+            <label class="field">
+              <span>供应商</span>
+              <select id="f-provider">
+                <option value="deepseek">DeepSeek</option>
+                <option value="moonshot">Moonshot（Kimi）</option>
+                <option value="zhipu">智谱（GLM）</option>
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>模型 ID</span>
+              <input id="f-model" type="text" placeholder="官方模型名，例如 deepseek-chat" />
+            </label>
+
+            <label class="field">
+              <span>Base URL</span>
+              <input id="f-baseurl" type="text" placeholder="https://api.example.com/v1" />
+            </label>
+
+            <label class="field field-wide">
+              <span>API Key</span>
+              <div class="key-row">
+                <input id="f-key" type="password" placeholder="sk-..." autocomplete="off" />
+                <button id="btn-key-clear" class="btn btn-ghost btn-sm" type="button">清除</button>
+              </div>
+              <small id="key-hint" class="hint">Key 只存在本机加密文件里，不会写进 models.json。</small>
+            </label>
+
+            <label class="field">
+              <span>最大输出 token</span>
+              <input id="f-maxtokens" type="number" min="1" max="200000" step="1" value="1600" />
+            </label>
+
+            <label class="field">
+              <span>温度（可选）</span>
+              <input id="f-temperature" type="number" min="0" max="2" step="0.05" placeholder="留空用默认" />
+            </label>
+
+            <label class="field field-wide">
+              <span>人格（可选）</span>
+              <textarea
+                id="f-persona"
+                class="persona-input"
+                rows="4"
+                maxlength="8000"
+                placeholder="留空则沿用桌宠当前人格。写在这里的内容只属于这个模型。"
+              ></textarea>
+              <small class="hint" id="persona-hint">
+                工作台「从模型导入人格」会优先用这段文本。
+              </small>
+            </label>
+
+            <label class="field field-wide">
+              <span>余额接口地址（可选）</span>
+              <input id="f-balanceurl" type="text" placeholder="留空则显示「该供应商不支持余额查询」" />
+            </label>
+
+            <label class="field">
+              <span>形象模板</span>
+              <select id="f-arttemplate">
+                <option value="ds">DS 预设</option>
+                <option value="kimi">Kimi 预设</option>
+                <option value="glm">GLM 预设</option>
+                <option value="custom">自定义立绘</option>
+              </select>
+            </label>
+
+            <div class="field field-check">
+              <span>推理模型</span>
+              <label class="check-row">
+                <input id="f-reasoning" type="checkbox" />
+                <span>显示推理过程</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 立绘区 -->
+          <div class="art-section">
+            <div class="art-head">
+              <h3>立绘</h3>
+              <p id="art-note" class="hint">
+                自定义形象必须提供：轻量-待机、标准-待机、极致-待机。其余状态可留空，会用同档待机代替。
+              </p>
+            </div>
+            <div id="art-tier-tabs" class="tier-tabs" role="tablist"></div>
+            <div id="art-grid" class="art-grid"></div>
+            <p id="art-status" class="status"></p>
+          </div>
+
+          <div class="form-actions">
+            <button id="btn-reset" class="btn btn-ghost" type="button">清空</button>
+            <button id="btn-save" class="btn btn-primary" type="submit">创建模型</button>
+          </div>
+          <p id="form-status" class="status"></p>
+        </form>
+      </section>
+    </main>
+
+    <script src="model-center.js"></script>
+  </body>
+</html>

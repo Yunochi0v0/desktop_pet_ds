@@ -225,8 +225,10 @@ body.dragging #pet {
   transform: scale(1.1);
   transform-origin: 50% 55%;
   /* 用 drop-shadow 而不是 box-shadow：box-shadow 会画出一个方形影子，
-     而 drop-shadow 会沿着立绘的 alpha 轮廓走，透明背景才不会露馅 */
-  filter: drop-shadow(0 5px 10px rgba(20, 30, 70, 0.42));
+     而 drop-shadow 会沿着立绘的 alpha 轮廓走，透明背景才不会露馅。
+     颜色必须是中性近黑：原来用的 rgba(20,30,70) 是深蓝紫，贴在立绘轮廓外
+     会在深色桌面上显出一圈紫，和素材里残留的紫边叠在一起（用户 11-19 报过）。 */
+  filter: drop-shadow(0 5px 10px rgba(12, 14, 20, 0.40));
   transition: filter 0.25s ease;
   -webkit-user-drag: none;
   user-select: none;
@@ -2568,6 +2570,45 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   white-space: nowrap;
 }
 
+/* 模型卡片：左边缩略图，右边名称 + Key 状态。
+   气泡只有 300px 宽，所以缩略图压到 44px，名称单行省略。 */
+.settings-model-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 2px;
+  min-width: 0;
+}
+
+.settings-model-art {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  object-fit: contain;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.settings-model-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.settings-model-name {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-model-info .key-status {
+  margin: 2px 0 0;
+  display: block;
+}
+
 .settings-card-dot {
   color: var(--line);
 }
@@ -2951,6 +2992,16 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   font-style: italic;
 }
 
+/* 工作台事件（批准请求 / 团队任务结束）：靛蓝底，和回答、吐槽都不撞色。
+   用户这时候多半在桌面上干别的，这一条要一眼看出「工作台在等你」。 */
+.msg--hall {
+  align-self: stretch;
+  color: #2b4a8f;
+  background: #eef3ff;
+  border: 1px solid #cfdcff;
+  font-size: 12px;
+}
+
 /* 减少动态效果：这个模块没有动画，只是把吸底条的滚动行为恢复成默认 */
 @media (prefers-reduced-motion: reduce) {
   #view-settings.settings .settings-scroll {
@@ -3226,7 +3277,8 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 }
 
 .todo-say::before {
-  content: '白熊娘：';
+  /* 署名由 JS 写进 data-who，切模型自动跟着换 */
+  content: attr(data-who);
   color: #b9c7ff;
   font-weight: 600;
 }
@@ -3690,6 +3742,13 @@ body[data-mood="excited"] .pet-core::before {
 .hall-chip[data-tone="quiet"] {
   border-color: rgba(255, 255, 255, 0.12);
   color: #8fa3b8;
+}
+
+/* 申请权限：要人动手点一下，比「工作中」再急一档（琥珀，不报警红） */
+.hall-chip[data-tone="alert"] {
+  border-color: rgba(255, 199, 103, 0.62);
+  background: rgba(40, 28, 14, 0.9);
+  color: #ffd79a;
 }
 
 /* 交接动画：去工作台时缩下去，回来时弹一下。

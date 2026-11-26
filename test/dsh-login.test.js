@@ -38,3 +38,19 @@ test('多个缺失字段会全部列出来；非 JSON 响应退化成截断文�
   assert.equal(login.describeHttpError(502, 'Bad Gateway'), '平台返回 HTTP 502（Bad Gateway）');
   assert.equal(login.describeHttpError(500, ''), '平台返回 HTTP 500');
 });
+
+test('网络类失败翻译成可操作的话（Windows 代理/防火墙常见）', () => {
+  const msg = login.explainLoginError('fetch failed');
+  assert.match(msg, /platform\.deepseek\.com/);
+  assert.match(msg, /复制登录链接/);
+
+  assert.match(login.explainLoginError('getaddrinfo ENOTFOUND platform.deepseek.com'), /网络/);
+});
+
+test('证书失败单独提示系统时间/代理', () => {
+  assert.match(login.explainLoginError('unable to verify the first certificate'), /证书/);
+});
+
+test('不认识的错误原样返回，不吞信息', () => {
+  assert.equal(login.explainLoginError('平台返回 HTTP 403（forbidden）'), '平台返回 HTTP 403（forbidden）');
+});

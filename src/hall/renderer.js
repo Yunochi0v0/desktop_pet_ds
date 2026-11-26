@@ -10,6 +10,11 @@ const $ = (id) => document.getElementById(id);
 // -----------------------------------------------------------------------------
 const PLATFORM = (window.hallAPI && window.hallAPI.platform) || '';
 const IS_MAC = PLATFORM ? PLATFORM === 'darwin' : /mac/i.test(navigator.platform);
+
+// 帮助页里写死的 ⌃⌥H / ⌃⌥P 要按平台显示：Windows 用户该看到 Ctrl+Alt+H。
+if (window.PlatformKeys && typeof window.PlatformKeys.localizeShortcuts === 'function') {
+  window.PlatformKeys.localizeShortcuts(document.body, IS_MAC);
+}
 const PlatformKeys = window.PlatformKeys || {
   toPlatformKeys: (text) => String(text),
   localizeShortcuts: () => {},
@@ -35,6 +40,8 @@ const apiKeyInput = $('api-key');
 const onboardMsg = $('onboard-msg');
 const btnOnboardSave = $('btn-onboard-save');
 const btnOnboardLogin = $('btn-onboard-login');
+const btnCopyLogin = $('btn-copy-login');
+let loginAuthorizeUrl = '';
 const loginHintText = $('login-hint-text');
 const btnCancelLogin = $('btn-cancel-login');
 const onboardLogin = $('onboard-login');
@@ -65,6 +72,11 @@ function anchorRect(id) {
 function sendBounds() {
   if (!window.hallAPI) return;
   const r = slot.getBoundingClientRect();
+  // 切到设置 / 团队 / 登录页时整个工作台被 hidden，slot 量出来是 0×0。
+  // 这个 0 不能上报：主进程会把「最后一个有效矩形」覆盖成 0，
+  // 原生视图随之缩成 0×0，诊断里就成了「尺寸异常 0×0」。
+  // 真正的隐藏交给 hall:set-dsh-visible（applyDshVisibility），别再靠尺寸。
+  if (r.width < 2 || r.height < 2) return;
   window.hallAPI.setDshBounds({
     x: r.left,
     y: r.top,
@@ -92,6 +104,8 @@ if (window.hallAPI && window.hallAPI.onRequestBounds) {
 window.addEventListener('load', () => {
   scheduleBounds();
   setTimeout(sendBounds, 120);
+  // 视图露不露由「当前页 + 遮罩」决定，别等第一次切页才对齐
+  applyDshVisibility();
 });
 
 // -----------------------------------------------------------------------------
@@ -107,7 +121,7 @@ function pickCopy(next, options) {
   }
   // copy.js 没加载时的兜底，保证界面不会空着
   return {
-    pill: '工作中',
+    pill: 'WORKING',
     title: '今晚也一起<br />写点东西吧。',
     text: '屏幕亮着，房间很安静。你写，我陪着。',
     bubbleName: '专注模式',
@@ -184,10 +198,25 @@ function renderCopy(force = false) {
 
   $('state-pill').querySelector('b').textContent = c.pill;
   $('meta-state').textContent = c.pill;
-  $('side-title').innerHTML = c.title;
-  $('side-text').textContent = c.text;
-  $('bubble-name').textContent = c.bubbleName;
-  $('bubble-text').textContent = c.bubble;
+  paintStatusLabel();
+}
+
+// 状态栏只讲三件事：有人在等批准、DSH 在干活、还是闲着。
+// 批准优先，其次看 DSH 的 work，其余（eat / sleep / 未知）一律算空闲。
+let hallApprovalPending = 0;
+
+function statusLabel() {
+  if (hallApprovalPending > 0) return '请求批准';
+  return currentState === 'work' ? '工作' : '空闲';
+}
+
+function paintStatusLabel() {
+  const label = statusLabel();
+  const pill = $('state-pill');
+  const pillText = pill && pill.querySelector('b');
+  if (pillText) pillText.textContent = label;
+  const meta = $('meta-state');
+  if (meta) meta.textContent = label;
 }
 
 function applyState(next) {
@@ -265,6 +294,57 @@ if (window.hallAPI) {
 }
 
 // -----------------------------------------------------------------------------
+// 开机动画：登录页 → 工作台之间的一次 CRT 上电
+// 一条亮线先拉满，整屏纵向展开，三行状态逐行点亮，最后淡出露出工作台。
+// 只在「还没进过工作台」时播一次；退出登录会把它重置，重新登录再播。
+// -----------------------------------------------------------------------------
+let bootPlayed = false;
+let bootTimers = [];
+
+function clearBootTimers() {
+  bootTimers.forEach((t) => clearTimeout(t));
+  bootTimers = [];
+}
+
+function playBoot(done) {
+  const after = typeof done === 'function' ? done : () => {};
+  const el = $('wb-boot');
+  if (!el) {
+    after();
+    return;
+  }
+
+  clearBootTimers();
+  const lines = Array.from(el.querySelectorAll('#boot-lines span'));
+  el.hidden = false;
+  el.classList.remove('is-open', 'is-out');
+  lines.forEach((line) => line.classList.remove('is-on'));
+
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    after();
+    el.hidden = true;
+    return;
+  }
+
+  // 两帧之后再展开：先让浏览器把「压成一条线」的状态画出来
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => el.classList.add('is-open'));
+  });
+
+  bootTimers.push(setTimeout(() => { if (lines[0]) lines[0].classList.add('is-on'); }, 380));
+  bootTimers.push(setTimeout(() => { if (lines[1]) lines[1].classList.add('is-on'); }, 520));
+  bootTimers.push(setTimeout(() => { if (lines[2]) lines[2].classList.add('is-on'); }, 660));
+  bootTimers.push(setTimeout(after, 1000));
+  bootTimers.push(setTimeout(() => el.classList.add('is-out'), 1040));
+  bootTimers.push(setTimeout(() => {
+    el.hidden = true;
+    el.classList.remove('is-open', 'is-out');
+    lines.forEach((line) => line.classList.remove('is-on'));
+    bootTimers = [];
+  }, 1380));
+}
+
+// -----------------------------------------------------------------------------
 // DSH 状态
 // -----------------------------------------------------------------------------
 function applyDshStatus(payload) {
@@ -277,15 +357,58 @@ function applyDshStatus(payload) {
   if (url) currentUrl = url;
   document.body.dataset.dsh = status;
 
+  // 登录页也要跟着变：blocked 时它整页换成「先关掉 DSH」的提示
+  if (status === 'blocked') {
+    dshBlocked = true;
+    dshBlockedMessage = message;
+    paintBlockedLogin(message);
+  } else if (dshBlocked) {
+    dshBlocked = false;
+    clearBlockedLogin();
+  }
+
+  const signal = $('dsh-signal');
+  if (signal) {
+    signal.dataset.tone = status === 'ready' ? 'ready' : (status === 'loading' ? 'busy' : 'warn');
+    signal.textContent = status === 'ready'
+      ? 'DSH ONLINE'
+      : (status === 'loading'
+        ? (starting ? 'DSH STARTING' : 'DSH LINKING')
+        : (status === 'blocked' ? 'DSH BUSY' : 'DSH OFFLINE'));
+  }
+
   if (status === 'ready') {
     placeholder.hidden = true;
+    const box = $('workbench');
+    if (box) box.hidden = false;
+    if (window.t76) {
+      // 第一次进工作台：先走一遍开机动画，结束再切页
+      if (!bootPlayed && !window.t76.entered) {
+        bootPlayed = true;
+        playBoot(() => window.t76.show('work'));
+      } else {
+        window.t76.show('work');
+      }
+    }
     return;
+  }
+
+  const box = $('workbench');
+  if (box) box.hidden = true;
+
+  // 已经进过工作台又掉线：留在工作页用占位区提示；否则回登录页。
+  // 例外：missing（本机没装 DSH）必须留在工作页 —— 安装引导和下载按钮都在
+  // 工作页的占位区里。以前这里一律回登录页，第一次打开的人只看到登录卡，
+  // 「跳过」也只是把登录卡藏掉，仍然没有入口，等于死路。
+  if (window.t76) {
+    const toWork = window.t76.entered || status === 'missing';
+    window.t76.show(toWork ? 'work' : 'login', { entered: Boolean(window.t76.entered) });
   }
 
   placeholder.hidden = false;
   phBtn.hidden = false;
-  phBtn.dataset.mode = 'settings';
-  phBtn2.hidden = true;
+  phBtn.dataset.mode = 'login';
+  phBtn2.hidden = false;
 
   if (status === 'loading') {
     phTitle.textContent = starting ? '正在启动 DSH…' : '正在连接 DSH…';
@@ -293,6 +416,7 @@ function applyDshStatus(payload) {
       ? '用你自己的登录态拉起工作台，通常几秒'
       : (url || '等待地址');
     phBtn.hidden = true;
+    if (window.t76) window.t76.log(starting ? '启动 dsh web…' : '连接 DSH…');
     return;
   }
 
@@ -311,6 +435,21 @@ function applyDshStatus(payload) {
     return;
   }
 
+  // 用户自己开着 DSH 桌面端：两边共用一份 ~/.dsh，会互相踩。
+  // 不要显示成「连接失败」——那会让人以为装坏了，实际只要关掉 DSH。
+  if (status === 'blocked') {
+    phTitle.textContent = '先把 DSH 关掉';
+    phDesc.textContent = message
+      || 'DeepSeek Harness 正在运行，它和工作台共用同一份配置。'
+        + '请先完全退出 DSH（⌘Q / 托盘退出），再回来点下面的按钮。';
+    phBtn.textContent = '我已关闭，重试';
+    phBtn.dataset.mode = 'recheck';
+    phBtn.hidden = false;
+    phBtn.disabled = false;
+    phBtn2.hidden = true;
+    return;
+  }
+
   if (status === 'error') {
     phTitle.textContent = '连接失败';
     phDesc.textContent = (message || '检查地址后重试')
@@ -321,10 +460,10 @@ function applyDshStatus(payload) {
 
   if (autoStart) {
     phTitle.textContent = '工作台还没起来';
-    phDesc.textContent = '点下面按钮检查自动启动，或手动填入 dsh web 地址';
+    phDesc.textContent = 'Press the button below, or paste a dsh web address';
   } else {
-    phTitle.textContent = '连接你的 DSH';
-    phDesc.textContent = '在终端运行 dsh web --no-open，把带 token 的地址粘贴进来';
+    phTitle.textContent = 'CONNECT YOUR DSH';
+    phDesc.textContent = 'Run dsh web --no-open in a terminal and paste the token URL';
   }
   phBtn.textContent = '打开设置';
 }
@@ -336,7 +475,13 @@ if (window.hallAPI) {
     currentUrl = c.dshUrl || '';
     if (typeof c.autoStart === 'boolean') autoStart = c.autoStart;
     if (c.backend && c.backend.name) backendMeta = c.backend;
-    applyDshStatus({ status: 'unconfigured', url: currentUrl, autoStart });
+    // 冷启动先留黑屏给开机动画：DSH 很快就 ready 的话，不要在登录页闪一下。
+    setTimeout(() => {
+      if (bootPlayed) return;
+      if (window.t76 && window.t76.page === 'work') return;
+      if (document.body.dataset.dsh !== 'unconfigured') return;
+      applyDshStatus({ status: 'unconfigured', url: currentUrl, autoStart });
+    }, 700);
 
     applyTheme(c.theme || 'night', { silent: true });
     applySoundConfig(c.sound || {});
@@ -350,15 +495,25 @@ if (window.hallAPI) {
 // -----------------------------------------------------------------------------
 // 首次引导：账号登录 或 写入 API Key
 // -----------------------------------------------------------------------------
+// DSH 桌面端开着时，工作台连不上（两边抢同一份 ~/.dsh）。
+// 这时登录页要换成「先关掉它」的提示，而不是让用户以为登录坏了。
+let dshBlocked = false;
+let dshBlockedMessage = '';
+const BLOCKED_HINT = '工作台和 DSH 共用同一份 ~/.dsh，不能同时开。';
+
 function resetLoginUi() {
   loggingIn = false;
   btnOnboardLogin.disabled = false;
-  btnOnboardLogin.textContent = '用 DeepSeek 账号登录';
-  loginHintText.textContent = LOGIN_HINT_DEFAULT;
+  // 英文的 SIGN IN 让中文用户以为这里不是「网页登录」，Windows 上尤其明显：
+  // 他们看到下面有「DSH 地址」输入框，就直接去填地址了。
+  btnOnboardLogin.textContent = dshBlocked ? '我已关闭，重试' : '用 DeepSeek 账号登录';
+  loginHintText.textContent = dshBlocked ? BLOCKED_HINT : LOGIN_HINT_DEFAULT;
   btnCancelLogin.hidden = true;
+  btnCopyLogin.hidden = true;
+  loginAuthorizeUrl = '';
 }
 
-const ONBOARD_TITLE = '先连上你的 DeepSeek';
+const ONBOARD_TITLE = '先连上你的 DeepSeek Harness';
 const ONBOARD_DESC = '工作台需要一份能调用模型的凭证。登录账号，或直接填一个 API Key，任选其一。';
 const ONBOARD_FOOT = '登录后可查看用量与余额；API Key 在 platform.deepseek.com 创建，形如 sk-...';
 const CLEANUP_FOOT = 'Key 删除后如需恢复，可以在 platform.deepseek.com 重新生成。';
@@ -380,6 +535,49 @@ function setOnboardCopy(title, desc, foot) {
   if (footEl) footEl.textContent = foot;
 }
 
+function paintBlockedLogin(message) {
+  setOnboardEyebrow('连接被占用');
+  setOnboardCopy(
+    '先把 DSH 关掉',
+    message || 'DeepSeek Harness 正在运行，它和工作台共用同一份配置。'
+      + '请先完全退出 DSH（⌘Q / 托盘退出），再回来点下面的按钮。',
+    '关掉 DSH 后点下面的按钮，工作台会重新连接；不会再动你已经登录好的账号。'
+  );
+  btnOnboardLogin.disabled = false;
+  btnOnboardLogin.textContent = '我已关闭，重试';
+  loginHintText.textContent = BLOCKED_HINT;
+  btnCancelLogin.hidden = true;
+  // 「登录 / 填地址」两条路这时候都不该露，先把遮住它们的按钮收掉
+  onboardDivider.hidden = true;
+  onboardField.hidden = true;
+  onboardActions.hidden = true;
+  const log = $('login-log');
+  if (log) log.textContent = '> DSH OCCUPIED\n> 请先退出 DeepSeek Harness';
+}
+
+function clearBlockedLogin() {
+  showOnboardPanels();
+  resetLoginUi();
+  const log = $('login-log');
+  if (log) log.textContent = '> AWAITING INPUT';
+}
+
+function retryBlockedDsh() {
+  if (!window.hallAPI || btnOnboardLogin.disabled) return;
+  btnOnboardLogin.disabled = true;
+  btnOnboardLogin.textContent = '正在检查…';
+  const log = $('login-log');
+  if (log) log.textContent = '> RECHECKING…';
+  // 结果由 hall:dsh-status 推回来（blocked / loading / ready 都会重绘登录页）
+  Promise.resolve(window.hallAPI.recheckBackend())
+    .catch(() => {})
+    .finally(() => {
+      setTimeout(() => {
+        btnOnboardLogin.disabled = false;
+      }, 1200);
+    });
+}
+
 function showOnboardPanels() {
   onboardLogin.hidden = false;
   onboardDivider.hidden = false;
@@ -397,7 +595,7 @@ function showKeyCleanup() {
   onboardActions.hidden = true;
   keyCleanup.hidden = false;
   setOnboardEyebrow('账号就绪');
-  setOnboardCopy('账号已连接', '', CLEANUP_FOOT);
+  setOnboardCopy('ACCOUNT CONNECTED', '', CLEANUP_FOOT);
 }
 
 // 遮罩能叠着开（设置 → 指南、设置 → 使用说明），所以用计数：
@@ -408,16 +606,29 @@ let dshSuppressCount = 0;
 // 状态提前声明，让下面的 openSettings/openGuide 能在定义处直接关掉它。
 let playsOpen = false;
 
+// DSH 原生视图什么时候该露，只有两个条件同时成立：
+//   1. 当前是工作台页（设置 / 团队 / 插件 / 帮助 / 登录 都不该露）；
+//   2. 没有页内遮罩压着（首次引导那层）。
+// 之前只判断了第 2 条，切到设置页时视图没被明确隐藏，
+// 只能等 slot 缩成 0×0 被动消失 —— 于是诊断里出现「尺寸异常 0×0」（D82）。
+function applyDshVisibility() {
+  const onWorkPage = !window.t76 || window.t76.page === 'work';
+  setDshVisible(onWorkPage && dshSuppressCount === 0);
+}
+
 function suppressDsh() {
   dshSuppressCount += 1;
-  if (dshSuppressCount === 1) setDshVisible(false);
+  applyDshVisibility();
 }
 
 function restoreDsh() {
   if (dshSuppressCount <= 0) return;
   dshSuppressCount -= 1;
-  if (dshSuppressCount === 0) setDshVisible(true);
+  applyDshVisibility();
 }
+
+// 路由切页（ui-router 派发）→ 重新决定原生视图露不露
+document.addEventListener('t76:page', () => applyDshVisibility());
 
 let onboardDshSuppressed = false;
 
@@ -432,11 +643,12 @@ function showOnboard() {
     onboardDshSuppressed = true;
     suppressDsh();
   }
+  // 阻塞态下重新进这个页面，别把「先关掉 DSH」冲掉
+  if (dshBlocked) paintBlockedLogin(dshBlockedMessage);
   setTimeout(() => apiKeyInput.focus(), 60);
 }
 
 function hideOnboard() {
-  onboardEl.hidden = true;
   apiKeyInput.value = '';
   showOnboardPanels();
   resetLoginUi();
@@ -452,8 +664,10 @@ async function startAccountLogin() {
   loggingIn = true;
   btnOnboardLogin.disabled = true;
   btnOnboardLogin.textContent = '正在准备…';
-  loginHintText.textContent = '正在向 DeepSeek 发起登录…';
+  loginHintText.textContent = 'Opening the DSH login page; returns automatically after approval';
   btnCancelLogin.hidden = false;
+  btnCopyLogin.hidden = true;
+  loginAuthorizeUrl = '';
   onboardMsg.className = 'onboard-msg';
   onboardMsg.textContent = '';
 
@@ -463,8 +677,8 @@ async function startAccountLogin() {
   if (res && res.ok) {
     onboardMsg.className = 'onboard-msg ok';
     onboardMsg.textContent = res.needsRestart
-      ? '账号已登录。重启你自己的 dsh web 后生效。'
-      : '账号已登录，工作台正在重启…';
+      ? 'DSH 已登录。重启服务后生效。'
+      : 'DSH 已登录，正在连接工作台…';
 
     // 已登录时 grant 优先，之前填的 Key 不会再被调用，交给用户决定删不删
     if (res.hasApiKey) {
@@ -511,10 +725,25 @@ async function saveApiKey() {
 }
 
 btnOnboardSave.addEventListener('click', saveApiKey);
-btnOnboardLogin.addEventListener('click', startAccountLogin);
+btnOnboardLogin.addEventListener('click', () => {
+  if (dshBlocked) {
+    retryBlockedDsh();
+    return;
+  }
+  startAccountLogin();
+});
 btnCancelLogin.addEventListener('click', () => {
   if (window.hallAPI) window.hallAPI.cancelLogin();
 });
+if (btnCopyLogin) {
+  btnCopyLogin.addEventListener('click', async () => {
+    if (!loginAuthorizeUrl || !window.hallAPI) return;
+    const res = await window.hallAPI.copyText(loginAuthorizeUrl);
+    loginHintText.textContent = res && res.ok
+      ? '登录链接已复制，粘到浏览器打开即可。'
+      : '复制失败，请重试。';
+  });
+}
 
 const btnKeepKey = $('btn-keep-key');
 const btnRemoveKey = $('btn-remove-key');
@@ -536,7 +765,11 @@ if (btnRemoveKey) {
     onboardMsg.textContent = (res && res.message) || '删除失败';
   });
 }
-$('btn-onboard-skip').addEventListener('click', hideOnboard);
+$('btn-onboard-skip').addEventListener('click', () => {
+  hideOnboard();
+  // 没装 DSH 时登录卡本身解决不了问题：跳过就把人送到工作页的安装引导。
+  if (document.body.dataset.dsh === 'missing' && window.t76) window.t76.show('work');
+});
 apiKeyInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') saveApiKey();
 });
@@ -547,16 +780,109 @@ $('btn-open-key').addEventListener('click', () => {
   showOnboard();
 });
 
+// -----------------------------------------------------------------------------
+// 账号：退出登录（断开 DSH，回到登录界面）
+// 只删账号 grant，不动 refs 里的 API Key；DSH 进程和视图一起收掉。
+// -----------------------------------------------------------------------------
+let signOutArmTimer = 0;
+
+async function refreshAccount() {
+  if (!window.hallAPI || !window.hallAPI.getOnboarding) return;
+  const stateEl = $('account-state');
+  const btn = $('btn-sign-out');
+  const note = $('account-note');
+  if (!stateEl || !btn) return;
+  try {
+    const o = await window.hallAPI.getOnboarding();
+    const hasAccount = Boolean(o && o.hasAccount);
+    const hasKey = Boolean(o && o.hasApiKey);
+    stateEl.textContent = hasAccount
+      ? (hasKey ? '账号已连接 · 另存有 API Key' : '账号已连接')
+      : (hasKey ? '账号未连接 · 当前使用 API Key' : '账号未连接');
+    stateEl.dataset.tone = hasAccount ? 'on' : '';
+    btn.hidden = !hasAccount;
+    if (note) note.hidden = !hasAccount;
+  } catch (err) {
+    // 读不到凭证不影响设置页其余功能
+  }
+}
+
+const btnSignOut = $('btn-sign-out');
+if (btnSignOut) {
+  btnSignOut.addEventListener('click', async () => {
+    if (!window.hallAPI || btnSignOut.disabled) return;
+
+    // 第一次点只是上膛，4 秒内再点一次才真退出
+    if (!signOutArmTimer) {
+      btnSignOut.dataset.armed = '1';
+      btnSignOut.textContent = '确认退出？';
+      signOutArmTimer = setTimeout(() => {
+        signOutArmTimer = 0;
+        btnSignOut.dataset.armed = '';
+        btnSignOut.textContent = '退出登录';
+      }, 4000);
+      return;
+    }
+    clearTimeout(signOutArmTimer);
+    signOutArmTimer = 0;
+    btnSignOut.dataset.armed = '';
+    btnSignOut.disabled = true;
+    btnSignOut.textContent = '正在断开…';
+
+    const res = await window.hallAPI.signOut();
+    btnSignOut.disabled = false;
+    btnSignOut.textContent = '退出登录';
+
+    if (!res || !res.ok) {
+      settingsMsg.textContent = (res && res.message) || '退出失败';
+      return;
+    }
+
+    // 收起设置、回登录页、允许重新登录时再播一次开机动画
+    settingsMsg.textContent = '';
+    document.body.classList.remove('settings-open');
+    bootPlayed = false;
+    if (window.t76 && window.t76.reset) {
+      window.t76.reset();
+    } else if (window.t76) {
+      window.t76.show('login');
+    }
+    applyDshStatus({ status: 'unconfigured', autoStart, url: '' });
+    showOnboard();
+    setOnboardEyebrow('连接已断开');
+    onboardMsg.className = 'onboard-msg ok';
+    onboardMsg.textContent = '已退出 DeepSeek 账号，DSH 连接已断开。';
+  });
+}
+
 if (window.hallAPI) {
   window.hallAPI.onLoginStatus((status) => {
     if (!status) return;
     if (status.phase === 'waiting') {
       btnOnboardLogin.textContent = '等待授权…';
-      loginHintText.textContent = '已打开浏览器，完成授权后这里会自动继续';
+      if (status.authorizeUrl) loginAuthorizeUrl = status.authorizeUrl;
+      if (status.browserFailed) {
+        // Windows 上安全软件可能拦掉 shell.openExternal。
+        // 不中断登录，改成给一条可复制的链接。
+        loginHintText.textContent = '浏览器没能自动打开，请点右侧「复制登录链接」手动打开。';
+      } else {
+        loginHintText.textContent = '已打开浏览器，完成授权后这里会自动继续';
+      }
+      btnCopyLogin.hidden = !loginAuthorizeUrl;
     } else if (status.phase === 'exchanging') {
       btnOnboardLogin.textContent = '正在写入…';
       loginHintText.textContent = '已授权，正在保存凭证…';
       btnCancelLogin.hidden = true;
+      btnCopyLogin.hidden = true;
+    } else if (status.phase === 'saved') {
+      // 到这一步凭证已经落盘，接下来是主进程停旧服务、起新服务。
+      // 按钮停在「正在写入…」会让人以为卡住了。
+      btnOnboardLogin.textContent = '登录成功';
+      loginHintText.textContent = status.needsRestart
+        ? '账号已保存，重启应用后生效'
+        : '账号已保存，正在重启 DSH…';
+      btnCancelLogin.hidden = true;
+      btnCopyLogin.hidden = true;
     }
   });
 
@@ -661,19 +987,19 @@ function setDshVisible(visible) {
 
 
 function openSettings() {
-  // 招式库是独立窗口，压在设置上面会挡住半个表单 —— 先收掉
+  // 招式库是独立视图，压在设置上面会挡住半个表单 —— 先收掉
   closePlays();
   urlInput.value = currentUrl;
   autoStartEl.checked = autoStart;
   urlInput.disabled = autoStart;
   settingsMsg.textContent = '';
-  settings.hidden = false;
-  document.body.classList.add('settings-open');
+  if (window.t76) window.t76.show('settings');
+  else settings.hidden = false;
   loadHooks();
-  suppressDsh();
   refreshPersona();
   refreshDiagnostics();
-  setTimeout(() => urlInput.focus(), 30);
+  refreshAccount();
+  setTimeout(() => urlInput.focus({ preventScroll: true }), 30);
 }
 
 autoStartEl.addEventListener('change', () => {
@@ -682,10 +1008,13 @@ autoStartEl.addEventListener('change', () => {
 });
 
 function closeSettings() {
+  if (window.t76 && window.t76.page === 'settings') {
+    window.t76.show('work');
+    return;
+  }
   if (settings.hidden) return;
   settings.hidden = true;
   document.body.classList.remove('settings-open');
-  restoreDsh();
 }
 
 async function reconnectNow() {
@@ -725,7 +1054,7 @@ async function saveUrl() {
     setTimeout(sendBounds, 60);
   } else {
     settingsMsg.textContent = (res && res.message) || '保存失败';
-    settings.hidden = false;
+    if (window.t76) window.t76.show('settings');
   }
 }
 
@@ -738,6 +1067,23 @@ phBtn.addEventListener('click', () => {
         showToast(r.copied ? '下载链接已复制，去浏览器打开' : '打不开下载页，请手动访问 deepseek.com');
       })
       .catch(() => showToast('打不开下载页，请手动访问 deepseek.com'));
+    return;
+  }
+  if (phBtn.dataset.mode === 'login' && window.t76) {
+    window.t76.show('login');
+    return;
+  }
+  if (phBtn.dataset.mode === 'recheck') {
+    // 后端会重新扫一遍进程；结果通过 hall:dsh-status 推回来
+    phBtn.disabled = true;
+    phBtn.textContent = '正在重新检查…';
+    Promise.resolve(window.hallAPI.recheckBackend())
+      .catch(() => {})
+      .finally(() => {
+        setTimeout(() => {
+          phBtn.disabled = false;
+        }, 1200);
+      });
     return;
   }
   openSettings();
@@ -785,7 +1131,7 @@ function diagRow(label, value, tone) {
 // —— 被面板挡着 / 页面没上报矩形 / 页面加载失败。
 function diagViewLabel(v) {
   if (!v) return ['未创建', ''];
-  if (v.hidden) return ['隐藏中（有面板打开）', ''];
+  if (v.hidden) return ['隐藏中（不在工作台页）', ''];
   if (!v.bounds) return ['没有位置：页面没上报矩形', 'bad'];
   const w = Number(v.bounds.width) || 0;
   const h = Number(v.bounds.height) || 0;
@@ -808,7 +1154,7 @@ function renderDiagnostics(data) {
 
   lastDiagnostics = data;
   if (diagState) {
-    diagState.textContent = data.status === 'ready' ? '已连接' : (data.status || '—');
+    diagState.textContent = data.status === 'ready' ? 'CONNECTED' : (data.status || '—');
     diagState.classList.toggle('on', data.status === 'ready');
   }
 
@@ -939,8 +1285,6 @@ const personaEnabled = $('persona-enabled');
 const personaState = $('persona-state');
 const personaWorkspace = $('btn-persona-workspace');
 const personaWsName = $('persona-workspace-name');
-const personaLevels = $('persona-levels');
-const personaScope = $('persona-scope');
 const personaNote = $('persona-note');
 const personaMsg = $('persona-msg');
 const personaConfirm = $('persona-confirm');
@@ -994,7 +1338,13 @@ function renderMemory(info) {
   if (tools) tools.hidden = !show;
   if (actions) actions.hidden = !show;
   if (!show) {
-    memoryList.hidden = true;
+    // 开了记忆、但工作台内人格没启用：AGENTS.md 里没有记忆块的位置
+    if (on && personaInfo && personaInfo.level === 'off' && memoryList) {
+      memoryList.hidden = false;
+      memoryList.innerHTML = '<span class="memory-empty">先在上面启用「工作台内人格」，记忆才有地方写。</span>';
+    } else {
+      memoryList.hidden = true;
+    }
     return;
   }
 
@@ -1256,15 +1606,11 @@ function renderPersona(info) {
   if (personaWsName) personaWsName.textContent = curWs ? curWs.title : shortPath(info.workspace);
   personaWorkspace.title = info.workspace;
 
-  personaLevels.hidden = !on;
-  personaScope.hidden = !on;
-
-  for (const b of personaLevels.querySelectorAll('button[data-level]')) {
-    b.classList.toggle('active', b.dataset.level === info.level);
-  }
-  for (const b of personaScope.querySelectorAll('button[data-scope]')) {
-    b.classList.toggle('active', b.dataset.scope === info.scope);
-  }
+  // 工作台内人格不再让用户选档位（D81）：沿用文件里已经存的值，
+  // 没写过就用上次的档位，避免把用户之前选的「完整」悄悄降成「轻量」。
+  wsa.scope = info.scope;
+  wsa.level = info.level !== 'off' ? info.level : (info.lastLevel || 'tone');
+  syncPersonaWizard(info);
 
   if (on && info.present) {
     personaNote.innerHTML = '已写入 <code>' + info.fileName + '</code> 第 '
@@ -1276,6 +1622,7 @@ function renderPersona(info) {
   }
 
   if (memoryEnabled) memoryEnabled.disabled = !on;
+  renderPetWsList();
 }
 
 async function refreshPersona() {
@@ -1287,6 +1634,8 @@ async function refreshPersona() {
     const synced = window.hallAPI.memorySync ? await window.hallAPI.memorySync() : null;
     if (synced && synced.memory) renderMemory(synced.memory);
     else if (window.hallAPI.memoryStatus) renderMemory(await window.hallAPI.memoryStatus());
+    // 团队开关可能在这期间被切过，导入按钮的可用状态跟着重算
+    applyPersonaGuard();
   } catch (err) {
     personaMsg.textContent = err.message || '读取失败';
   }
@@ -1326,49 +1675,72 @@ async function setPersona(level, scope) {
   }
 }
 
-personaEnabled?.addEventListener('change', () => {
-  if (!personaEnabled.checked) {
-    personaConfirm.hidden = true;
-    setPersona('off');
-    return;
+// ---- 工作台内人格：三步向导（D80）----
+// 步骤 1/2 只改本地选择，点「确认启用」才真的写文件。
+const wsa = { step: 1, level: 'tone', scope: 'team' };
+
+function showWsaStep(n) {
+  const root = $('wsa-wizard');
+  if (!root || n < 1 || n > 3) return;
+  wsa.step = n;
+  root.dataset.step = String(n);
+  for (const sec of root.querySelectorAll('.wz-step')) {
+    sec.hidden = Number(sec.dataset.step) !== n;
   }
-
-  const acknowledged = localStorage.getItem(PERSONA_NOTICE_KEY) === '1';
-  if (!acknowledged) {
-    personaEnabled.checked = false;
-    personaConfirm.hidden = false;
-    return;
+  for (const dot of root.querySelectorAll('.wz-dot')) {
+    dot.classList.toggle('is-on', Number(dot.dataset.dot) <= n);
   }
+}
 
-  setPersona((personaInfo && personaInfo.lastLevel) || 'tone');
+function syncPersonaWizard(info) {
+  const wiz = $('wsa-wizard');
+  const done = $('wsa-done');
+  if (!wiz || !done) return;
+  const on = Boolean(info && info.level !== 'off');
+  wiz.hidden = on;
+  done.hidden = !on;
+  if (!on) showWsaStep(wsa.step);
+
+  const full = (info && info.workspace) || '';
+  const short = full.split('/').filter(Boolean).pop() || full || '当前工作区';
+  const summary = $('wsa-summary');
+  if (summary) {
+    summary.textContent = `把人格写进 ${short} 的 AGENTS.md。`;
+  }
+  const doneText = $('persona-done-text');
+  if (doneText) {
+    doneText.textContent = info && info.present
+      ? ` · 已写入 ${info.fileName} 第 ${info.startLine}–${info.endLine} 行`
+      : '';
+  }
+}
+
+$('wsa-next-1')?.addEventListener('click', () => showWsaStep(2));
+$('wsa-next-2')?.addEventListener('click', () => {
+  // 进确认页前清掉上一次的提示，避免「已移除」跟着跑到现在
+  if (personaMsg) {
+    personaMsg.textContent = '';
+    personaMsg.classList.remove('ok');
+  }
+  syncPersonaWizard(personaInfo);
+  showWsaStep(3);
 });
-
-$('btn-persona-ok')?.addEventListener('click', () => {
-  localStorage.setItem(PERSONA_NOTICE_KEY, '1');
-  personaConfirm.hidden = true;
-  personaEnabled.checked = true;
-  setPersona((personaInfo && personaInfo.lastLevel) || 'tone');
+$('wsa-prev-2')?.addEventListener('click', () => showWsaStep(1));
+$('wsa-prev-3')?.addEventListener('click', () => showWsaStep(2));
+$('wsa-confirm')?.addEventListener('click', () => {
+  void setPersona(wsa.level, wsa.scope);
 });
-
-$('btn-persona-cancel')?.addEventListener('click', () => {
-  personaConfirm.hidden = true;
-  personaEnabled.checked = false;
+$('wsa-disable')?.addEventListener('click', () => {
+  // 关掉之后回到第一步，别把「已移除」的提示留在第 3 步
+  wsa.step = 1;
+  void setPersona('off');
 });
-
-personaLevels?.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-level]');
-  if (!btn || personaBusy) return;
-  const scope = personaInfo ? personaInfo.scope : 'team';
-  if (personaInfo && personaInfo.level === btn.dataset.level) return;
-  setPersona(btn.dataset.level, scope);
-});
-
-personaScope?.addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-scope]');
-  if (!btn || personaBusy) return;
-  const level = personaInfo ? personaInfo.level : 'tone';
-  if (personaInfo && personaInfo.scope === btn.dataset.scope) return;
-  setPersona(level, btn.dataset.scope);
+$('wsa-reopen')?.addEventListener('click', () => {
+  const done = $('wsa-done');
+  const wiz = $('wsa-wizard');
+  if (done) done.hidden = true;
+  if (wiz) wiz.hidden = false;
+  showWsaStep(1);
 });
 
 function applyWorkspaceResult(res, note) {
@@ -1534,6 +1906,11 @@ wsActions?.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('click', (e) => {
+  if (petWsList && !petWsList.hidden) {
+    if (!e.target.closest('#pet-ws-list') && !e.target.closest('#btn-pet-persona-workspace')) {
+      petWsList.hidden = true;
+    }
+  }
   if (!wsList || wsList.hidden) return;
   if (e.target.closest('#ws-list') || e.target.closest('#ws-actions')
     || e.target.closest('#btn-persona-workspace')) return;
@@ -1670,6 +2047,433 @@ $('btn-pack-export')?.addEventListener('click', async () => {
   }
 });
 
+
+// -----------------------------------------------------------------------------
+// 人格系统 · 桌宠模式人格（四步向导）+ 记忆 / 情感（D79/D80）
+//
+// 步骤：1 选角色 → 2 记忆/情感 → 3 选工作区 → 4 确认
+// 前一步没点「下一步」，后一步不会出现；点下一步就把上一步收起来。
+// 记忆卡只在桌宠模式人格启用后出现（用户要求，不预先占位）。
+// -----------------------------------------------------------------------------
+const petPersonaModel = $('pet-persona-model');
+const petPersonaMemory = $('pet-persona-memory');
+const petPersonaMsg = $('pet-persona-msg');
+const psMemoryCard = $('ps-memory');
+const btnMemoryToPet = $('btn-memory-to-pet');
+const memorySyncNote = $('memory-sync-note');
+const affectionEnabled = $('affection-enabled');
+const affectionStateEl = $('affection-state');
+const affectionMsgEl = $('affection-msg');
+
+const petPersonaLevels = $('pet-persona-levels');
+const petPersonaWorkspaceBtn = $('btn-pet-persona-workspace');
+const petPersonaWsName = $('pet-persona-workspace-name');
+const petWsHint = $('pet-persona-ws-hint');
+const petWsList = $('pet-ws-list');
+
+const wsp = { step: 1, modelId: '', memory: false, level: 'full' };
+let petPersonaState = {
+  enabled: false, modelId: '', modelName: '', importMemory: false, memoryCount: 0, level: 'full',
+};
+
+// 桌宠卡自己的工作区列表：只负责「写到哪个文件夹」，和卡 A 的那套互不干扰
+function renderPetWsList() {
+  if (!petWsList) return;
+  const list = (workspaceInfo && workspaceInfo.list) || [];
+  const cur = list.find((w) => w.current);
+
+  if (petPersonaWsName) {
+    petPersonaWsName.textContent = cur
+      ? (cur.title || cur.label)
+      : shortPath(personaInfo ? personaInfo.workspace : '');
+  }
+  if (petPersonaWorkspaceBtn) {
+    petPersonaWorkspaceBtn.title = '当前工作区：'
+      + ((cur && cur.path) || (personaInfo && personaInfo.workspace) || '');
+  }
+  if (petWsHint) {
+    const other = list.filter((w) => !w.current).length;
+    const empty = list.filter((w) => w.empty && w.exists).length;
+    if (!list.length) petWsHint.textContent = '';
+    else if (other > 0) petWsHint.textContent = empty
+      ? '还有 ' + empty + ' 个空工作区'
+      : '还有 ' + other + ' 个工作区';
+    else petWsHint.textContent = 'DSH 里只有这一个';
+  }
+
+  if (petWsList.hidden) return;
+
+  const rows = list.map((w) => {
+    const cls = ['ws-item'];
+    if (w.current) cls.push('current');
+    if (!w.exists) cls.push('missing');
+    const parent = w.parent && w.parent !== '.' ? w.parent : '';
+    return '<li class="' + cls.join(' ') + '" data-path="' + escapeHtml(w.path) + '"'
+      + ' title="' + escapeHtml(w.path) + '">'
+      + '<span class="ws-name">' + escapeHtml(w.title || w.label || w.path) + '</span>'
+      + (parent ? '<span class="ws-parent">' + escapeHtml(parent) + '</span>' : '')
+      + '<span class="ws-tags">' + wsStatusTags(w) + '</span>'
+      + (wsBoardText(w) ? '<span class="ws-board">' + escapeHtml(wsBoardText(w)) + '</span>' : '')
+      + '</li>';
+  }).join('');
+
+  petWsList.innerHTML = rows
+    + '<li class="ws-item ws-more">'
+    + '<span class="ws-name" data-more="1">切到其他文件夹…</span>'
+    + '</li>';
+}
+
+async function switchPetWorkspace(path) {
+  const msg = $('wsp-ws-msg');
+  if (!window.hallAPI || typeof window.hallAPI.useWorkspace !== 'function') return;
+  try {
+    const res = await window.hallAPI.useWorkspace(path);
+    if (!res || !res.ok) {
+      if (msg) msg.textContent = (res && res.message) || '切换失败';
+      return;
+    }
+    if (msg) {
+      msg.textContent = '';
+      msg.classList.remove('ok');
+    }
+    if (res.status) renderPersona({ ok: true, ...res.status });
+    if (res.memory) renderMemory(res.memory);
+    await refreshWorkspaces();
+    await refreshPetPersona();
+    renderPetWsList();
+  } catch (err) {
+    if (msg) msg.textContent = err.message || '切换失败';
+  }
+}
+
+function showWspStep(n) {
+  const root = $('wsp-wizard');
+  if (!root || n < 1 || n > 4) return;
+  wsp.step = n;
+  root.dataset.step = String(n);
+  for (const sec of root.querySelectorAll('.wz-step')) {
+    sec.hidden = Number(sec.dataset.step) !== n;
+  }
+  for (const dot of root.querySelectorAll('.wz-dot')) {
+    dot.classList.toggle('is-on', Number(dot.dataset.dot) <= n);
+  }
+}
+
+function setMemoryCardVisible(visible) {
+  if (psMemoryCard) psMemoryCard.hidden = !visible;
+}
+
+function syncPetWizard() {
+  const wiz = $('wsp-wizard');
+  const done = $('wsp-done');
+  if (!wiz || !done) return;
+  wiz.hidden = petPersonaState.enabled;
+  done.hidden = !petPersonaState.enabled;
+  if (!petPersonaState.enabled) showWspStep(wsp.step);
+
+  const name = petPersonaState.modelName || petPersonaState.modelId || '';
+  const stateEl = $('wsp-state');
+  if (stateEl) {
+    stateEl.textContent = petPersonaState.enabled ? '已启用' : '未启用';
+    stateEl.classList.toggle('on', petPersonaState.enabled);
+  }
+  const doneText = $('wsp-done-text');
+  if (doneText) {
+    doneText.textContent = petPersonaState.enabled
+      ? ` · ${name}${petPersonaState.memoryCount ? ` · 连带 ${petPersonaState.memoryCount} 条记忆` : ''}`
+      : '';
+  }
+  for (const b of petPersonaLevels ? petPersonaLevels.querySelectorAll('button[data-level]') : []) {
+    b.classList.toggle('active', b.dataset.level === wsp.level);
+  }
+  renderPetWsList();
+}
+
+async function loadPetPersonaOptions() {
+  if (!window.hallAPI || typeof window.hallAPI.personaModelOptions !== 'function' || !petPersonaModel) return;
+  try {
+    const res = await window.hallAPI.personaModelOptions();
+    if (!res || !res.ok) return;
+    // D81：模型中心里加的任何模型都要出现在这里。
+    // 没写人格的不藏起来，标成「未填人格」并禁用 —— 藏起来会让人以为新模型没生效。
+    const models = res.models || [];
+    petPersonaModel.innerHTML = '';
+    for (const m of models) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.disabled = !m.hasPersona;
+      opt.textContent = m.name
+        + (m.active ? '（桌宠当前）' : '')
+        + (m.hasPersona ? '' : '（未填人格）');
+      petPersonaModel.appendChild(opt);
+    }
+    if (!models.length) {
+      petPersonaModel.innerHTML = '<option value="">桌宠里还没有模型</option>';
+      if (petPersonaMsg) petPersonaMsg.textContent = '先去桌宠「模型中心」添加一个模型。';
+    } else if (!models.some((m) => m.hasPersona)) {
+      if (petPersonaMsg) petPersonaMsg.textContent = '这些模型都还没有人格：先去「模型中心」填人格。';
+    }
+    if (petPersonaState.modelId) petPersonaModel.value = petPersonaState.modelId;
+  } catch (err) {
+    /* 读不到就保持空下拉，不阻塞其它设置 */
+  }
+}
+
+async function refreshPetPersona() {
+  if (!window.hallAPI || typeof window.hallAPI.petPersonaStatus !== 'function') return;
+  try {
+    const res = await window.hallAPI.petPersonaStatus();
+    if (!res || !res.ok) return;
+    const p = res.petPersona || {};
+    petPersonaState = {
+      enabled: p.enabled === true,
+      modelId: p.modelId || '',
+      modelName: p.modelName || '',
+      importMemory: p.importMemory === true,
+      memoryCount: Number(p.memoryCount) || 0,
+      level: p.level === 'tone' ? 'tone' : 'full',
+    };
+    wsp.level = petPersonaState.enabled ? petPersonaState.level : wsp.level;
+    if (p.modelId) wsp.modelId = p.modelId;
+    wsp.memory = petPersonaState.importMemory;
+    if (petPersonaMemory) petPersonaMemory.checked = wsp.memory;
+    if (petPersonaModel && wsp.modelId) petPersonaModel.value = wsp.modelId;
+
+    if (petPersonaMsg) {
+      petPersonaMsg.textContent = petPersonaState.enabled
+        ? `已启用「${petPersonaState.modelName || petPersonaState.modelId}」。要改动点下面的「重新设置」。`
+        : '';
+      petPersonaMsg.classList.toggle('ok', petPersonaState.enabled);
+    }
+    setMemoryCardVisible(petPersonaState.enabled);
+    syncPetWizard();
+  } catch (err) {
+    /* 静默：拉不到就保持上次的样子 */
+  }
+}
+
+async function applyPetPersona(pending) {
+  if (!window.hallAPI || typeof window.hallAPI.petPersonaApply !== 'function') return;
+  const msg = $('wsp-confirm-msg');
+  if (msg) {
+    msg.textContent = '正在写入…';
+    msg.classList.remove('ok');
+  }
+  try {
+    const res = await window.hallAPI.petPersonaApply({
+      modelId: pending.modelId,
+      importMemory: pending.memory === true,
+      level: pending.level === 'tone' ? 'tone' : 'full',
+    });
+    if (!res || !res.ok) {
+      if (msg) msg.textContent = (res && res.message) || '写入失败';
+      return;
+    }
+    if (msg) {
+      msg.textContent = `已启用「${res.modelName || pending.modelId}」${res.memoryCount ? `，连带 ${res.memoryCount} 条记忆` : ''}。`;
+      msg.classList.add('ok');
+    }
+    wsp.step = 1;
+    await refreshPetPersona();
+    try { await refreshPersona(); } catch (err) { /* 状态刷新失败不影响结果 */ }
+  } catch (err) {
+    if (msg) msg.textContent = err.message || '写入失败';
+  }
+}
+
+async function disablePetPersona() {
+  if (!window.hallAPI || typeof window.hallAPI.petPersonaDisable !== 'function') return;
+  try {
+    const res = await window.hallAPI.petPersonaDisable();
+    if (!res || !res.ok) return;
+    wsp.step = 1;
+    await refreshPetPersona();
+    try { await refreshPersona(); } catch (err) { /* 同上 */ }
+  } catch (err) {
+    /* 静默 */
+  }
+}
+
+petPersonaModel?.addEventListener('change', () => {
+  wsp.modelId = petPersonaModel.value;
+});
+
+petPersonaLevels?.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-level]');
+  if (!btn) return;
+  wsp.level = btn.dataset.level === 'tone' ? 'tone' : 'full';
+  syncPetWizard();
+});
+
+$('wsp-next-1')?.addEventListener('click', () => {
+  const opt = petPersonaModel && petPersonaModel.selectedOptions
+    ? petPersonaModel.selectedOptions[0]
+    : null;
+  const modelId = petPersonaModel ? petPersonaModel.value : '';
+  if (!modelId) {
+    if (petPersonaMsg) petPersonaMsg.textContent = '先选一个角色。';
+    return;
+  }
+  if (opt && opt.disabled) {
+    if (petPersonaMsg) petPersonaMsg.textContent = '这个模型还没填人格：去「模型中心」给它写一份再来。';
+    return;
+  }
+  wsp.modelId = modelId;
+  if (petPersonaMsg) petPersonaMsg.textContent = '';
+  showWspStep(2);
+});
+
+$('wsp-next-2')?.addEventListener('click', async () => {
+  wsp.memory = Boolean(petPersonaMemory && petPersonaMemory.checked);
+  showWspStep(3);
+  await refreshWorkspaces();
+  renderPetWsList();
+});
+
+$('wsp-prev-2')?.addEventListener('click', () => showWspStep(1));
+$('wsp-prev-3')?.addEventListener('click', () => showWspStep(2));
+$('wsp-prev-4')?.addEventListener('click', () => showWspStep(3));
+
+petPersonaWorkspaceBtn?.addEventListener('click', async () => {
+  if (!petWsList) return;
+  if (!petWsList.hidden) {
+    petWsList.hidden = true;
+    return;
+  }
+  petWsList.hidden = false;
+  await refreshWorkspaces();
+  renderPetWsList();
+});
+
+petWsList?.addEventListener('click', async (e) => {
+  // 列表会整块重绘，节点一脱离文档，文档级「点外面关闭」就会误判
+  e.stopPropagation();
+  const more = e.target.closest('[data-more]');
+  if (more) {
+    if (!window.hallAPI || typeof window.hallAPI.chooseWorkspace !== 'function') return;
+    try {
+      const res = await window.hallAPI.chooseWorkspace();
+      if (!res || !res.ok) return;
+      petWsList.hidden = true;
+      await refreshPersona();
+      await refreshPetPersona();
+      renderPetWsList();
+    } catch (err) {
+      const msg = $('wsp-ws-msg');
+      if (msg) msg.textContent = err.message || '切换失败';
+    }
+    return;
+  }
+
+  const item = e.target.closest('.ws-item');
+  if (!item || item.classList.contains('missing')) return;
+  const target = item.dataset.path;
+  if (!target) return;
+  petWsList.hidden = true;
+  await switchPetWorkspace(target);
+});
+
+$('wsp-next-3')?.addEventListener('click', () => {
+  const confirmMsg = $('wsp-confirm-msg');
+  if (confirmMsg) {
+    confirmMsg.textContent = '';
+    confirmMsg.classList.remove('ok');
+  }
+  const opt = petPersonaModel && petPersonaModel.selectedOptions && petPersonaModel.selectedOptions[0];
+  const summary = $('wsp-summary');
+  if (summary) {
+    const curWs = workspaceInfo && workspaceInfo.list
+      ? workspaceInfo.list.find((w) => w.current)
+      : null;
+    const wsShort = shortPath((personaInfo && personaInfo.workspace) || (curWs && curWs.path) || '');
+    const who = opt ? opt.textContent : wsp.modelId;
+    summary.textContent = `确认后，把「${who}」的人格写进 ${wsShort} 的 AGENTS.md。`;
+  }
+  showWspStep(4);
+});
+
+$('wsp-confirm')?.addEventListener('click', () => {
+  wsp.memory = Boolean(petPersonaMemory && petPersonaMemory.checked);
+  void applyPetPersona({
+    modelId: wsp.modelId || (petPersonaModel ? petPersonaModel.value : ''),
+    memory: wsp.memory,
+    level: wsp.level,
+  });
+});
+
+$('wsp-disable')?.addEventListener('click', () => { void disablePetPersona(); });
+$('wsp-reopen')?.addEventListener('click', () => {
+  const wiz = $('wsp-wizard');
+  const done = $('wsp-done');
+  if (done) done.hidden = true;
+  if (wiz) wiz.hidden = false;
+  showWspStep(1);
+});
+
+btnMemoryToPet?.addEventListener('click', async () => {
+  if (!window.hallAPI || typeof window.hallAPI.petMemorySync !== 'function') return;
+  if (memorySyncNote) memorySyncNote.textContent = '正在同步…';
+  try {
+    const res = await window.hallAPI.petMemorySync();
+    if (memorySyncNote) {
+      memorySyncNote.textContent = res && res.ok
+        ? `已同步 ${res.added} 条，桌宠那边共 ${res.total} 条。`
+        : (res && res.message) || '同步失败';
+    }
+  } catch (err) {
+    if (memorySyncNote) memorySyncNote.textContent = err.message || '同步失败';
+  }
+});
+
+async function refreshAffection() {
+  if (!window.hallAPI || typeof window.hallAPI.affectionStatus !== 'function') return;
+  try {
+    const res = await window.hallAPI.affectionStatus();
+    if (!res || !res.ok) return;
+    if (affectionEnabled) affectionEnabled.checked = res.enabled === true;
+    if (affectionStateEl) {
+      affectionStateEl.textContent = res.favor == null
+        ? (res.message || '桌宠没在运行，读不到当前好感度')
+        : `当前好感度 ${res.favor}${res.tension ? '（心里还压着一件事）' : ''}`;
+    }
+  } catch (err) {
+    /* 静默 */
+  }
+}
+
+affectionEnabled?.addEventListener('change', async () => {
+  if (!window.hallAPI || typeof window.hallAPI.affectionEnable !== 'function') return;
+  try {
+    const res = await window.hallAPI.affectionEnable(affectionEnabled.checked);
+    if (!res || !res.ok) {
+      if (affectionMsgEl) affectionMsgEl.textContent = (res && res.message) || '保存失败';
+      return;
+    }
+    if (affectionMsgEl) {
+      affectionMsgEl.textContent = res.enabled
+        ? '已打开：工作台里的对话也会计入好感度。'
+        : '已关闭：好感度只在桌宠里变化。';
+      affectionMsgEl.classList.toggle('ok', res.enabled);
+    }
+    await refreshAffection();
+  } catch (err) {
+    if (affectionMsgEl) affectionMsgEl.textContent = err.message || '保存失败';
+  }
+});
+
+if (window.hallAPI && typeof window.hallAPI.onAffectionChanged === 'function') {
+  window.hallAPI.onAffectionChanged((payload) => {
+    if (!payload || !affectionStateEl) return;
+    const delta = Number(payload.delta) || 0;
+    affectionStateEl.textContent = `当前好感度 ${payload.favor}（工作台 ${delta > 0 ? '+' : ''}${delta}）`;
+  });
+}
+
+loadPetPersonaOptions();
+refreshPetPersona();
+refreshAffection();
+
+
 // -----------------------------------------------------------------------------
 // 使用说明弹窗
 // 内容来自 docs/ 里的 Markdown，每次打开都重新读，改完文档不用重开应用。
@@ -1689,7 +2493,7 @@ async function openGuide() {
   closePlays();
 
   guideModal.hidden = false;
-  suppressDsh();
+  if (window.t76) window.t76.show('guide');
   guideBody.scrollTop = 0;
   if (!guideBody.childElementCount) {
     guideBody.innerHTML = '<p class="guide-loading">正在读取说明…</p>';
@@ -1717,9 +2521,11 @@ async function openGuide() {
 }
 
 function closeGuide() {
-  if (!guideModal || guideModal.hidden) return;
-  guideModal.hidden = true;
-  restoreDsh();
+  if (!guideModal) return;
+  const onGuide = window.t76 ? window.t76.page === 'guide' : !guideModal.hidden;
+  if (!onGuide) return;
+  if (window.t76) window.t76.show('work');
+  else guideModal.hidden = true;
   if (guideBody) guideBody.innerHTML = '';
   $('btn-open-guide')?.focus({ preventScroll: true });
 }
@@ -1733,11 +2539,10 @@ $('btn-guide-close')?.addEventListener('click', closeGuide);
 // 入口是顶栏问号，Esc / 点遮罩 / ✕ 都能关。
 // -----------------------------------------------------------------------------
 function openHelp() {
-  if (!helpModal || !helpModal.hidden) return;
-  // 顶栏问号的指南同样会被招式库窗口盖住
+  if (!helpModal) return;
   closePlays();
-  helpModal.hidden = false;
-  suppressDsh();
+  if (window.t76) window.t76.show('help');
+  else helpModal.hidden = false;
   if (helpBody) {
     helpBody.scrollTop = 0;
     helpBody.focus({ preventScroll: true });
@@ -1745,9 +2550,12 @@ function openHelp() {
 }
 
 function closeHelp() {
-  if (!helpModal || helpModal.hidden) return;
-  helpModal.hidden = true;
-  restoreDsh();
+  if (!helpModal) return;
+  if (window.t76 && window.t76.page === 'help') {
+    window.t76.show('work');
+  } else {
+    helpModal.hidden = true;
+  }
   $('btn-help')?.focus({ preventScroll: true });
 }
 
@@ -2064,37 +2872,15 @@ setInterval(tick, 30 * 1000);
 // =============================================================================
 
 // -----------------------------------------------------------------------------
-// 主题（纯配色，不动视频）
+// 主题：新 UI 只有一套终端配色（黑底 / 黄线 / 奶白），切换入口已删除。
+// 保留 applyTheme 名字，旧调用点（getConfig 初始化）仍然可以用。
 // -----------------------------------------------------------------------------
-const THEME_LABELS = { night: '深夜', dawn: '清晨', rain: '雨天', cafe: '咖啡馆' };
-const THEME_IDS = Object.keys(THEME_LABELS);
-let themeId = 'night';
+let themeId = 'terminal';
 
-function applyTheme(theme, opts = {}) {
-  const next = THEME_IDS.includes(theme) ? theme : 'night';
-  themeId = next;
-  document.body.dataset.theme = next;
-  document.querySelectorAll('#theme-swatches button').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.theme === next);
-  });
-  const eyebrow = document.querySelector('.eyebrow');
-  if (eyebrow) eyebrow.textContent = THEME_LABELS[next] + ' · 工作室';
-  if (!opts.silent) showToast('主题：' + THEME_LABELS[next], 1800);
+function applyTheme() {
+  themeId = 'terminal';
+  document.body.dataset.theme = 'terminal';
 }
-
-document.querySelectorAll('#theme-swatches button').forEach((btn) => {
-  btn.addEventListener('click', async () => {
-    const next = btn.dataset.theme;
-    applyTheme(next);
-    if (window.hallAPI && window.hallAPI.setTheme) {
-      try {
-        await window.hallAPI.setTheme(next);
-      } catch {
-        /* 立即生效已经完成，持久化失败下次回到默认 */
-      }
-    }
-  });
-});
 
 // -----------------------------------------------------------------------------
 // 环境音
@@ -2481,8 +3267,13 @@ async function refreshNotices(markRead = false) {
 
 $('btn-notices')?.addEventListener('click', async (e) => {
   e.stopPropagation();
-  if (!window.hallAPI || !window.hallAPI.openPanel) return;
-  await window.hallAPI.openPanel('notices', { anchor: anchorRect('btn-notices') });
+  closePlays();
+  if (window.t76) window.t76.show('notices');
+  renderNoticeList();
+  refreshNotices(true);
+  if (window.hallAPI && window.hallAPI.markNoticesRead) {
+    await window.hallAPI.markNoticesRead().catch(() => {});
+  }
 });
 
 $('btn-notice-clear')?.addEventListener('click', async () => {
@@ -2496,7 +3287,7 @@ $('btn-notice-clear')?.addEventListener('click', async () => {
 document.addEventListener('click', (e) => {
   if (!noticePop || noticePop.hidden) return;
   if (e.target.closest('#notice-pop') || e.target.closest('#btn-notices')) return;
-  noticePop.hidden = true;
+  if (window.t76 && window.t76.page === 'notices') window.t76.show('work');
 });
 
 if (window.hallAPI && window.hallAPI.onNoticesRead) {
@@ -2583,7 +3374,7 @@ function paintFocusClock() {
     rounds.textContent = focusTodayRounds > 0 ? '今天 ' + focusTodayRounds + ' 轮' : '';
   }
   const hudLabel = $('focus-hud-label');
-  if (hudLabel) hudLabel.textContent = focusSnap.paused ? '已暂停' : '专注中';
+  if (hudLabel) hudLabel.textContent = focusSnap.paused ? 'PAUSED' : 'FOCUSING';
   const pauseBtn = $('btn-focus-pause');
   if (pauseBtn) pauseBtn.textContent = focusSnap.paused ? '继续' : '暂停';
 }
@@ -2619,6 +3410,8 @@ function renderFocus(snap) {
   const immersive = focusSnap.phase === 'work';
 
   document.body.classList.toggle('focus-mode', immersive);
+  // 动画模块监听这个事件：专注时关上大门并停住画面，退出后再打开。
+  window.dispatchEvent(new CustomEvent('wb:focus', { detail: { immersive } }));
   if (focusHud) focusHud.hidden = !immersive;
 
   if (focusCard) {
@@ -2829,6 +3622,7 @@ async function previewPersonaDiff() {
   personaDiffEl.hidden = false;
 }
 
+
 $('btn-persona-edit')?.addEventListener('click', () => {
   if (personaEditor && !personaEditor.hidden) {
     personaEditor.hidden = true;
@@ -2999,17 +3793,12 @@ async function refreshUsage() {
 
 $('btn-usage')?.addEventListener('click', (e) => {
   e.stopPropagation();
-  if (!window.hallAPI || !window.hallAPI.openPanel) return;
-  window.hallAPI.openPanel('usage', { anchor: anchorRect('btn-usage') });
+  closePlays();
+  if (window.t76) window.t76.show('usage');
+  refreshUsage();
 });
 
 $('btn-usage-refresh')?.addEventListener('click', () => refreshUsage());
-
-document.addEventListener('click', (e) => {
-  if (!usagePop || usagePop.hidden) return;
-  if (e.target.closest('#usage-pop') || e.target.closest('#btn-usage')) return;
-  usagePop.hidden = true;
-});
 
 $('usage-recent')?.addEventListener('click', async (e) => {
   const item = e.target.closest('.usage-session');
@@ -3251,6 +4040,15 @@ const btnPlaysBack = $('btn-plays-back');
 const btnPlaysCopy = $('btn-plays-copy');
 
 let playsDetailId = null;
+
+// 抽屉只盖消息区：按 #dialog-panel 的实际位置和高度定位，窗口变化时重算
+function placePlays() {
+  const pane = $('dialog-panel');
+  if (!playsEl || !pane) return;
+  const r = pane.getBoundingClientRect();
+  playsEl.style.setProperty('--plays-top', `${Math.round(r.top)}px`);
+  playsEl.style.setProperty('--plays-h', `${Math.round(r.height)}px`);
+}
 let recoSeq = 0;
 
 /** 兜底最低高度：只防「屏幕几乎占满窗口」时算成 0 或负数，正常窗口用不到 */
@@ -3304,7 +4102,7 @@ function renderPlayList() {
 
   playsList.textContent = '';
   playsList.appendChild(frag);
-  playsSub.textContent = count + ' 条';
+  playsSub.textContent = count + ' ITEMS';
 }
 
 /** 推荐栏的初始状态：给一句能立刻照做的提示，别留一块空的框 */
@@ -3320,31 +4118,36 @@ function resetReco() {
 // 招式库现在是一个贴着工作台底边滑出的独立窗口：
 // 笔记本不再上移，DSH 上半屏照常可见，也不会有原生视图压住抽屉。
 function openPlays() {
-  if (!playsEl || playsOpen) return;
-  // 遮罩开着时先收掉（⌘J 能绕过遮罩），不然抽屉会盖在设置/指南上面
+  if (!playsEl || !playsEl.hidden) return;
+  playsOpen = false;
   if (settings && !settings.hidden) closeSettings();
   if (guideModal && !guideModal.hidden) closeGuide();
   if (helpModal && !helpModal.hidden) closeHelp();
+  if (window.t76 && window.t76.page !== 'work') window.t76.show('work');
   playsOpen = true;
-  if (window.hallAPI && window.hallAPI.openPanel) {
-    const r = slot ? slot.getBoundingClientRect() : null;
-    window.hallAPI.openPanel('plays', {
-      slot: r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null,
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-    });
-  }
+  renderPlayList();
+  placePlays();
+  playsEl.hidden = false;
 }
+window.addEventListener('resize', () => {
+  if (playsEl && !playsEl.hidden) placePlays();
+});
+// 折叠会话区会改变消息区高度，抽屉开着时跟着重算
+$('btn-sessions-toggle')?.addEventListener('click', () => {
+  requestAnimationFrame(() => {
+    if (playsEl && !playsEl.hidden) placePlays();
+  });
+});
 
 function closePlays() {
-  if (!playsOpen) return;
+  if (!playsEl || playsEl.hidden) return;
   playsOpen = false;
-  if (window.hallAPI && window.hallAPI.closePanel) {
-    window.hallAPI.closePanel('plays');
-  }
+  playsEl.hidden = true;
+  if (playsDetail) playsDetail.hidden = true;
 }
 
 function togglePlays() {
-  if (playsOpen) closePlays();
+  if (playsEl && !playsEl.hidden) closePlays();
   else openPlays();
 }
 
@@ -3558,3 +4361,1934 @@ if (playsEl) {
 
 // 静态文案里的 ⌘ 换成当前平台的写法（指南、顶栏 title 都在 document 里）
 localizeShortcuts(document.body);
+
+// =============================================================================
+// 工作台（自绘）
+//
+// DSH 页面留在后台跑，这里只吃它映射出来的快照：
+//   会话列表 / 当前会话消息 / 忙闲 / 授权状态。
+// 操作一律回传 mapCmd，由主进程转给页面里注入的 __petMap。
+// =============================================================================
+(() => {
+  const root = $('workbench');
+  if (!root || !window.hallAPI || !window.hallAPI.onMapState) return;
+
+  const rail = $('wb-sessions');
+  const msgsEl = $('wb-msgs');
+  const navEl = $('wb-nav');
+  const statsEl = $('wb-stats');
+  const statTurns = $('wb-stat-turns');
+  const statTokens = $('wb-stat-tokens');
+  const statCtx = $('wb-stat-ctx');
+  const activeEl = $('wb-active');
+  const busyEl = $('wb-busy');
+  const stopEl = $('wb-stop');
+  const authEl = $('wb-auth');
+  const authDesc = $('wb-auth-desc');
+  const input = $('wb-input');
+  const sendBtn = $('wb-send');
+  const newBtn = $('wb-new');
+  const grantBtn = $('wb-grant');
+  const syncBtn = $('wb-sync');
+  const attachBtn = $('wb-attach');
+  const stripEl = $('wb-attach-strip');
+  const modelBar = $('wb-modelbar');
+  const modelBtn = $('wb-model-btn');
+  const modelNameEl = $('wb-model-name');
+  const modelEffEl = $('wb-model-effort');
+  // 批准队列（同一时间只显示一张）
+  const approvalEl = $('wb-approval');
+  const approvalCountEl = $('wb-approval-count');
+  const approvalTextEl = $('wb-approval-text');
+  const approvalAllowEl = $('wb-approval-allow');
+  const approvalDenyEl = $('wb-approval-deny');
+  const approvalNoteEl = $('wb-approval-note');
+  const approvalNativeEl = $('wb-approval-native');
+
+  let state = null;
+  let stickBottom = true;
+  let indexSessions = [];
+  let indexLoading = false;
+  let detail = null;
+  let detailId = '';
+  let detailLoading = false;
+  let pending = [];
+  let turnEls = [];
+  let showArchived = false;
+  let menuEl = null;
+  let modelCur = null;
+  let modelMenuEl = null;
+  let modelData = { groups: [], efforts: [], at: 0 };
+  let modelScreen = 'root';
+  let effortLoading = false;
+  let effortFailed = false;
+  let lastModelTry = 0;
+  let pendingWs = '';
+  let navActive = -1;
+  // 已点过、等 DSH 真正移除的批准卡：key -> 时间戳
+  const approvalSubmitted = new Map();
+  let approvalPlan = { current: null, rest: [], total: 0, pending: 0, waiting: 0 };
+  let approvalShownKey = '';
+  let approvalBusy = false;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  let scrollTick = 0;
+  msgsEl.addEventListener('scroll', () => {
+    stickBottom = msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 48;
+    if (scrollTick) return;
+    scrollTick = requestAnimationFrame(() => {
+      scrollTick = 0;
+      syncNavToScroll();
+    });
+  });
+
+  async function cmd(name, arg) {
+    try {
+      const res = await window.hallAPI.mapCmd(name, arg);
+      if (res && !res.ok && res.message) console.warn('[工作台] ' + name + ' 失败：' + res.message);
+      return res;
+    } catch (err) {
+      console.warn('[工作台] 命令失败：' + err.message);
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 团队批准队列：同一时间只露一张，点完立刻让位给下一张
+  // ---------------------------------------------------------------------------
+
+  function approvalList() {
+    return state && Array.isArray(state.approvals) ? state.approvals : [];
+  }
+
+  // 动画和界面共用这个口径：票点完了就别再演批准。
+  function pendingApprovals() {
+    return approvalPlan && approvalPlan.current ? approvalPlan.waiting : 0;
+  }
+
+  function renderApprovals() {
+    if (!approvalEl) return;
+    const q = window.__petApprovalQueue;
+    const list = approvalList();
+    if (q && typeof q.pruneSubmitted === 'function') {
+      q.pruneSubmitted(approvalSubmitted, list, Date.now());
+    }
+    approvalPlan = q && typeof q.planQueue === 'function'
+      ? q.planQueue(list, approvalSubmitted, Date.now())
+      : { current: list[0] || null, rest: list.slice(1), total: list.length, pending: 0, waiting: list.length };
+    const hadPending = hallApprovalPending;
+    hallApprovalPending = approvalPlan.current ? 1 : 0;
+    if (hadPending !== hallApprovalPending) paintStatusLabel();
+
+    const cur = approvalPlan.current;
+    if (!cur) {
+      approvalEl.hidden = true;
+      approvalShownKey = '';
+      approvalBusy = false;
+      // 隐藏后别把上一张卡的正文留在 DOM 里（复制/读屏会读到已经不存在的批准）。
+      if (approvalTextEl.textContent) approvalTextEl.textContent = '';
+      if (approvalTextEl.title) approvalTextEl.title = '';
+      if (approvalCountEl.textContent) approvalCountEl.textContent = '';
+      if (approvalNoteEl.textContent) approvalNoteEl.textContent = '';
+      return;
+    }
+
+    approvalEl.hidden = false;
+    if (cur.key !== approvalShownKey) {
+      approvalShownKey = cur.key;
+      approvalTextEl.textContent = q && q.formatApprovalText
+        ? q.formatApprovalText(cur.text, 240)
+        : String(cur.text || '');
+      approvalTextEl.title = String(cur.text || '');
+      approvalBusy = false;
+      approvalAllowEl.disabled = false;
+      approvalDenyEl.disabled = false;
+      approvalNoteEl.textContent = '';
+      approvalNoteEl.dataset.tone = '';
+    }
+    approvalCountEl.textContent = approvalPlan.total > 1
+      ? `第 1 / ${approvalPlan.total} 张`
+      : '待处理';
+    if (approvalPlan.rest.length) {
+      approvalNoteEl.textContent = `后面还有 ${approvalPlan.rest.length} 张排队`;
+      approvalNoteEl.dataset.tone = '';
+    }
+  }
+
+  async function submitApproval(kind) {
+    const cur = approvalPlan && approvalPlan.current;
+    if (!cur || approvalBusy) return;
+    approvalBusy = true;
+    approvalAllowEl.disabled = true;
+    approvalDenyEl.disabled = true;
+    approvalNoteEl.textContent = kind === 'approve' ? '正在批准…' : '正在拒绝…';
+    approvalNoteEl.dataset.tone = '';
+    approvalSubmitted.set(cur.key, Date.now());
+
+    const res = await cmd(kind, { key: cur.key });
+    approvalBusy = false;
+
+    if (!res || !res.ok) {
+      // DSH 没接住：撤回标记，让这张卡重新露出来，用户可以再点一次。
+      approvalSubmitted.delete(cur.key);
+      approvalShownKey = '';
+      renderApprovals();
+      paintAnim();
+      if (approvalPlan.current) {
+        approvalNoteEl.textContent = '提交失败，可能已被 DSH 处理，请再点一次';
+        approvalNoteEl.dataset.tone = 'warn';
+      }
+      return;
+    }
+
+    approvalShownKey = '';
+    renderApprovals();
+    paintAnim();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 会话列表
+  // ---------------------------------------------------------------------------
+
+  function agoText(at) {
+    if (!at) return '';
+    const diff = Date.now() - at;
+    if (diff < 0) return '';
+    const min = Math.round(diff / 60000);
+    if (min < 1) return '刚刚';
+    if (min < 60) return min + ' 分钟';
+    const hour = Math.round(min / 60);
+    if (hour < 24) return hour + ' 小时';
+    const day = Math.round(hour / 24);
+    if (day < 30) return day + ' 天';
+    return Math.round(day / 30) + ' 个月';
+  }
+
+  async function loadSessionIndex(force) {
+    if (indexLoading) return;
+    if (!window.hallAPI || !window.hallAPI.sessionIndex) return;
+    indexLoading = true;
+    try {
+      const res = force && window.hallAPI.sessionSync
+        ? await window.hallAPI.sessionSync()
+        : await window.hallAPI.sessionIndex();
+      if (res && res.ok) {
+        indexSessions = res.sessions || [];
+        renderSessions();
+      } else if (res && res.message) {
+        console.warn('[工作台] 会话同步失败：' + res.message);
+      }
+    } catch {
+      /* 索引读不到就退回 DSH 快照里的会话 */
+    } finally {
+      indexLoading = false;
+    }
+  }
+
+  function closeMenu() {
+    if (menuEl) {
+      menuEl.remove();
+      menuEl = null;
+    }
+  }
+
+  function openMenu(anchor, items) {
+    closeMenu();
+    const box = document.createElement('div');
+    box.className = 'wb-menu';
+    for (const item of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'wb-menu-item' + (item.danger ? ' is-danger' : '');
+      btn.textContent = item.label;
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        closeMenu();
+        item.run();
+      });
+      box.appendChild(btn);
+    }
+    document.body.appendChild(box);
+    const rect = anchor.getBoundingClientRect();
+    const width = 168;
+    box.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
+    box.style.top = Math.min(rect.bottom + 4, window.innerHeight - 140) + 'px';
+    menuEl = box;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 模型选择：位置跟 DSH 一样（输入框下面一行），目录从 DSH 的模型菜单读出来
+  // ---------------------------------------------------------------------------
+
+  let modelErrEl = null;
+
+  // 各家的档位名字不一样（DeepSeek 是 Off/Low/High/Max，Kimi 是 Default/Max…），
+  // 这里只给认识的档位加一句说明，认不出就留空。
+  const EFFORT_HINT = {
+    Off: '不思考',
+    Default: '模型默认',
+    Low: '快',
+    Medium: '中',
+    High: '默认',
+    Max: '最慢最准',
+  };
+
+  function closeModelMenu() {
+    if (modelMenuEl) {
+      modelMenuEl.remove();
+      modelMenuEl = null;
+    }
+    modelErrEl = null;
+    if (modelBtn) modelBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function showModelError(text) {
+    if (!modelMenuEl) return;
+    if (!modelErrEl) {
+      modelErrEl = document.createElement('div');
+      modelErrEl.className = 'wb-model-note is-fail';
+      modelMenuEl.appendChild(modelErrEl);
+    }
+    modelErrEl.textContent = text;
+    modelErrEl.scrollIntoView({ block: 'nearest' });
+  }
+
+  function paintModel(cur) {
+    if (!cur || !modelBtn) return;
+    modelCur = cur;
+    const name = cur.name || cur.model || '';
+    if (!name) return;
+    modelBar.hidden = false;
+    modelNameEl.textContent = name;
+    modelEffEl.textContent = cur.effort || '';
+    modelBtn.title = '更换模型 — ' + [cur.provider, cur.model].filter(Boolean).join(' · ');
+    paintAnim();
+  }
+
+  async function refreshModel() {
+    const res = await cmd('modelState');
+    if (res && res.ok && res.current) {
+      paintModel(res.current);
+      return true;
+    }
+    return false;
+  }
+
+  function placeModelMenu(box) {
+    let rect = modelBtn.getBoundingClientRect();
+    // 模型行还没画出来时按钮是 0x0，菜单会跑到视口外面去：退回输入区定位
+    if (rect.height < 8) {
+      const compose = $('compose-panel');
+      const c = compose ? compose.getBoundingClientRect() : { top: window.innerHeight - 120, left: 240 };
+      rect = { top: c.top, left: c.left + 12, width: 0, height: 0 };
+    }
+    const width = 288;
+    box.style.width = width + 'px';
+    box.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
+    box.style.bottom = Math.round(window.innerHeight - rect.top + 6) + 'px';
+    box.style.maxHeight = Math.round(Math.max(150, Math.min(rect.top - 18, window.innerHeight * 0.54))) + 'px';
+  }
+
+  function modelEntry(label, value, screen) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wb-model-entry';
+    const k = document.createElement('span');
+    k.className = 'wb-model-entry-k';
+    k.textContent = label;
+    const v = document.createElement('span');
+    v.className = 'wb-model-entry-v';
+    v.textContent = value || '\u2014';
+    const caret = document.createElement('span');
+    caret.className = 'wb-model-entry-caret';
+    caret.textContent = '\u25B8';
+    btn.append(k, v, caret);
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      renderModelScreen(screen);
+    });
+    return btn;
+  }
+
+  function backRow() {
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'wb-model-back';
+    back.textContent = '\u2039 BACK';
+    back.addEventListener('click', (event) => {
+      event.stopPropagation();
+      renderModelScreen('root');
+    });
+    return back;
+  }
+
+  // 一个自绘浮层换三种屏：root（模型 / 推理等级）→ 模型列表 → 推理等级档位。
+  // 这样点开只跟 DSH 打一次交道，之后切屏是纯本地，不会卡。
+  function renderModelScreen(screen) {
+    if (!modelMenuEl) return;
+    modelScreen = screen;
+    modelMenuEl.textContent = '';
+    modelErrEl = null;
+
+    if (screen === 'root') {
+      modelMenuEl.appendChild(modelEntry('模型', modelCur && modelCur.name, 'models'));
+      modelMenuEl.appendChild(modelEntry('推理等级', modelCur && modelCur.effort, 'efforts'));
+    } else {
+      modelMenuEl.appendChild(backRow());
+    }
+
+    if (screen === 'models') {
+      if (!modelData.groups.length) {
+        const err = document.createElement('div');
+        err.className = 'wb-model-note is-fail';
+        err.textContent = '读不到模型列表（DSH 未连接？）';
+        modelMenuEl.appendChild(err);
+      }
+      for (const g of modelData.groups) {
+        const head = document.createElement('div');
+        head.className = 'wb-model-group';
+        head.textContent = g.title;
+        modelMenuEl.appendChild(head);
+        for (const m of g.models) {
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'wb-model-item';
+          const on = modelCur && modelCur.provider === g.id && modelCur.model === m.id;
+          item.dataset.on = on ? '1' : '0';
+          const nm = document.createElement('span');
+          nm.className = 'wb-model-item-name';
+          nm.textContent = m.name;
+          item.appendChild(nm);
+          item.addEventListener('click', async (event) => {
+            event.stopPropagation();
+            if (item.dataset.busy === '1') return;
+            item.dataset.busy = '1';
+            const r = await cmd('modelPick', { provider: g.id, model: m.id });
+            if (r && r.current) paintModel(r.current);
+            if (!r || !r.ok) {
+              item.dataset.busy = '0';
+              item.classList.add('is-fail');
+              showModelError((r && r.message) || '切换被 DSH 拒绝');
+              return;
+            }
+            // 不同模型支持的推理等级不一样，换模型后档位列表必须重读
+            modelData.efforts = [];
+            effortFailed = false;
+            closeModelMenu();
+            if (detailId) setTimeout(() => loadDetail(detailId, true), 600);
+          });
+          modelMenuEl.appendChild(item);
+        }
+      }
+    }
+
+    if (screen === 'efforts') {
+      if (!modelData.efforts.length) {
+        if (!effortFailed && !effortLoading) {
+          effortLoading = true;
+          const note = document.createElement('div');
+          note.className = 'wb-model-note';
+          note.textContent = 'READING\u2026';
+          modelMenuEl.appendChild(note);
+          cmd('effortCatalog').then((r) => {
+            effortLoading = false;
+            if (r && r.ok && (r.efforts || []).length) modelData.efforts = r.efforts;
+            else effortFailed = true;
+            if (modelMenuEl && modelScreen === 'efforts') renderModelScreen('efforts');
+          });
+          placeModelMenu(modelMenuEl);
+          return;
+        }
+        const err = document.createElement('div');
+        err.className = 'wb-model-note is-fail';
+        err.textContent = '读不到推理等级（DSH 未连接？）';
+        modelMenuEl.appendChild(err);
+      }
+      for (const ef of modelData.efforts) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'wb-model-item wb-effort-item';
+        const on = modelCur && String(modelCur.effort || '').toLowerCase() === ef.id.toLowerCase();
+        item.dataset.on = on ? '1' : '0';
+        const nm = document.createElement('span');
+        nm.className = 'wb-model-item-name';
+        nm.textContent = ef.id;
+        item.appendChild(nm);
+        const note = document.createElement('span');
+        note.className = 'wb-model-item-note';
+        note.textContent = EFFORT_HINT[ef.id] || '';
+        item.appendChild(note);
+        item.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          if (item.dataset.busy === '1') return;
+          item.dataset.busy = '1';
+          const r = await cmd('effortPick', { effort: ef.id });
+          if (r && r.current) paintModel(r.current);
+          if (!r || !r.ok) {
+            item.dataset.busy = '0';
+            item.classList.add('is-fail');
+            showModelError((r && r.message) || '切换被 DSH 拒绝');
+            return;
+          }
+          closeModelMenu();
+        });
+        modelMenuEl.appendChild(item);
+      }
+    }
+
+    placeModelMenu(modelMenuEl);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 新建会话：先选工作区
+  //
+  // 以前点顶部「+」直接 cmd('newSession')，DSH 会落在它的 defaultWorkspaceId 上。
+  // 用户明明没选那个工作区，会话却归了进去（11-21 反馈）。
+  // 这里改成显式选择：列出 workspace.json 里的全部工作区，点哪个建在哪个。
+  // ---------------------------------------------------------------------------
+  let wsPickerEl = null;
+
+  function closeWsPicker() {
+    if (!wsPickerEl) return;
+    wsPickerEl.remove();
+    wsPickerEl = null;
+  }
+
+  async function openWsPicker(anchorEl) {
+    closeWsPicker();
+    const box = document.createElement('div');
+    box.className = 'wb-model-menu wb-ws-picker';
+    box.setAttribute('role', 'menu');
+    document.body.appendChild(box);
+    wsPickerEl = box;
+
+    const rect = anchorEl.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 300)) + 'px';
+    box.style.top = (rect.bottom + 6) + 'px';
+
+    const note = document.createElement('div');
+    note.className = 'wb-model-note';
+    note.textContent = 'READING WORKSPACES\u2026';
+    box.appendChild(note);
+
+    // 点外部收起（捕获阶段，避免被按钮自己的 click 吞掉）
+    const onDoc = (event) => {
+      if (wsPickerEl !== box) {
+        document.removeEventListener('pointerdown', onDoc, true);
+        return;
+      }
+      if (box.contains(event.target) || anchorEl.contains(event.target)) return;
+      closeWsPicker();
+      document.removeEventListener('pointerdown', onDoc, true);
+    };
+    setTimeout(() => document.addEventListener('pointerdown', onDoc, true), 0);
+
+    const res = await window.hallAPI.workspaces();
+    if (wsPickerEl !== box) return;
+    box.textContent = '';
+
+    const head = document.createElement('div');
+    head.className = 'wb-model-group';
+    head.textContent = '新建到哪个工作区';
+    box.appendChild(head);
+
+    const list = (res && res.ok && res.list) || [];
+    if (!list.length) {
+      const err = document.createElement('div');
+      err.className = 'wb-model-note is-fail';
+      err.textContent = '读不到工作区列表，请先在工作台左侧添加一个。';
+      box.appendChild(err);
+      return;
+    }
+
+    const here = window.__wbWs || '';
+    for (const w of list) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'wb-model-item';
+      item.dataset.on = w.id && w.id === here ? '1' : '0';
+      const nm = document.createElement('span');
+      nm.className = 'wb-model-item-name';
+      nm.textContent = w.title || w.path;
+      item.appendChild(nm);
+      const sub = document.createElement('span');
+      sub.className = 'wb-ws-picker-path';
+      sub.textContent = w.path || '';
+      item.appendChild(sub);
+      item.title = w.path || '';
+      item.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        if (item.dataset.busy === '1') return;
+        item.dataset.busy = '1';
+        closeWsPicker();
+        pendingWs = w.title || '';
+        const r = await cmd('newSession', { ws: w.id || '' });
+        if (!r || !r.ok) {
+          pendingWs = '';
+          console.warn('[工作台] 新建会话失败');
+          showToast('新建会话失败，请重试');
+        }
+        setTimeout(() => loadSessionIndex(true), 900);
+      });
+      box.appendChild(item);
+    }
+  }
+
+  async function toggleModelMenu() {
+    if (modelMenuEl) {
+      closeModelMenu();
+      return;
+    }
+    modelBtn.setAttribute('aria-expanded', 'true');
+    const box = document.createElement('div');
+    box.className = 'wb-model-menu';
+    box.setAttribute('role', 'menu');
+    document.body.appendChild(box);
+    modelMenuEl = box;
+    modelScreen = 'root';
+    placeModelMenu(box);
+
+    // 目录一分钟内不重复读（读一次要开关一遍 DSH 菜单）；过期则先出旧目录再刷。
+    effortFailed = false;
+    const fresh = modelData.groups.length && Date.now() - modelData.at < 60000;
+    if (fresh) {
+      renderModelScreen('root');
+      return;
+    }
+    const loading = document.createElement('div');
+    loading.className = 'wb-model-note';
+    loading.textContent = 'READING CATALOG\u2026';
+    box.appendChild(loading);
+    const res = await cmd('modelCatalog');
+    if (!modelMenuEl) return;
+    if (res && res.current) paintModel(res.current);
+    if (res && res.ok && (res.groups || []).length) {
+      modelData.groups = res.groups;
+      modelData.at = Date.now();
+    }
+    renderModelScreen('root');
+  }
+
+  document.addEventListener('click', (event) => {
+    if (menuEl && !menuEl.contains(event.target)) closeMenu();
+    if (modelMenuEl && !modelMenuEl.contains(event.target) && !(modelBtn && modelBtn.contains(event.target))) {
+      closeModelMenu();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    closeMenu();
+    closeModelMenu();
+  });
+
+  function sessionRow(item, active) {
+    const row = document.createElement('div');
+    row.className = 'wb-sess-row';
+    row.dataset.active = active ? '1' : '0';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wb-sess';
+    btn.dataset.active = active ? '1' : '0';
+
+    const title = document.createElement('span');
+    title.className = 'wb-sess-title';
+    title.textContent = item.title;
+    const meta = document.createElement('span');
+    meta.className = 'wb-sess-meta';
+    const arch = item.archived ? '· 归档' : '';
+    meta.textContent = [item.time, arch].filter(Boolean).join(' ');
+    btn.append(title, meta);
+    btn.addEventListener('click', () => {
+      stickBottom = true;
+      cmd('openSession', { id: item.id, ws: item.workspaceId || '' });
+      loadDetail(item.id);
+    });
+
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'wb-sess-more';
+    more.title = '会话操作';
+    more.textContent = '⋯';
+    more.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openMenu(more, [
+        {
+          label: item.archived ? '取消归档' : '归档',
+          run: async () => {
+            const res = await window.hallAPI.sessionArchive(item.id, !item.archived);
+            if (!res || !res.ok) return console.warn('[工作台] 归档失败', res);
+            await loadSessionIndex(true);
+          },
+        },
+        {
+          label: '在 DSH 中打开',
+          run: () => cmd('openSession', { id: item.id, ws: item.workspaceId || '' }),
+        },
+        {
+          label: '删除（移到废纸篓）',
+          danger: true,
+          run: async () => {
+            if (!window.confirm(`删除会话「${item.title}」？\n会话目录会移到废纸篓，可恢复。`)) return;
+            const res = await window.hallAPI.sessionDelete(item.id);
+            if (!res || !res.ok) return console.warn('[工作台] 删除失败', res);
+            if (detailId === item.id) {
+              detail = null;
+              detailId = '';
+              renderThread();
+            }
+            await loadSessionIndex(true);
+          },
+        },
+      ]);
+    });
+
+    row.append(btn, more);
+    return row;
+  }
+
+  function renderSessions() {
+    const live = (state && state.sessions) || [];
+    const activeId = (live.find((x) => x.active) || {}).id || detailId || '';
+    let list;
+
+    if (indexSessions.length) {
+      list = indexSessions.map((s) => ({
+        id: s.id,
+        title: s.title,
+        at: s.at || 0,
+        time: agoText(s.at),
+        workspace: s.workspaceTitle,
+        workspaceId: s.workspaceId,
+        archived: Boolean(s.archived),
+        active: s.id === activeId,
+      }));
+    } else {
+      list = live.map((s) => ({ ...s, archived: false }));
+    }
+
+    list = list.filter((s) => showArchived || !s.archived);
+
+    // 团队页的预检要判断「工作区可写」，得知道当前会话在哪个目录
+    const activeRow = list.find((s) => s.active);
+    const activeIdx = activeRow ? indexSessions.find((x) => x.id === activeRow.id) : null;
+    window.__wbCwd = (activeIdx && activeIdx.cwd) || '';
+    // 团队页「新建会话」要指定落到哪个工作区，拿不到就退回刚点 + 时的那个
+    window.__wbWs = (activeIdx && activeIdx.workspaceId) || pendingWs || '';
+    // 团队页要显示「任务发到哪个会话」，标题比 id 好认
+    window.__wbActive = activeRow
+      ? { id: activeRow.id, title: activeRow.title || '未命名会话' }
+      : (state && state.active ? { id: state.active.id, title: state.active.title || '未命名会话' } : null);
+
+    // 刚点「+」建出来的会话还没落盘，索引里没有：按 active 补一行，否则点了像没反应
+    const liveActive = state && state.active ? state.active : null;
+    if (liveActive && liveActive.id && !list.some((s) => s.id === liveActive.id)) {
+      list.unshift({
+        id: liveActive.id,
+        title: liveActive.title || '未命名会话',
+        at: Date.now(),
+        time: '刚刚',
+        workspace: pendingWs,
+        workspaceId: '',
+        archived: false,
+        active: true,
+      });
+    }
+
+    rail.textContent = '';
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'wb-empty';
+      empty.style.margin = '18px 6px';
+      empty.textContent = 'NO SESSIONS';
+      rail.appendChild(empty);
+      return;
+    }
+
+    // 同一个工作区必须连着排，否则「默认工作区」会在列表里出现好几次。
+    const order = [];
+    for (const item of list) {
+      if (item.workspace && !order.includes(item.workspace)) order.push(item.workspace);
+    }
+    const activeWs = (list.find((x) => x.active) || {}).workspace;
+    if (activeWs) order.sort((a, b) => (a === activeWs ? -1 : b === activeWs ? 1 : 0));
+    list.sort((a, b) => {
+      const d = order.indexOf(a.workspace) - order.indexOf(b.workspace);
+      return d !== 0 ? d : (b.at || 0) - (a.at || 0);
+    });
+
+    let lastWs = null;
+    for (const item of list) {
+      if (item.workspace && item.workspace !== lastWs) {
+        lastWs = item.workspace;
+        const wsTitle = lastWs;
+        const head = document.createElement('div');
+        head.className = 'wb-ws';
+        const label = document.createElement('span');
+        label.textContent = wsTitle;
+        head.appendChild(label);
+
+        // 每个工作区自己的「新建会话」：DSH 的工作区行上有这个按钮
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'wb-ws-add';
+        add.title = '在「' + wsTitle + '」中新建会话';
+        add.textContent = '+';
+        add.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          pendingWs = wsTitle;
+          const res = await cmd('newSession', { ws: item.workspaceId || '' });
+          if (!res || !res.ok) console.warn('[工作台] 新建会话失败');
+          setTimeout(() => loadSessionIndex(true), 900);
+        });
+        head.appendChild(add);
+        rail.appendChild(head);
+      }
+      rail.appendChild(sessionRow(item, item.active));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 会话内容
+  // ---------------------------------------------------------------------------
+
+  async function loadDetail(id, quiet) {
+    if (!id || !window.hallAPI || !window.hallAPI.sessionDetail) return;
+    if (detailLoading && !quiet) return;
+    detailLoading = true;
+    if (!quiet) {
+      msgsEl.textContent = '';
+      const loading = document.createElement('div');
+      loading.className = 'wb-empty';
+      loading.textContent = 'LOADING TRANSCRIPT';
+      msgsEl.appendChild(loading);
+    }
+    try {
+      const res = await window.hallAPI.sessionDetail(id);
+      if (!res || !res.ok) {
+        if (!quiet) {
+          msgsEl.textContent = '';
+          const err = document.createElement('div');
+          err.className = 'wb-empty';
+          err.textContent = res && res.error === 'session-log-missing' ? '会话日志还没落盘' : '读不到这条会话的日志';
+          msgsEl.appendChild(err);
+        }
+        return;
+      }
+      detail = res;
+      detailId = id;
+      renderedTurns = 12;
+      activeEl.textContent = res.title || 'NO SESSION';
+      renderThread();
+      renderStats();
+      renderSessions();
+    } finally {
+      detailLoading = false;
+    }
+  }
+
+  function prettyJson(raw) {
+    if (!raw) return '';
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return String(raw);
+    }
+  }
+
+  function buildTool(block) {
+    const box = document.createElement('div');
+    box.className = 'wb-tool';
+    const head = document.createElement('div');
+    head.className = 'wb-tool-head';
+    const name = document.createElement('b');
+    name.textContent = block.name || 'tool';
+    head.appendChild(name);
+    if (block.summary) {
+      const sum = document.createElement('span');
+      sum.textContent = block.summary;
+      head.appendChild(sum);
+    }
+    box.appendChild(head);
+
+    const args = prettyJson(block.args && block.args.text);
+    if (args && args !== '{}') {
+      const pre = document.createElement('pre');
+      pre.className = 'wb-tool-args';
+      pre.textContent = args.length > 1200 ? args.slice(0, 1200) + '\n…' : args;
+      box.appendChild(pre);
+    }
+
+    if (block.result) {
+      const res = document.createElement('pre');
+      res.className = 'wb-tool-res' + (block.result.failed ? ' is-error' : '');
+      const body = block.result.text || '';
+      res.textContent = body.length > 2400 ? body.slice(0, 2400) + '\n… (已截断)' : body || '(无输出)';
+      box.appendChild(res);
+      if (block.result.clipped) {
+        const hint = document.createElement('span');
+        hint.className = 'wb-tool-hint';
+        hint.textContent = '输出过长，已截断';
+        box.appendChild(hint);
+      }
+    } else {
+      const wait = document.createElement('span');
+      wait.className = 'wb-tool-hint';
+      wait.textContent = '运行中…';
+      box.appendChild(wait);
+    }
+    return box;
+  }
+
+  function buildProcess(items) {
+    const wrap = document.createElement('details');
+    wrap.className = 'wb-proc';
+    const sum = document.createElement('summary');
+    const label = document.createElement('span');
+    label.className = 'wb-proc-label';
+    label.textContent = '思考与工具';
+    const meta = document.createElement('span');
+    meta.className = 'wb-proc-meta';
+    const thoughts = items.filter((x) => x.kind === 'thought').length;
+    const tools = items.filter((x) => x.kind === 'tool').length;
+    meta.textContent = [thoughts ? `${thoughts} 段思考` : '', tools ? `${tools} 次调用` : ''].filter(Boolean).join(' · ');
+    sum.append(label, meta);
+    wrap.appendChild(sum);
+
+    const body = document.createElement('div');
+    body.className = 'wb-proc-body';
+    wrap.appendChild(body);
+
+    // 一条会话可能有上千次工具调用：折叠时不建 DOM，展开时才填。
+    let built = false;
+    const fill = () => {
+      if (built) return;
+      built = true;
+      for (const item of items) {
+        if (item.kind === 'thought') {
+          const d = document.createElement('details');
+          d.className = 'wb-thought';
+          const sum = document.createElement('summary');
+          sum.textContent = '思考';
+          d.appendChild(sum);
+          // 思考正文也懒填，长会话里它们占大头
+          d.addEventListener('toggle', () => {
+            if (!d.open || d.dataset.built) return;
+            d.dataset.built = '1';
+            const pre = document.createElement('pre');
+            pre.textContent = item.text || '';
+            d.appendChild(pre);
+          });
+          body.appendChild(d);
+        } else {
+          body.appendChild(buildTool(item));
+        }
+      }
+    };
+    wrap.addEventListener('toggle', () => {
+      if (wrap.open) fill();
+    });
+    return wrap;
+  }
+
+  function buildAi(block) {
+    const box = document.createElement('div');
+    box.className = 'wb-ai';
+    const head = document.createElement('div');
+    head.className = 'wb-ai-head';
+    const who = document.createElement('span');
+    who.className = 'wb-ai-who';
+    who.textContent = 'DSH';
+    head.appendChild(who);
+    if (block.at) {
+      const at = document.createElement('span');
+      at.className = 'wb-ai-at';
+      at.textContent = new Date(block.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      head.appendChild(at);
+    }
+    box.appendChild(head);
+    const body = document.createElement('div');
+    body.className = 'wb-ai-body';
+    if (window.richText) window.richText.renderInto(body, block.text || '');
+    else body.textContent = block.text || '';
+    box.appendChild(body);
+    return box;
+  }
+
+  function buildUser(block) {
+    const box = document.createElement('div');
+    box.className = 'wb-user';
+
+    const head = document.createElement('div');
+    head.className = 'wb-user-head';
+    const who = document.createElement('span');
+    who.className = 'wb-user-who';
+    who.textContent = 'YOU';
+    head.appendChild(who);
+    if (block.at) {
+      const at = document.createElement('span');
+      at.className = 'wb-user-at';
+      at.textContent = new Date(block.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      head.appendChild(at);
+    }
+    box.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'wb-user-body';
+    if (window.richText) window.richText.renderInto(body, block.text || '');
+    else body.textContent = block.text || '';
+    box.appendChild(body);
+
+    if (block.images && block.images.length) {
+      const strip = document.createElement('div');
+      strip.className = 'wb-user-imgs';
+      for (const img of block.images) {
+        const pic = document.createElement('img');
+        pic.className = 'wb-img';
+        pic.src = 'petattach://a/' + encodeURIComponent(img.id || '');
+        pic.alt = img.name || 'image';
+        pic.loading = 'lazy';
+        pic.addEventListener('click', () => {
+          pic.classList.toggle('is-zoom');
+        });
+        strip.appendChild(pic);
+      }
+      box.appendChild(strip);
+    }
+    return box;
+  }
+
+  let allTurns = [];
+  let renderedTurns = 12;
+
+  function renderThread() {
+    msgsEl.textContent = '';
+    turnEls = [];
+
+    const msgs = (detail && detail.messages) || [];
+    if (!msgs.length) {
+      allTurns = [];
+      renderNav();
+      const empty = document.createElement('div');
+      empty.className = 'wb-empty';
+      empty.textContent = detailId ? '这条会话还没有消息。' : 'Pick a session on the left, or create one.';
+      msgsEl.appendChild(empty);
+      return;
+    }
+
+    const turns = [];
+    let cur = null;
+    for (const m of msgs) {
+      if (m.kind === 'user') {
+        cur = { user: m, blocks: [] };
+        turns.push(cur);
+        continue;
+      }
+      if (!cur) {
+        cur = { user: null, blocks: [] };
+        turns.push(cur);
+      }
+      cur.blocks.push(m);
+    }
+    allTurns = turns;
+
+    // 上千条消息全量建 DOM 会卡住渲染进程：默认只画最近若干轮，往上翻再补。
+    const start = Math.max(0, turns.length - renderedTurns);
+
+    if (start > 0) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'wb-more';
+      more.textContent = `加载更早的 ${start} 轮`;
+      more.addEventListener('click', () => {
+        renderedTurns += 20;
+        renderThread();
+      });
+      msgsEl.appendChild(more);
+    }
+
+    const frag = document.createDocumentFragment();
+    for (let ti = start; ti < turns.length; ti += 1) {
+      const turn = turns[ti];
+      const el = document.createElement('section');
+      el.className = 'wb-turn';
+      if (turn.user) el.appendChild(buildUser(turn.user));
+
+      let proc = [];
+      const flush = () => {
+        if (!proc.length) return;
+        el.appendChild(buildProcess(proc));
+        proc = [];
+      };
+      for (const block of turn.blocks) {
+        if (block.kind === 'text') {
+          flush();
+          el.appendChild(buildAi(block));
+        } else {
+          proc.push(block);
+        }
+      }
+      flush();
+      frag.appendChild(el);
+      turnEls.push({ el, index: ti });
+    }
+    msgsEl.appendChild(frag);
+    // 只让末尾几轮轻轻上浮：整屏 12 轮一起动会像闪屏
+    turnEls.slice(-3).forEach((t, i) => {
+      t.el.classList.add('is-enter');
+      t.el.style.setProperty('--enter-i', String(i));
+    });
+    renderNav();
+    if (stickBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
+    syncNavToScroll();
+  }
+
+  // 右侧刻度：一条用户提问一个点，点击跳到那一轮
+  // 导航按「全部轮次」生成：点早期轮次时先把分页补上，再滚过去。
+  function renderNav() {
+    navEl.textContent = '';
+    if (allTurns.length < 2) {
+      navEl.hidden = true;
+      return;
+    }
+    navEl.hidden = false;
+    allTurns.forEach((turn, i) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'wb-nav-dot';
+      dot.textContent = String(i + 1);
+      const body = turn.user && turn.user.text ? String(turn.user.text).replace(/\s+/g, ' ').trim() : '';
+      dot.title = body ? `${i + 1}. ${body.slice(0, 80)}` : `第 ${i + 1} 轮`;
+      dot.addEventListener('click', () => {
+        const needed = allTurns.length - i + 2;
+        if (needed > renderedTurns) {
+          renderedTurns = Math.max(renderedTurns + 20, needed);
+          renderThread();
+        }
+        const target = turnEls.find((x) => x.index === i);
+        if (target) {
+          stickBottom = i === allTurns.length - 1;
+          target.el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+        navEl.querySelectorAll('.wb-nav-dot').forEach((x) => x.classList.remove('is-active'));
+        dot.classList.add('is-active');
+      });
+      navEl.appendChild(dot);
+    });
+    navActive = -1;
+    syncNavToScroll();
+  }
+
+  // 滚动到哪一轮，右边的数字就跳到哪一轮（比只在点击时高亮更符合「导航」的意思）
+  function syncNavToScroll() {
+    if (!navEl || navEl.hidden || !turnEls.length) return;
+    const boxTop = msgsEl.getBoundingClientRect().top;
+    let idx = turnEls[0].index;
+    for (const t of turnEls) {
+      if (t.el.getBoundingClientRect().top - boxTop <= 28) idx = t.index;
+      else break;
+    }
+    if (idx === navActive) return;
+    navActive = idx;
+    const dots = navEl.querySelectorAll('.wb-nav-dot');
+    dots.forEach((dot, i) => {
+      dot.classList.toggle('is-active', i === idx);
+      dot.classList.toggle('is-passed', i < idx);
+    });
+    const active = dots[idx];
+    if (active && navEl.scrollHeight > navEl.clientHeight + 2) {
+      active.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function fmtTokens(n) {
+    const v = Number(n) || 0;
+    if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M';
+    if (v >= 1e3) return Math.round(v / 1e3) + 'K';
+    return String(v);
+  }
+
+  function setStat(el, text) {
+    if (!el) return;
+    const b = el.querySelector('b');
+    if (b) b.textContent = text;
+  }
+
+  // 统计条：轮/步 + 速度 / 总量 + 缓存命中 / 上下文占用
+  function renderStats() {
+    if (!detail || !detail.stats) {
+      statsEl.hidden = true;
+      return;
+    }
+    statsEl.hidden = false;
+    const c = detail.counters || {};
+    const st = detail.stats;
+
+    const turns = c.turns || st.turns || 0;
+    const steps = c.steps || 0;
+    const speed = st.tokPerSec ? ` · ${st.tokPerSec} tok/s` : '';
+    setStat(statTurns, `${turns} 轮 ${steps} 步${speed}`);
+
+    const total = (st.tokens && st.tokens.total) || 0;
+    setStat(statTokens, `${fmtTokens(total)} tok · 缓存命中 ${st.cacheHit || 0}%`);
+
+    const used = (st.context && st.context.used) || 0;
+    const win = (st.context && st.context.window) || 0;
+    const pct = win ? Math.max(1, Math.round((used / win) * 100)) : 0;
+    setStat(statCtx, win ? `${pct}%` : '—');
+    if (statCtx) statCtx.title = win ? `${used} / ${win} tokens` : '';
+  }
+
+  // ---------------------------------------------------------------------------
+  // 附件
+  // ---------------------------------------------------------------------------
+
+  const TEXT_EXT = /\.(txt|md|markdown|json|jsonc|csv|tsv|log|ya?ml|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|rb|go|rs|java|c|h|cpp|hpp|sh|zsh|toml|ini|env|sql)$/i;
+
+  function renderAttachments() {
+    stripEl.textContent = '';
+    if (!pending.length) {
+      stripEl.hidden = true;
+      return;
+    }
+    stripEl.hidden = false;
+    pending.forEach((item, idx) => {
+      const chip = document.createElement('div');
+      chip.className = 'wb-attach' + (item.kind === 'image' ? ' is-img' : '');
+      if (item.kind === 'image') {
+        const pic = document.createElement('img');
+        pic.src = item.preview;
+        chip.appendChild(pic);
+      }
+      const name = document.createElement('span');
+      name.textContent = item.name + (item.kind === 'text' ? ` · ${Math.round(item.text.length / 1024)}K` : '');
+      chip.appendChild(name);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'wb-attach-x';
+      del.textContent = '×';
+      del.addEventListener('click', () => {
+        pending.splice(idx, 1);
+        renderAttachments();
+      });
+      chip.appendChild(del);
+      stripEl.appendChild(chip);
+    });
+  }
+
+  function readAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function readAsText(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => reject(fr.error);
+      fr.readAsText(file);
+    });
+  }
+
+  async function addFiles(files) {
+    for (const file of Array.from(files || [])) {
+      if (!file) continue;
+      if (file.type.startsWith('image/') && file.size <= 8 * 1024 * 1024) {
+        const dataUrl = await readAsDataUrl(file);
+        pending.push({
+          kind: 'image',
+          name: file.name || 'image.png',
+          type: file.type,
+          b64: dataUrl.split(',')[1] || '',
+          preview: dataUrl,
+        });
+      } else if (TEXT_EXT.test(file.name || '') && file.size <= 1024 * 1024) {
+        const text = await readAsText(file);
+        pending.push({ kind: 'text', name: file.name, text: text.slice(0, 200000) });
+      } else {
+        console.warn('[工作台] 不支持的附件：' + file.name);
+      }
+    }
+    renderAttachments();
+  }
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.multiple = true;
+  fileInput.accept = 'image/*,.txt,.md,.json,.jsonc,.csv,.tsv,.log,.yml,.yaml,.xml,.html,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.rb,.go,.rs,.java,.c,.h,.cpp,.hpp,.sh,.zsh,.toml,.ini,.env,.sql';
+  fileInput.hidden = true;
+  document.body.appendChild(fileInput);
+  fileInput.addEventListener('change', () => {
+    addFiles(fileInput.files);
+    fileInput.value = '';
+  });
+
+  // ---------------------------------------------------------------------------
+  // 组装
+  // ---------------------------------------------------------------------------
+
+  // ---------------------------------------------------------------------------
+  // 工作台动画：manifest 驱动的 CSS sprite 播放器（§8.5）
+  //
+  // 场景：团队 = 客厅；单人 = 当前模型自己的房间（非预设回退 DS）。
+  // 状态：approval > work > idle；团队非预设模型在忙时用 terminal 占位。
+  // 播放：requestAnimationFrame 读 manifest，不用 GIF；隐藏/失焦暂停。
+  // ---------------------------------------------------------------------------
+
+  const animManifest = window.WB_ANIM_MANIFEST || null;
+  const animStage = $('anim-stage');
+  const animLayers = [$('anim-layer-a'), $('anim-layer-b')].filter(Boolean);
+  const animBox = document.querySelector('#anim-slot .t76-anim-inner');
+  let animClip = null;
+  let animClipKey = '';
+  let animScene = '';
+  let animIndex = -1;
+  let animStarted = 0;
+  let animRaf = 0;
+  let animCurrentLayer = 0;
+  let animFadeTimer = 0;
+  let animPausedAt = 0;
+  const animReduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  // ---- 墙上的角色物件（纯线条，照立绘） ----
+  // DS=米饭/小鲸鱼，Kimi=月亮/长笛，GLM=眼罩/一筐鸡蛋。
+  // 团队客厅不属于任何单人房间：每次进入从鲸鱼/眼罩/长笛里随机抽两件，左右各一。
+  const WALL_ICON_SVG = {
+    rice: '<svg viewBox="0 0 24 24"><path d="M3.4 11.6h17.2"/><path d="M4.6 11.6c.6 4.4 3.5 7 7.4 7s6.8-2.6 7.4-7"/><path d="M6.2 11.6c0-2.6 2.6-4.4 5.8-4.4s5.8 1.8 5.8 4.4"/><path d="M9.2 9.4c.4-.5.6-1 .5-1.6"/><path d="M12 8.6c.4-.5.6-1 .5-1.6"/><path d="M14.8 9.4c.4-.5.6-1 .5-1.6"/><path d="M8.8 4.2c.6-.9.3-1.6-.2-2.3"/><path d="M12.2 4.6c.6-.9.3-1.6-.2-2.3"/></svg>',
+    whale: '<svg viewBox="0 0 24 24"><path d="M2.9 12.2c0-2.8 3.4-5 7.5-5 3 0 5.6 1.1 6.7 2.8"/><path d="M2.9 12.2c0 2.8 3.4 5 7.5 5 3.2 0 5.9-1.3 6.9-3.2"/><path d="M17.2 9.9c1.5-.9 3-1.3 4.4-1.1-.7 1.4-1.8 2.5-3.2 3.2"/><path d="M17.2 14.3c1.5.9 3 1.3 4.4 1.1-.7-1.4-1.8-2.5-3.2-3.2"/><circle cx="6.9" cy="12" r=".6"/><path d="M12.2 7.2c0-1.1.6-2 1.6-2.5"/><path d="M14.6 7.7c.4-.7 1-1.1 1.8-1.3"/></svg>',
+    moon: '<svg viewBox="0 0 24 24"><path d="M15.6 3.4a8.6 8.6 0 1 0 4.9 12.4 7 7 0 0 1-4.9-12.4z"/><path d="M5.6 4.6l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5z"/><path d="M6.2 17.4l.4 1 .9.4-.9.4-.4 1-.4-1-.9-.4.9-.4z"/></svg>',
+    flute: '<svg viewBox="0 0 24 24"><g transform="rotate(-38 12 12)"><rect x="2.4" y="10.9" width="19.2" height="2.2" rx="1.1"/><path d="M4.6 10.9v2.2"/><circle cx="7.6" cy="12" r=".55"/><circle cx="10.2" cy="12" r=".55"/><circle cx="12.8" cy="12" r=".55"/><path d="M16.4 10.9v2.2"/><path d="M18.9 10.9v2.2"/></g><circle cx="5.4" cy="6.6" r="1"/><path d="M6.4 6.6V3.8"/><path d="M6.4 3.8c.9-.3 1.7-.1 2.2.4"/></svg>',
+    eyepatch: '<svg viewBox="0 0 24 24"><path d="M5.2 10.6c-1 .2-1.8.7-2.4 1.4"/><path d="M18.8 10.6c1 .2 1.8.7 2.4 1.4"/><ellipse cx="12" cy="12" rx="6.3" ry="3.3"/><ellipse cx="12" cy="12" rx="7.3" ry="4.2" stroke-dasharray=".9 2.4"/><path d="M11.3 10.8l1.4 1.4M12.7 10.8l-1.4 1.4"/><circle cx="19.6" cy="15.6" r=".85"/><path d="M19.6 14.75v-.5"/></svg>',
+    eggs: '<svg viewBox="0 0 24 24"><path d="M4.8 12.2h14.4"/><path d="M4.8 12.2 6.2 19.3c.2 1 1.1 1.7 2.1 1.7h7.4c1 0 1.9-.7 2.1-1.7l1.4-7.1"/><ellipse cx="9" cy="9.6" rx="1.7" ry="1.8"/><ellipse cx="12" cy="8.6" rx="1.7" ry="1.8"/><ellipse cx="15" cy="9.6" rx="1.7" ry="1.8"/><path d="M7 15.4h10"/><path d="M7.6 18h8.8"/></svg>',
+  };
+  const WALL_SINGLE = {
+    ds: ['rice', 'whale'],
+    kimi: ['moon', 'flute'],
+    glm: ['eyepatch', 'eggs'],
+  };
+  const WALL_TEAM_POOL = ['whale', 'eyepatch', 'flute'];
+  let wallTeamPick = null;
+  let wallIconKey = '';
+
+  function paintWallIcons(scene) {
+    const left = $('anim-icon-left');
+    const right = $('anim-icon-right');
+    if (!left || !right) return;
+
+    // 离开团队就把这次抽到的两件丢掉，下次进客厅重新抽
+    if (scene !== 'team') wallTeamPick = null;
+
+    let pair;
+    if (scene === 'team') {
+      if (!wallTeamPick) {
+        const pool = WALL_TEAM_POOL.slice();
+        for (let i = pool.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const swap = pool[i];
+          pool[i] = pool[j];
+          pool[j] = swap;
+        }
+        wallTeamPick = [pool[0], pool[1]];
+      }
+      pair = wallTeamPick;
+    } else {
+      pair = WALL_SINGLE[scene] || WALL_SINGLE.ds;
+    }
+
+    const key = scene + ':' + pair.join('|');
+    if (key === wallIconKey) return;
+    wallIconKey = key;
+    left.innerHTML = WALL_ICON_SVG[pair[0]] || '';
+    right.innerHTML = WALL_ICON_SVG[pair[1]] || '';
+    left.dataset.on = '1';
+    right.dataset.on = '1';
+  }
+
+
+  function animMode() {
+    return document.body.dataset.wbMode === 'team' ? 'team' : 'solo';
+  }
+
+  function animModelCharacter() {
+    const variant = window.PetModelVariant
+      ? window.PetModelVariant.variantOf(
+        modelCur && modelCur.provider,
+        modelCur && modelCur.model,
+        modelCur && modelCur.name
+      )
+      : 'ds';
+    // 单人只有一个房间：认不出的模型回退 DS，不因为换了个自定义模型就空着。
+    return variant === 'other' ? 'ds' : variant;
+  }
+
+  // 团队里的「DS 看终端」按模型触发：三个职责只要有一个用的是三档预设之外的模型，
+  // 就让 DS 去机房盯着。判定只看 provider/model，不看 character —— 角色是内部人格，
+  // 用户在界面上换的是模型。
+  function animTeamHasUnknownModel() {
+    const bindings = window.__wbTeamBindings;
+    if (!bindings || !window.PetModelVariant) return false;
+    return ['lead', 'coder', 'tester'].some((duty) => {
+      const b = bindings[duty];
+      if (!b || !b.model) return false;
+      return window.PetModelVariant.variantOf(b.provider, b.model) === 'other';
+    });
+  }
+
+  function animWantState(scene) {
+    if (state) {
+      // 用队列口径而不是 state.approvals.length：点完最后一张后立刻回 work，
+      // 不要等 DSH 把卡从 DOM 里删掉才切状态。
+      if (pendingApprovals() > 0) return 'approval';
+      if (scene === 'team' && animTeamHasUnknownModel() && state.busy) return 'terminal';
+      if (state.busy) return 'work';
+    }
+    return 'idle';
+  }
+
+  function animPick(scene, want) {
+    const scenes = (animManifest && animManifest.clips) || {};
+    const own = scenes[scene] || {};
+    if (own[want]) return { scene, clip: own[want] };
+    if (own.idle) return { scene, clip: own.idle };
+    if (scene !== 'ds' && scenes.ds && scenes.ds.idle) return { scene: 'ds', clip: scenes.ds.idle };
+    if (scenes.team && scenes.team.idle) return { scene: 'team', clip: scenes.team.idle };
+    return null;
+  }
+
+  function animSheet(clip) {
+    return 'assets/anim/' + clip.sheet;
+  }
+
+  function animPaintFrame(layer, clip, index, force) {
+    if (!layer || !clip || !animStage) return false;
+    const w = animStage.clientWidth;
+    const h = animStage.clientHeight;
+    if (w < 2 || h < 2) return false;
+    const url = animSheet(clip);
+    if (force || layer.dataset.sheet !== url) {
+      layer.style.backgroundImage = 'url("' + url + '")';
+      layer.dataset.sheet = url;
+    }
+    const n = clip.ms.length;
+    layer.style.backgroundSize = (w * n) + 'px ' + h + 'px';
+    layer.style.backgroundPosition = (-index * w) + 'px 0px';
+    return true;
+  }
+
+  function animFit() {
+    if (!animStage || !animBox) return;
+    const boxW = animBox.clientWidth;
+    const boxH = animBox.clientHeight;
+    if (boxW < 2 || boxH < 2) return;
+    const w = Math.min(boxW, boxH * 16 / 9);
+    const h = w * 9 / 16;
+    animStage.style.width = Math.floor(w) + 'px';
+    animStage.style.height = Math.floor(h) + 'px';
+    if (animClip && animIndex >= 0 && animPaintFrame(animLayers[animCurrentLayer], animClip, animIndex, true)) {
+      animStage.dataset.ready = '1';
+    }
+  }
+
+  function animPreload(scene, current) {
+    const scenes = (animManifest && animManifest.clips) || {};
+    const own = scenes[scene] || {};
+    const next = current === 'idle' ? 'work' : current === 'work' ? 'approval' : 'idle';
+    const clip = own[next];
+    if (!clip) return;
+    const image = new Image();
+    image.src = animSheet(clip);
+  }
+
+  function animSwitch(scene, stateKey, clip, hard, startIndex) {
+    const next = (animCurrentLayer + 1) % 2;
+    const nextEl = animLayers[next];
+    const oldEl = animLayers[animCurrentLayer];
+    if (!nextEl) return;
+
+    // 随机起始帧只改变「从哪一帧起跑」，之后仍按 manifest 顺序循环。
+    const cycle = window.__petAnimCycle;
+    const start = cycle && cycle.clampIndex ? cycle.clampIndex(clip, startIndex) : 0;
+    const offset = cycle && cycle.offsetForIndex ? cycle.offsetForIndex(clip, start) : 0;
+
+    clearTimeout(animFadeTimer);
+    animClip = clip;
+    animScene = scene;
+    animClipKey = scene + ':' + stateKey + ':' + clip.sheet;
+    animIndex = start;
+    animStarted = performance.now() - offset;
+
+    if (hard || animReduced) {
+      nextEl.style.transition = 'none';
+      animPaintFrame(nextEl, clip, start, true);
+      nextEl.classList.add('is-on');
+      void nextEl.offsetWidth;
+      nextEl.style.transition = '';
+      if (oldEl) oldEl.classList.remove('is-on');
+    } else {
+      animPaintFrame(nextEl, clip, start, true);
+      nextEl.classList.add('is-on');
+      animFadeTimer = setTimeout(() => {
+        if (oldEl) oldEl.classList.remove('is-on');
+      }, 170);
+    }
+    animCurrentLayer = next;
+    if (animPaintFrame(nextEl, clip, start, true)) animStage.dataset.ready = '1';
+    animPreload(scene, stateKey);
+    animStart();
+  }
+
+  function animTick(now) {
+    if (!animClip || animPausedAt) return;
+    const total = animClip.ms.reduce((sum, ms) => sum + ms, 0);
+    if (total <= 0) {
+      animRaf = requestAnimationFrame(animTick);
+      return;
+    }
+    const cycle = window.__petAnimCycle;
+    let index = 0;
+    if (cycle && cycle.frameIndexAt) {
+      index = cycle.frameIndexAt(animClip, now - animStarted);
+    } else {
+      let at = (now - animStarted) % total;
+      if (at < 0) at = 0;
+      let cursor = 0;
+      for (let i = 0; i < animClip.ms.length; i += 1) {
+        cursor += animClip.ms[i];
+        if (at < cursor) { index = i; break; }
+      }
+    }
+    if (index !== animIndex) {
+      animIndex = index;
+      animPaintFrame(animLayers[animCurrentLayer], animClip, index, false);
+    }
+    animRaf = requestAnimationFrame(animTick);
+  }
+
+  function animStart() {
+    if (!animClip || animPausedAt || animRaf) return;
+    animRaf = requestAnimationFrame(animTick);
+  }
+
+  function animPause() {
+    if (animPausedAt) return;
+    animPausedAt = performance.now();
+    if (animRaf) cancelAnimationFrame(animRaf);
+    animRaf = 0;
+  }
+
+  function animResume() {
+    if (!animPausedAt) { animStart(); return; }
+    animStarted += performance.now() - animPausedAt;
+    animPausedAt = 0;
+    animStart();
+  }
+
+  // ---- CRT 频道切换 ----
+  // 换模型 / 单人↔团队：画面压成一条亮线（260ms）→ 换 clip → 展开（260ms）。
+  // 不再用金属门遮挡；两侧墙跟着断电/上电，整体像老显示器换台。
+  const CRT_SHUT_MS = 260;
+  const CRT_HOLD_MS = 120;
+  let crtSwapping = false;
+  let crtHeld = false;
+  let animSceneCur = null;
+
+  function crtStage() {
+    return $('anim-stage');
+  }
+
+  function crtSlot() {
+    return $('anim-slot');
+  }
+
+  function crtShut() {
+    const stage = crtStage();
+    if (!stage) return false;
+    stage.classList.add('is-crt-shut');
+    const slot = crtSlot();
+    if (slot) slot.classList.add('is-crt');
+    return true;
+  }
+
+  function crtLift() {
+    const stage = crtStage();
+    if (stage) stage.classList.remove('is-crt-shut');
+    const slot = crtSlot();
+    if (slot) slot.classList.remove('is-crt');
+  }
+
+  // 专注：画面压暗 + 动画停住，不再整块遮住
+  function crtHold(on) {
+    if (crtHeld === on) return;
+    crtHeld = on;
+    const slot = crtSlot();
+    if (slot) slot.classList.toggle('is-dim', on);
+    if (on) animPause();
+    else {
+      animResume();
+      // 专注期间换过模型/模式的话，这里补一次
+      paintAnim();
+    }
+  }
+
+  function paintAnimClip(scene) {
+    const want = animWantState(scene);
+    const picked = animPick(scene, want);
+    if (!picked) return;
+    const key = picked.scene + ':' + want + ':' + picked.clip.sheet;
+    if (key === animClipKey) return;
+    const hard = Boolean(animClip && animScene === picked.scene
+      && ((animClip.state === 'work' && want === 'terminal')
+        || (animClip.state === 'terminal' && want === 'work')));
+    // 团队 terminal：每次进入随机一个起始帧（契约 §8.5.5）；
+    // 单模型非预设仍回退 DS，不随机、不走 terminal。
+    const cycle = window.__petAnimCycle;
+    const startIndex = picked.scene === 'team' && want === 'terminal' && cycle && cycle.pickStartIndex
+      ? cycle.pickStartIndex(picked.clip)
+      : 0;
+    animSwitch(picked.scene, want, picked.clip, hard, startIndex);
+  }
+
+  function paintAnim() {
+    if (!animManifest || !animStage || animLayers.length < 2) return;
+    animFit();
+    const scene = animMode() === 'team' ? 'team' : animModelCharacter();
+    paintWallIcons(scene);
+
+    // 第一次进来：直接出画面，不做转场。
+    if (animSceneCur === null) {
+      animSceneCur = scene;
+      paintAnimClip(scene);
+      return;
+    }
+
+    // 身份变了（换模型 / 换模式）：压成亮线 → 换 clip → 展开。
+    if (animSceneCur !== scene) {
+      animSceneCur = scene;
+      if (crtSwapping || crtHeld) return;
+      if (!crtShut()) {
+        paintAnimClip(scene);
+        return;
+      }
+      crtSwapping = true;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        crtSwapping = false;
+        if (!crtHeld) crtLift();
+        // 切换途中目标又变了（换模式时模型回退、或连点两次）：
+        // 补一次，别把画面停在旧场景上。
+        const want = animMode() === 'team' ? 'team' : animModelCharacter();
+        if (animScene !== want) setTimeout(paintAnim, 0);
+      };
+      // 兜底：连点换模型、或换帧时抛错，都不能把画面永久压成一条线
+      const guard = setTimeout(finish, CRT_SHUT_MS + CRT_HOLD_MS + 900);
+      setTimeout(() => {
+        try {
+          paintAnimClip(scene);
+        } catch (err) {
+          console.warn('[工作台] 换动画失败：' + (err && err.message));
+        }
+        setTimeout(() => {
+          clearTimeout(guard);
+          finish();
+        }, CRT_HOLD_MS);
+      }, CRT_SHUT_MS);
+      return;
+    }
+
+    if (crtSwapping || crtHeld) return;
+    // 画面停在关闭态（异常中断留下的）时顺手复位
+    const stage = crtStage();
+    if (stage && stage.classList.contains('is-crt-shut')) crtLift();
+    paintAnimClip(scene);
+  }
+
+  // 专注模式由 renderFocus 广播；这里只管压暗和动画的停/走。
+  window.addEventListener('wb:focus', (event) => {
+    crtHold(Boolean(event.detail && event.detail.immersive));
+  });
+  if (document.body.classList.contains('focus-mode')) crtHold(true);
+
+  document.addEventListener('visibilitychange', () => {
+    if (crtHeld) return; // 专注模式：动画也不该被窗口事件叫醒
+    if (document.hidden) animPause();
+    else animResume();
+  });
+  window.addEventListener('blur', () => { if (!crtHeld) animPause(); });
+  window.addEventListener('focus', () => { if (!crtHeld) animResume(); });
+  window.addEventListener('wb:mode', () => paintAnim());
+  // 模式徽标是最早更新的，dataset 落到 body 上再补一次重绘：
+  // 否则切模式和换场景撞在一起时，画面会停在旧房间。
+  if (window.MutationObserver) {
+    new MutationObserver(() => paintAnim()).observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-wb-mode'],
+    });
+  }
+  if (window.ResizeObserver && animBox) new ResizeObserver(animFit).observe(animBox);
+  window.addEventListener('resize', animFit);
+
+  function syncAnimHeight() {
+    const anim = $('anim-slot');
+    const rail = $('status-rail');
+    if (!anim || !rail) return;
+    let h = rail.getBoundingClientRect().height;
+    // 专注卡片是临时插进状态栏的：它一出现就把左栏撑高，
+    // 动画区高度跟着它长——专注一开画面就变大。这里把它刨掉，
+    // 专注前后动画区保持同一尺寸。
+    const card = $('focus-card');
+    if (card && !card.hidden) {
+      const cs = getComputedStyle(card);
+      h -= card.offsetHeight
+        + (parseFloat(cs.marginTop) || 0)
+        + (parseFloat(cs.marginBottom) || 0);
+    }
+    h = Math.round(h);
+    if (h > 0) anim.style.setProperty('--anim-h', h + 'px');
+  }
+
+  if (window.ResizeObserver) {
+    const rail = $('status-rail');
+    if (rail) new ResizeObserver(syncAnimHeight).observe(rail);
+    const grid = $('work-grid');
+    if (grid) new ResizeObserver(syncAnimHeight).observe(grid);
+  }
+  window.addEventListener('resize', syncAnimHeight);
+  syncAnimHeight();
+
+  function apply(next) {
+    if (!next || next.v !== 1) return;
+    const prevBusy = state ? state.busy : false;
+    const prevActive = state && state.active ? state.active.id : '';
+    state = next;
+    root.hidden = false;
+
+    busyEl.hidden = !next.busy;
+    stopEl.hidden = !next.busy;
+    sendBtn.disabled = false;
+    if (!detailId) activeEl.textContent = (next.active && next.active.title) || 'NO SESSION';
+
+    // 只有「DSH 还没进入主界面」时才提示授权；正文里出现「确认身份」不算
+    const needAuth = next.stage === 'auth' && !next.hasComposer;
+    if (needAuth) {
+      authEl.hidden = false;
+      authDesc.textContent = next.auth || '点一下完成授权，之后不会再问。';
+    } else {
+      authEl.hidden = true;
+    }
+
+    // 先算队列再画动画：动画的 approval 状态跟界面用同一份「还有几张没点」。
+    renderApprovals();
+    paintAnim();
+    // DSH 就绪后才读得到模型：输入框一出现就补一次
+    if (next.hasComposer && !modelCur && Date.now() - lastModelTry > 3000) {
+      lastModelTry = Date.now();
+      refreshModel();
+    }
+    const activeId = next.active && next.active.id ? next.active.id : '';
+    if (activeId && activeId !== detailId) loadDetail(activeId);
+    // 一轮结束：DSH 日志落盘之后重新读一次，拿到最新回答
+    if (prevBusy && !next.busy && detailId) setTimeout(() => loadDetail(detailId, true), 900);
+    if (prevActive !== activeId) renderSessions();
+    else renderSessions();
+  }
+
+  async function send() {
+    const text = input.value.trim();
+    const images = pending.filter((a) => a.kind === 'image');
+    const docs = pending.filter((a) => a.kind === 'text');
+    if (!text && !images.length && !docs.length) return;
+
+    let body = text;
+    for (const doc of docs) {
+      body += (body ? '\n\n' : '') + `【附件 ${doc.name}】\n\`\`\`\n${doc.text}\n\`\`\``;
+    }
+
+    input.value = '';
+    input.style.height = 'auto';
+    stickBottom = true;
+
+    if (images.length) {
+      for (const img of images) {
+        const res = await cmd('attach', { name: img.name, type: img.type, b64: img.b64 });
+        if (!res || !res.ok) {
+          // 附件没进去就别装作发出去了：告诉用户是哪一张，正文仍可继续发。
+          showToast('图片附加失败：' + img.name, 3600);
+          console.warn('[工作台] 图片附加失败：' + img.name);
+        }
+        await sleep(320);
+      }
+    }
+
+    pending = [];
+    renderAttachments();
+
+    const payload = body || '请看我上传的图片。';
+    // 团队模式下这条不直接发出去：交给 ui-router 包成任务单，由 Lead 拆解派活。
+    // 返回 true 表示它接了，这里就别再发原话。
+    if (window.__wbTakeSend) {
+      let taken = false;
+      try {
+        taken = await window.__wbTakeSend(payload);
+      } catch (err) {
+        console.warn('[工作台] 团队派发失败，改走普通发送：' + (err && err.message));
+      }
+      if (taken) {
+        if (detailId) setTimeout(() => loadDetail(detailId, true), 1600);
+        return;
+      }
+    }
+
+    const sent = await cmd('send', payload);
+    if (!sent || !sent.ok) {
+      // 以前这里不看返回值：映射层找不到输入框时消息直接消失，用户以为发出去了。
+      // 把正文放回输入框，光标留在末尾，顺手说一句为什么没发出去。
+      input.value = body;
+      input.style.height = 'auto';
+      input.style.height = Math.min(96, input.scrollHeight) + 'px';
+      showToast((sent && sent.message) || '消息没发出去：DSH 的输入框还没准备好，稍等一下再试。', 4200);
+      return;
+    }
+    if (detailId) setTimeout(() => loadDetail(detailId, true), 1200);
+  }
+
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    send();
+  });
+  input.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(96, input.scrollHeight) + 'px';
+  });
+  input.addEventListener('paste', (event) => {
+    const files = event.clipboardData && event.clipboardData.files;
+    if (files && files.length) {
+      event.preventDefault();
+      addFiles(files);
+    }
+  });
+
+  const compose = $('compose-panel');
+  compose.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    compose.classList.add('is-drop');
+  });
+  compose.addEventListener('dragleave', () => compose.classList.remove('is-drop'));
+  compose.addEventListener('drop', (event) => {
+    event.preventDefault();
+    compose.classList.remove('is-drop');
+    if (event.dataTransfer && event.dataTransfer.files) addFiles(event.dataTransfer.files);
+  });
+
+  const archBtn = $('btn-arch-toggle');
+  if (archBtn) {
+    archBtn.addEventListener('click', () => {
+      showArchived = !showArchived;
+      archBtn.dataset.on = showArchived ? '1' : '0';
+      renderSessions();
+    });
+  }
+
+  sendBtn.addEventListener('click', send);
+  if (modelBtn) modelBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleModelMenu();
+  });
+  newBtn.addEventListener('click', () => {
+    pendingWs = '';
+    openWsPicker(newBtn);
+  });
+  // 添加工作区：选文件夹 → 写进 DSH 的 workspace.json → 刷新左栏分组
+  const addWsBtn = $('wb-add-ws');
+  if (addWsBtn) {
+    addWsBtn.addEventListener('click', async () => {
+      if (addWsBtn.disabled) return;
+      if (!window.hallAPI || !window.hallAPI.pickWorkspace) {
+        showToast('这个版本还不支持添加工作区');
+        return;
+      }
+      addWsBtn.disabled = true;
+      try {
+        const res = await window.hallAPI.pickWorkspace();
+        if (res && res.ok) {
+          await loadSessionIndex(true);
+          showToast(
+            (res.existed ? '这个文件夹已经在工作区里：' : '已添加工作区：')
+              + (res.title || res.path || '')
+              + (res.restartHint ? '（' + res.restartHint + '）' : '')
+          );
+        } else if (res && res.message) {
+          showToast(res.message);
+        }
+      } catch (err) {
+        showToast('添加工作区失败：' + (err && err.message ? err.message : err));
+      } finally {
+        addWsBtn.disabled = false;
+      }
+    });
+  }
+  // 停手要连带队友：只发 stop 的话 Lead 停了，已经派出去的 Coder/Tester 还会跑完
+  stopEl.addEventListener('click', () => {
+    stopEl.disabled = true;
+    const done = (res) => {
+      stopEl.disabled = false;
+      const n = res && res.children;
+      if (n) showToast(`已停手，打断 ${res.accepted || 0}/${n} 个队友`);
+    };
+    const call = window.hallAPI && window.hallAPI.stopAll;
+    if (call) call().then(done).catch(() => { stopEl.disabled = false; });
+    else cmd('stop').then(done).catch(() => { stopEl.disabled = false; });
+  });
+  grantBtn.addEventListener('click', () => cmd('grant'));
+  attachBtn.addEventListener('click', () => fileInput.click());
+  if (approvalAllowEl) approvalAllowEl.addEventListener('click', () => submitApproval('approve'));
+  if (approvalDenyEl) approvalDenyEl.addEventListener('click', () => submitApproval('deny'));
+  if (approvalNativeEl) {
+    approvalNativeEl.addEventListener('click', () => {
+      if (window.hallAPI.openNative) window.hallAPI.openNative();
+    });
+  }
+  if (syncBtn) {
+    syncBtn.addEventListener('click', async () => {
+      syncBtn.disabled = true;
+      await loadSessionIndex(true);
+      if (detailId) await loadDetail(detailId, true);
+      syncBtn.disabled = false;
+    });
+  }
+  const nativeBtn = $('wb-native');
+  if (nativeBtn) {
+    nativeBtn.addEventListener('click', () => {
+      if (window.hallAPI.openNative) window.hallAPI.openNative();
+    });
+  }
+
+  window.hallAPI.onMapState(apply);
+  loadSessionIndex();
+  // DSH 刚起来时可能还没有输入框，读不到模型：连试几次直到读到
+  let modelTries = 0;
+  (async function bootModel() {
+    // DSH 冷启动常常要 20–40 秒（Windows 上更慢），18 秒就放弃的话模型栏会
+    // 一直空着。这里放宽到约 2 分钟，失败日志每 10 次才打一条，别刷屏。
+    while (modelTries < 60) {
+      try {
+        if (await refreshModel()) return;
+      } catch (err) {
+        if (modelTries % 10 === 0) console.warn('[工作台] 读模型失败：' + err.message);
+      }
+      modelTries += 1;
+      await sleep(2000);
+    }
+    console.warn('[工作台] 模型信息一直没读到');
+  })();
+  paintAnim();
+  setInterval(refreshModel, 45000);
+  setInterval(() => loadSessionIndex(), 20000);
+})();

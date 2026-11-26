@@ -247,6 +247,33 @@ function removeApiKey(file) {
   return { removed: true, backupPath };
 }
 
+// -----------------------------------------------------------------------------
+// 退出账号
+//
+// 只删 account grant，保留 device id（下次登录复用同一台设备身份）
+// 和 refs 里的 API Key —— 用户手动填的 key 不是账号登录的一部分。
+// -----------------------------------------------------------------------------
+
+function removeAccountGrant(file) {
+  const before = readText(file);
+  if (!before.trim()) return { removed: false, backupPath: '' };
+
+  const lines = before.split('\n');
+  const range = blockRange(lines, 2, ACCOUNT_KEY);
+  if (!range) return { removed: false, backupPath: '' };
+
+  const backupPath = backup(file);
+  lines.splice(range[0], range[1] - range[0]);
+
+  const out = lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s*$/, '') + '\n';
+  fs.writeFileSync(file, out, { mode: 0o600 });
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {}
+
+  return { removed: true, backupPath };
+}
+
 module.exports = {
   readText,
   hasApiKey,
@@ -256,4 +283,5 @@ module.exports = {
   readDeviceId,
   writeAccountGrant,
   removeApiKey,
+  removeAccountGrant,
 };
