@@ -4424,6 +4424,9 @@ localizeShortcuts(document.body);
   let effortFailed = false;
   let lastModelTry = 0;
   let pendingWs = '';
+  let switchingId = '';
+  const sessionRowEls = new Map();
+  const sessionHeadEls = new Map();
   let navActive = -1;
   // 已点过、等 DSH 真正移除的批准卡：key -> 时间戳
   const approvalSubmitted = new Map();
@@ -4982,15 +4985,52 @@ localizeShortcuts(document.body);
     closeModelMenu();
   });
 
-  function sessionRow(item, active) {
+  async function openSessionInDsh(item, load) {
+    if (!item || switchingId) return false;
+    if (item.active) {
+      if (load) await loadDetail(item.id);
+      return true;
+    }
+    switchingId = item.id;
+    const row = sessionRowEls.get(item.id);
+    if (row) row.dataset.switching = '1';
+    try {
+      const res = await cmd('openSession', { id: item.id, ws: item.workspaceId || '' });
+      if (!res || !res.ok) {
+        showToast(
+          (res && res.message) || '切换失败：DSH 可能正被另一个窗口占用，稍后再试。',
+          4600
+        );
+        return false;
+      }
+      // DSH 已经切过去了，但下一帧快照可能还没到；先本地把 active 改过来，
+      // 否则会短暂显示「旧会话高亮 + 新会话正文」。
+      if (state) {
+        if (Array.isArray(state.sessions)) {
+          for (const row of state.sessions) row.active = row.id === item.id;
+        }
+        state.active = { id: item.id, title: item.title };
+      }
+      renderSessions();
+      if (load) await loadDetail(item.id);
+      return true;
+    } finally {
+      switchingId = '';
+      if (row) row.dataset.switching = '0';
+    }
+  }
+
+  function sessionRow(item) {
     const row = document.createElement('div');
     row.className = 'wb-sess-row';
-    row.dataset.active = active ? '1' : '0';
+    row.dataset.id = item.id;
+    row.dataset.active = item.active ? '1' : '0';
+    row._item = item;
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'wb-sess';
-    btn.dataset.active = active ? '1' : '0';
+    btn.dataset.active = item.active ? '1' : '0';
 
     const title = document.createElement('span');
     title.className = 'wb-sess-title';
@@ -5000,10 +5040,11 @@ localizeShortcuts(document.body);
     const arch = item.archived ? '· 归档' : '';
     meta.textContent = [item.time, arch].filter(Boolean).join(' ');
     btn.append(title, meta);
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
+      const it = row._item;
+      if (!it) return;
       stickBottom = true;
-      cmd('openSession', { id: item.id, ws: item.workspaceId || '' });
-      loadDetail(item.id);
+      await openSessionInDsh(it, true);
     });
 
     const more = document.createElement('button');
@@ -5013,27 +5054,35 @@ localizeShortcuts(document.body);
     more.textContent = '⋯';
     more.addEventListener('click', (event) => {
       event.stopPropagation();
+      const it = row._item;
+      if (!it) return;
       openMenu(more, [
         {
-          label: item.archived ? '取消归档' : '归档',
+          label: it.archived ? '取消归档' : '归档',
           run: async () => {
-            const res = await window.hallAPI.sessionArchive(item.id, !item.archived);
-            if (!res || !res.ok) return console.warn('[工作台] 归档失败', res);
+            const res = await window.hallAPI.sessionArchive(it.id, !it.archived);
+            if (!res || !res.ok) {
+              showToast((res && res.message) || '归档失败，请稍后再试。', 4200);
+              return;
+            }
             await loadSessionIndex(true);
           },
         },
         {
           label: '在 DSH 中打开',
-          run: () => cmd('openSession', { id: item.id, ws: item.workspaceId || '' }),
+          run: () => openSessionInDsh(it, false),
         },
         {
           label: '删除（移到废纸篓）',
           danger: true,
           run: async () => {
-            if (!window.confirm(`删除会话「${item.title}」？\n会话目录会移到废纸篓，可恢复。`)) return;
-            const res = await window.hallAPI.sessionDelete(item.id);
-            if (!res || !res.ok) return console.warn('[工作台] 删除失败', res);
-            if (detailId === item.id) {
+            if (!window.confirm(`删除会话「${it.title}」？\n会话目录会移到废纸篓，可恢复。`)) return;
+            const res = await window.hallAPI.sessionDelete(it.id);
+            if (!res || !res.ok) {
+              showToast((res && res.message) || '删除失败，请稍后再试。', 4600);
+              return;
+            }
+            if (detailId === it.id) {
               detail = null;
               detailId = '';
               renderThread();
@@ -5046,6 +5095,66 @@ localizeShortcuts(document.body);
 
     row.append(btn, more);
     return row;
+  }
+
+  function updateSessionRow(row, item) {
+    row._item = item;
+    row.dataset.active = item.active ? '1' : '0';
+    row.dataset.switching = switchingId === item.id ? '1' : '0';
+    const btn = row.querySelector('.wb-sess');
+    if (btn) btn.dataset.active = item.active ? '1' : '0';
+    const title = row.querySelector('.wb-sess-title');
+    if (title) title.textContent = item.title;
+    const meta = row.querySelector('.wb-sess-meta');
+    if (meta) {
+      const arch = item.archived ? '· 归档' : '';
+      meta.textContent = [item.time, arch].filter(Boolean).join(' ');
+    }
+  }
+
+  function ensureSessionRow(item) {
+    let row = sessionRowEls.get(item.id);
+    if (!row) {
+      row = sessionRow(item);
+      sessionRowEls.set(item.id, row);
+    }
+    updateSessionRow(row, item);
+    return row;
+  }
+
+  function ensureSessionHead(title, wsId) {
+    let head = sessionHeadEls.get(title);
+    if (!head) {
+      head = document.createElement('div');
+      head.className = 'wb-ws';
+      const label = document.createElement('span');
+      label.className = 'wb-ws-name';
+      head.appendChild(label);
+      head._label = label;
+
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'wb-ws-add';
+      add.title = '在「' + title + '」中新建会话';
+      add.textContent = '+';
+      add.addEventListener('click', async (event) => {
+        event.stopPropagation();
+        pendingWs = head._title || '';
+        const res = await cmd('newSession', { ws: head._wsId || '' });
+        if (!res || !res.ok) {
+          showToast((res && res.message) || '新建会话失败，请稍后再试。', 4200);
+          return;
+        }
+        setTimeout(() => loadSessionIndex(true), 900);
+      });
+      head.appendChild(add);
+      sessionHeadEls.set(title, head);
+    }
+    head._title = title;
+    head._wsId = wsId || '';
+    head._label.textContent = title;
+    head.querySelector('.wb-ws-add').title = '在「' + title + '」中新建会话';
+    return head;
   }
 
   function renderSessions() {
@@ -5096,8 +5205,10 @@ localizeShortcuts(document.body);
       });
     }
 
-    rail.textContent = '';
     if (!list.length) {
+      rail.textContent = '';
+      sessionRowEls.clear();
+      sessionHeadEls.clear();
       const empty = document.createElement('div');
       empty.className = 'wb-empty';
       empty.style.margin = '18px 6px';
@@ -5118,34 +5229,40 @@ localizeShortcuts(document.body);
       return d !== 0 ? d : (b.at || 0) - (a.at || 0);
     });
 
+    // 按 id 复用行、按工作区复用标题：只改文本和 active 状态，不整段清空。
+    // 这样每 3 秒一次的状态推送不会再把滚动位置、焦点、展开的「⋯」菜单重置。
+    const desired = [];
     let lastWs = null;
     for (const item of list) {
       if (item.workspace && item.workspace !== lastWs) {
         lastWs = item.workspace;
-        const wsTitle = lastWs;
-        const head = document.createElement('div');
-        head.className = 'wb-ws';
-        const label = document.createElement('span');
-        label.textContent = wsTitle;
-        head.appendChild(label);
-
-        // 每个工作区自己的「新建会话」：DSH 的工作区行上有这个按钮
-        const add = document.createElement('button');
-        add.type = 'button';
-        add.className = 'wb-ws-add';
-        add.title = '在「' + wsTitle + '」中新建会话';
-        add.textContent = '+';
-        add.addEventListener('click', async (event) => {
-          event.stopPropagation();
-          pendingWs = wsTitle;
-          const res = await cmd('newSession', { ws: item.workspaceId || '' });
-          if (!res || !res.ok) console.warn('[工作台] 新建会话失败');
-          setTimeout(() => loadSessionIndex(true), 900);
-        });
-        head.appendChild(add);
-        rail.appendChild(head);
+        desired.push(ensureSessionHead(item.workspace, item.workspaceId));
       }
-      rail.appendChild(sessionRow(item, item.active));
+      desired.push(ensureSessionRow(item));
+    }
+
+    const keep = new Set(desired);
+    for (const el of Array.from(rail.children)) {
+      if (!keep.has(el)) el.remove();
+    }
+    let sameOrder = rail.children.length === desired.length;
+    if (sameOrder) {
+      for (let i = 0; i < desired.length; i += 1) {
+        if (rail.children[i] !== desired[i]) {
+          sameOrder = false;
+          break;
+        }
+      }
+    }
+    if (!sameOrder) {
+      for (const el of desired) rail.appendChild(el);
+    }
+
+    for (const id of Array.from(sessionRowEls.keys())) {
+      if (!list.some((x) => x.id === id)) sessionRowEls.delete(id);
+    }
+    for (const ws of Array.from(sessionHeadEls.keys())) {
+      if (!list.some((x) => x.workspace === ws)) sessionHeadEls.delete(ws);
     }
   }
 
@@ -6065,7 +6182,6 @@ localizeShortcuts(document.body);
   function apply(next) {
     if (!next || next.v !== 1) return;
     const prevBusy = state ? state.busy : false;
-    const prevActive = state && state.active ? state.active.id : '';
     state = next;
     root.hidden = false;
 
@@ -6092,11 +6208,12 @@ localizeShortcuts(document.body);
       refreshModel();
     }
     const activeId = next.active && next.active.id ? next.active.id : '';
-    if (activeId && activeId !== detailId) loadDetail(activeId);
+    // 正在切会话时先别自动读日志：等 openSession 确认 DSH 真切过去了再读，
+    // 否则会出现「界面已经是新会话、消息却还发进旧会话」。
+    if (!switchingId && activeId && activeId !== detailId) loadDetail(activeId);
     // 一轮结束：DSH 日志落盘之后重新读一次，拿到最新回答
     if (prevBusy && !next.busy && detailId) setTimeout(() => loadDetail(detailId, true), 900);
-    if (prevActive !== activeId) renderSessions();
-    else renderSessions();
+    renderSessions();
   }
 
   async function send() {

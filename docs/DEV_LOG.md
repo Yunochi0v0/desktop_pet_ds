@@ -4742,3 +4742,38 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   用户自己建的同名模型不动；已经是 `kimi-k3` 但没勾推理的也补上 `reasoning: true`。
 - 「测试连接」请求本身不再带 `temperature`，避免 kimi-k3 / o 系列这类锁定采样参数的模型直接 400。
 - `npm test`：383/0（新增迁移测试）。
+
+## 2026-11-26 · B2：工作台会话切换 / 列表复用 / 隐藏停服
+
+**为什么**
+工作台有三个会影响「消息到底发到哪」和「回到工作台还是不是原来那一屏」的问题：
+切会话只看点击、不等 DSH 真正切过去；每 3 秒一次的状态推送把整个会话列表重画；
+「隐藏 10 分钟停 DSH」的计时器被 hide() 取消，实际上永远不会触发。
+
+**改了什么**
+- 切会话确认：`sessionRow` 改为 `await cmd('openSession')`，只有 DSH 的 active 行真的变了
+  才 `loadDetail`；切换期间给行加 `data-switching` 并禁止再次点击。失败弹 `showToast`，
+  不再把新会话日志盖到旧会话上。
+- `dsh-map.js` 的 `openSession` 不再 `row.click(); return true;`：点击后等 3 秒，确认
+  `aria-selected` 的 active 行变成目标会话才返回成功；失败时把 DSH 的 toast 文本带回。
+  找不到会话/缺少 id 也返回明确的 `{ ok:false, message }`。
+- `apply()` 在 `switchingId` 非空时不再自动 `loadDetail`，避免切换途中抢读；切换成功后
+  先本地改 `state.active`，再读日志，消除「旧行高亮 + 新会话正文」的瞬态。
+- 会话列表改成按 id 复用：`sessionRowEls` / `sessionHeadEls` 缓存行和工作区标题，
+  `renderSessions()` 只更新文本、active、归档标记，再按目标顺序移动节点；不再
+  `rail.textContent = ''` 全量重建。滚动位置、焦点、展开的「⋯」菜单不再每 3 秒被重置。
+- 归档/删除失败从 `console.warn` 改成 `showToast`，带上主进程返回的 `message`；
+  新建会话失败也补了提示。
+- 隐藏停服：`hide()` 不再 `cancelDshIdleStop()`，改成排 10 分钟计时；`open()` 和
+  `show` 事件取消计时。计时到点时若仍隐藏，再检查「团队任务 / dshBusy / 待批卡 /
+  另开的 DSH 原生窗口」，任一成立就顺延 15 秒再看，全部没有才 `stopDshServer()`。
+  这样 D76「回桌宠后台继续跑」仍然成立，只是隐藏很久且确实空闲时才回收。
+
+**怎么验的**
+- `npm test`：383/0。
+- `node --check`：`src/hall/main.js`、`src/hall/renderer.js`、`src/hall/dsh-map.js` 全通过。
+- `git diff --check`：无空白错误。
+- 本会话起不了 Electron（沙箱禁止写 userData），以下需要 `npm start` 手点：
+  1) 点另一个会话，DSH 拒绝时是否提示、是否还停在旧会话；
+  2) 停留 10 秒看左侧列表滚动位置/焦点是否不再跳；
+  3) 隐藏工作台 10 分钟后 DSH 是否退出，重新打开是否自动重启。

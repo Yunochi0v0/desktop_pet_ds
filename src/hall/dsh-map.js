@@ -691,7 +691,9 @@
       case 'openSession': {
         const want = arg && typeof arg === 'object' ? arg : { id: String(arg || '') };
         const id = String(want.id || '');
-        if (!id) return false;
+        if (!id) return { ok: false, message: '缺少会话 id' };
+        const current = readSessions().find((row) => row.active);
+        if (current && current.id === id) return { ok: true };
         let row = findRow(id);
         // 别的工作区的会话行只有展开后才存在：先展开，再等它渲染出来
         if (!row && want.ws) {
@@ -704,9 +706,21 @@
             row = await waitFor(() => findRow(id), 2000);
           }
         }
-        if (!row) return false;
+        if (!row) return { ok: false, message: 'DSH 侧栏里找不到这个会话' };
         row.click();
-        return true;
+        // DSH 可能拒绝切换（例如会话被另一个窗口占用）。这里必须等 active
+        // 真的变了再返回，否则上层会先显示新会话、消息却发进旧会话。
+        const ok = await waitFor(() => {
+          const active = readSessions().find((item) => item.active);
+          return Boolean(active && active.id === id);
+        }, 3000, 100);
+        if (!ok) {
+          return {
+            ok: false,
+            message: toastText() || 'DSH 没有切过去：可能这个会话正被另一个窗口占用。',
+          };
+        }
+        return { ok: true };
       }
       case 'newSession': {
         // 带 ws 时在工作区行上找「在“X”中新建会话」，不带就用侧栏顶部的全局按钮

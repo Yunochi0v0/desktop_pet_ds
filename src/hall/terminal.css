@@ -5045,6 +5045,7 @@ html[data-page="login"] .t76-bands {
 .t76 .wb-menu-item.is-danger:hover { background: #3a1c14; color: #e8a48a; }
 
 .t76 .wb-sess-row { display: flex; align-items: stretch; gap: 0; }
+.t76 .wb-sess-row[data-switching="1"] { opacity: 0.55; pointer-events: none; }
 .t76 .wb-sess-row .wb-sess { flex: 1 1 auto; min-width: 0; }
 .t76 .wb-sess-more {
   flex: 0 0 22px;

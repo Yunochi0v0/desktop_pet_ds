@@ -89,6 +89,7 @@ const DSH_START_TIMEOUT_MS = 90 * 1000;
 
 // 关掉大厅后 DSH 不立刻杀：再打开时能秒进，不用重新等启动。
 // 十分钟还没有人回来，才认为这次真的用完了。
+// 工作台隐藏/关闭后，连续 10 分钟没有活动才停 DSH（团队/生成/待批卡会自动顺延）
 const DSH_IDLE_STOP_MS = 10 * 60 * 1000;
 
 // 系统级空闲（键鼠无输入）超过这个值，就当人不在电脑前
@@ -886,7 +887,7 @@ function scheduleRestart() {
   if (typeof restartTimer.unref === 'function') restartTimer.unref();
 }
 
-// ---- 关窗后延迟停服 -------------------------------------------------------
+// ---- 隐藏/关窗后延迟停服 ---------------------------------------------------
 // 关掉大厅通常是「先看看别的」，马上又切回来。每次都重启 DSH 要等好几秒，
 // 所以留十分钟。期间重开直接复用同一个进程和同一个 token。
 
@@ -897,21 +898,32 @@ function cancelDshIdleStop() {
   }
 }
 
-function scheduleDshIdleStop() {
+function scheduleDshIdleStop(delay = DSH_IDLE_STOP_MS) {
   cancelDshIdleStop();
   if (!dshProc) return;
-  // 团队任务还在跑就不排停服：服务一停，Lead/队友全断，任务静默失败
-  if (teamRunEmitter && personaGuard.runActive(teamRunEmitter.state())) return;
   dshIdleTimer = setTimeout(() => {
     dshIdleTimer = null;
-    // 期间又打开了就别停
-    if (hallWindow && !hallWindow.isDestroyed()) return;
-    console.log('[Hall] 大厅已关闭 10 分钟，停止 DSH 服务');
+    if (appQuitting) return;
+    // 又回到工作台了：继续用，别停
+    if (hallWindow && !hallWindow.isDestroyed() && hallWindow.isVisible()) return;
+    // 另开的 DSH 原生窗口还开着：服务停了那边会白屏
+    if (nativeWindow && !nativeWindow.isDestroyed()) {
+      scheduleDshIdleStop(IDLE_RECHECK_MS);
+      return;
+    }
+    const teamActive = teamRunEmitter && personaGuard.runActive(teamRunEmitter.state());
+    // 团队任务 / 正在生成 / 有待批卡：这次先不停，过一会儿再看。
+    // 这三件事都可能持续超过 10 分钟，不能只看隐藏时长。
+    if (teamActive || dshBusy || approvalCount > 0) {
+      scheduleDshIdleStop(IDLE_RECHECK_MS);
+      return;
+    }
+    console.log('[Hall] 工作台隐藏 10 分钟且没有活动，停止 DSH 服务');
     stopDshServer();
     // token 跟着进程一起失效，留着只会让下次加载打到死端口
     config.dshUrl = '';
     pushDshStatus();
-  }, DSH_IDLE_STOP_MS);
+  }, delay);
   if (typeof dshIdleTimer.unref === 'function') dshIdleTimer.unref();
 }
 
@@ -2228,6 +2240,7 @@ function createHallWindow() {
   });
 
   hallWindow.on('show', () => {
+    cancelDshIdleStop();
     // 窗口从隐藏到可见，渲染进程可能被节流过，矩形不会自己更新
     requestDshBounds();
     applyDshBounds();
@@ -2282,6 +2295,7 @@ function handOffPet(done) {
 }
 
 function open() {
+  cancelDshIdleStop();
   if (hallWindow && !hallWindow.isDestroyed()) {
     hallWindow.show();
     hallWindow.focus();
@@ -2290,8 +2304,7 @@ function open() {
     handOffPet();
     return;
   }
-  // 又回来了：取消即将执行的停服，DSH 进程原样复用
-  cancelDshIdleStop();
+  // 又回来了：DSH 进程原样复用（上面的 cancelDshIdleStop 已经取消停服）。
 
   // 打开大厅：只有「最近确实有活动」才显示工作态。
   // 以前这里无条件把 lastSubmitAt 刷成现在，等于打开就假装在干活——
@@ -2327,8 +2340,9 @@ function hide() {
   persistHallBounds();
   hallWindow.hide();
   showPet();
-  // 后台还要继续干活：别让 10 分钟空闲计时器把 DSH 停了
-  cancelDshIdleStop();
+  // 后台还要继续干活：先别立刻停，等 10 分钟空闲检查；期间有团队任务、
+  // 正在生成或待批卡，计时器会自己顺延。
+  scheduleDshIdleStop();
 }
 
 function close() {
