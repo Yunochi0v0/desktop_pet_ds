@@ -60,6 +60,27 @@ function buildChatBody(model, input) {
   return out;
 }
 
+/**
+ * 拼「测试连接」的最小请求体。
+ *
+ * 和正式聊天刻意分开：不人格、不工具、不带上下文，只验证
+ * Base URL / 模型名 / Key 三件事能不能通。token 给 128 是留给推理模型
+ * 的思考余量——真实回答哪怕被截断，只要 HTTP 200 就说明链路是通的。
+ */
+function buildTestBody(model) {
+  if (!model || typeof model !== 'object') throw new Error('缺少模型条目');
+  const out = {
+    model: String(model.model || ''),
+    messages: [{ role: 'user', content: '只回复 OK 两个字母，不要解释。' }],
+    max_tokens: 128,
+    stream: false,
+  };
+  if (!model.reasoning && model.temperature !== null && model.temperature !== undefined) {
+    out.temperature = Number(model.temperature);
+  }
+  return out;
+}
+
 function buildHeaders(apiKey) {
   return {
     'Content-Type': 'application/json',
@@ -187,6 +208,7 @@ function describeNetworkError(err, providerLabel) {
 module.exports = {
   ALLOWED_BODY_FIELDS,
   buildChatBody,
+  buildTestBody,
   buildHeaders,
   parseBalance,
   describeHttpError,

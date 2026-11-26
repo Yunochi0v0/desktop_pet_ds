@@ -55,101 +55,126 @@
         </div>
 
         <form id="model-form" class="form" autocomplete="off">
-          <div class="grid">
-            <label class="field">
-              <span>名称</span>
-              <input id="f-name" type="text" placeholder="例如：我的本地模型" maxlength="40" />
-            </label>
-
-            <label class="field">
-              <span>供应商</span>
-              <select id="f-provider">
-                <option value="deepseek">DeepSeek</option>
-                <option value="moonshot">Moonshot（Kimi）</option>
-                <option value="zhipu">智谱（GLM）</option>
-                <option value="custom">自定义</option>
-              </select>
-            </label>
-
-            <label class="field">
-              <span>模型 ID</span>
-              <input id="f-model" type="text" placeholder="官方模型名，例如 deepseek-chat" />
-            </label>
-
-            <label class="field">
-              <span>Base URL</span>
-              <input id="f-baseurl" type="text" placeholder="https://api.example.com/v1" />
-            </label>
-
-            <label class="field field-wide">
-              <span>API Key</span>
-              <div class="key-row">
-                <input id="f-key" type="password" placeholder="sk-..." autocomplete="off" />
-                <button id="btn-key-clear" class="btn btn-ghost btn-sm" type="button">清除</button>
-              </div>
-              <small id="key-hint" class="hint">Key 只存在本机加密文件里，不会写进 models.json。</small>
-            </label>
-
-            <label class="field">
-              <span>最大输出 token</span>
-              <input id="f-maxtokens" type="number" min="1" max="200000" step="1" value="1600" />
-            </label>
-
-            <label class="field">
-              <span>温度（可选）</span>
-              <input id="f-temperature" type="number" min="0" max="2" step="0.05" placeholder="留空用默认" />
-            </label>
-
-            <label class="field field-wide">
-              <span>人格（可选）</span>
-              <textarea
-                id="f-persona"
-                class="persona-input"
-                rows="4"
-                maxlength="8000"
-                placeholder="留空则沿用桌宠当前人格。写在这里的内容只属于这个模型。"
-              ></textarea>
-              <small class="hint" id="persona-hint">
-                工作台「从模型导入人格」会优先用这段文本。
-              </small>
-            </label>
-
-            <label class="field field-wide">
-              <span>余额接口地址（可选）</span>
-              <input id="f-balanceurl" type="text" placeholder="留空则显示「该供应商不支持余额查询」" />
-            </label>
-
-            <label class="field">
-              <span>形象模板</span>
-              <select id="f-arttemplate">
-                <option value="ds">DS 预设</option>
-                <option value="kimi">Kimi 预设</option>
-                <option value="glm">GLM 预设</option>
-                <option value="custom">自定义立绘</option>
-              </select>
-            </label>
-
-            <div class="field field-check">
-              <span>推理模型</span>
-              <label class="check-row">
-                <input id="f-reasoning" type="checkbox" />
-                <span>显示推理过程</span>
-              </label>
-            </div>
-          </div>
-
-          <!-- 立绘区 -->
-          <div class="art-section">
-            <div class="art-head">
-              <h3>立绘</h3>
-              <p id="art-note" class="hint">
-                自定义形象必须提供：轻量-待机、标准-待机、极致-待机。其余状态可留空，会用同档待机代替。
+          <div class="quick-block">
+            <div class="quick-head">
+              <h3>快速连接</h3>
+              <p class="hint">
+                填名称、供应商、模型 ID，再粘一把 Key。Base URL 会按供应商自动带出。
               </p>
             </div>
-            <div id="art-tier-tabs" class="tier-tabs" role="tablist"></div>
-            <div id="art-grid" class="art-grid"></div>
-            <p id="art-status" class="status"></p>
+
+            <div class="grid">
+              <label class="field">
+                <span>名称</span>
+                <input id="f-name" type="text" placeholder="例如：我的本地模型" maxlength="40" />
+              </label>
+
+              <label class="field">
+                <span>供应商</span>
+                <select id="f-provider">
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="moonshot">Moonshot（Kimi）</option>
+                  <option value="zhipu">智谱（GLM）</option>
+                  <option value="custom">自定义</option>
+                </select>
+              </label>
+
+              <label class="field">
+                <span>模型 ID</span>
+                <input id="f-model" type="text" placeholder="官方模型名，例如 deepseek-chat" />
+              </label>
+
+              <label class="field">
+                <span>API Key</span>
+                <div class="key-row">
+                  <input id="f-key" type="password" placeholder="sk-..." autocomplete="off" />
+                  <button id="btn-key-clear" class="btn btn-ghost btn-sm" type="button">清除</button>
+                </div>
+                <small id="key-hint" class="hint">Key 存在本机加密文件里，不写进 models.json；测试不会保存。</small>
+              </label>
+            </div>
+
+            <div class="test-row">
+              <button id="btn-test" class="btn btn-ghost" type="button">测试连接</button>
+              <p id="test-status" class="status" role="status"></p>
+            </div>
           </div>
+
+          <details id="advanced-box" class="advanced">
+            <summary>
+              <span class="summary-title">高级设置</span>
+              <span class="summary-hint">Base URL、采样参数、人格、余额、立绘</span>
+            </summary>
+
+            <div class="advanced-body">
+              <div class="grid">
+                <label class="field">
+                  <span>Base URL</span>
+                  <input id="f-baseurl" type="text" placeholder="https://api.example.com/v1" />
+                </label>
+
+                <label class="field">
+                  <span>最大输出 token</span>
+                  <input id="f-maxtokens" type="number" min="1" max="200000" step="1" value="1600" />
+                </label>
+
+                <label class="field">
+                  <span>温度（可选）</span>
+                  <input id="f-temperature" type="number" min="0" max="2" step="0.05" placeholder="留空用默认" />
+                </label>
+
+                <label class="field">
+                  <span>形象模板</span>
+                  <select id="f-arttemplate">
+                    <option value="ds">DS 预设</option>
+                    <option value="kimi">Kimi 预设</option>
+                    <option value="glm">GLM 预设</option>
+                    <option value="custom">自定义立绘</option>
+                  </select>
+                </label>
+
+                <label class="field field-wide">
+                  <span>人格（可选）</span>
+                  <textarea
+                    id="f-persona"
+                    class="persona-input"
+                    rows="4"
+                    maxlength="8000"
+                    placeholder="留空则沿用桌宠当前人格。写在这里的内容只属于这个模型。"
+                  ></textarea>
+                  <small class="hint" id="persona-hint">
+                    工作台「从模型导入人格」会优先用这段文本。
+                  </small>
+                </label>
+
+                <label class="field field-wide">
+                  <span>余额接口地址（可选）</span>
+                  <input id="f-balanceurl" type="text" placeholder="留空则显示「该供应商不支持余额查询」" />
+                </label>
+
+                <div class="field field-check">
+                  <span>推理模型</span>
+                  <label class="check-row">
+                    <input id="f-reasoning" type="checkbox" />
+                    <span>显示推理过程</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- 立绘区 -->
+              <div class="art-section">
+                <div class="art-head">
+                  <h3>立绘</h3>
+                  <p id="art-note" class="hint">
+                    自定义形象必须提供：轻量-待机、标准-待机、极致-待机。其余状态可留空，会用同档待机代替。
+                  </p>
+                </div>
+                <div id="art-tier-tabs" class="tier-tabs" role="tablist"></div>
+                <div id="art-grid" class="art-grid"></div>
+                <p id="art-status" class="status"></p>
+              </div>
+            </div>
+          </details>
 
           <div class="form-actions">
             <button id="btn-reset" class="btn btn-ghost" type="button">清空</button>

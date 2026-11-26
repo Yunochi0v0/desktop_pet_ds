@@ -51,6 +51,22 @@ test('只透传白名单字段', () => {
   assert.equal('seed' in body, false);
 });
 
+test('测试连接只发最小请求，且不带人格 / 工具', () => {
+  const body = G.buildTestBody(MODEL);
+  assert.equal(body.model, 'foo-chat');
+  assert.equal(body.stream, false);
+  assert.equal(body.max_tokens, 128);
+  assert.equal(body.messages.length, 1);
+  assert.equal('tools' in body, false);
+  assert.equal('response_format' in body, false);
+  assert.equal(body.temperature, 0.4);
+});
+
+test('测试连接对推理模型不发 temperature', () => {
+  const body = G.buildTestBody({ ...MODEL, reasoning: true });
+  assert.equal('temperature' in body, false);
+});
+
 test('DeepSeek 余额解析', () => {
   const res = G.parseBalance('deepseek', {
     is_available: true,

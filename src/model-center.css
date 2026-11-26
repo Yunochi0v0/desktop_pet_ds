@@ -267,6 +267,95 @@ body {
   gap: 6px;
 }
 
+/* ---------- 快速连接 / 高级 ---------- */
+
+.quick-block {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.quick-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.quick-head h3 {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.quick-head .hint {
+  margin: 0;
+}
+
+.test-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.test-row .status {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.advanced {
+  margin-top: 14px;
+}
+
+.advanced > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced > summary::before {
+  content: '+';
+  width: 14px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.advanced[open] > summary::before {
+  content: '−';
+}
+
+.summary-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.summary-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.advanced-body {
+  padding-top: 12px;
+}
+
+@media (max-width: 640px) {
+  .test-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 .grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

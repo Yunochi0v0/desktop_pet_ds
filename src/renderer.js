@@ -493,8 +493,8 @@ const GUIDE_STEPS = [
     next: '下一步'
   },
   {
-    text: '想让我答得聪明点，在<b>设置 → 管理模型</b>里填一把<b>钥匙（API key）</b>。不填也一直能用。',
-    next: '开始吧'
+    text: '想让我答得聪明点，点<b>去连接</b>填一把<b>钥匙（API key）</b>；不填也一直能用。',
+    next: '去连接'
   }
 ];
 
@@ -6398,10 +6398,26 @@ function finishOnboarding() {
   setIgnoreMouse(true);
 }
 
+function openGuideModelCenter() {
+  const models = api && api.models;
+  if (!models || typeof models.openCenter !== 'function') return;
+  Promise.resolve(models.openCenter())
+    .then((res) => {
+      if (res && res.ok === false) {
+        setTag('模型窗口打不开：' + (res.error || '未知原因'), 'error');
+      }
+    })
+    .catch((err) => {
+      setTag('模型窗口打不开：' + (err && err.message ? err.message : String(err)), 'error');
+    });
+}
+
 function nextGuideStep() {
   if (!state.guideOpen) return;
   if (state.guideStep >= GUIDE_STEPS.length - 1) {
     finishOnboarding();
+    // 最后一步的按钮就是「去连接」：直接开模型中心，不用再教用户点齿轮。
+    openGuideModelCenter();
     return;
   }
   state.guideStep += 1;

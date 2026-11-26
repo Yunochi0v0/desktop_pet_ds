@@ -4705,3 +4705,30 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `npm run dist` 的 zip 生成成功；dmg 因本会话沙箱禁用 `hdiutil`
   （`hdiutil: create failed - 操作不被允许`）失败，不是配置问题。
 - 本会话仍起不了 Electron，未点 UI；B0 只动构建与文档，无运行时行为变化。
+
+## 2026-11-26 · B1：模型中心「测试连接」+ 首启直达
+
+**为什么**
+模型中心原来 12 项平铺，第一次配模型要同时理解 Base URL、temperature、立绘；
+桌宠首启第 3 步只让用户「设置 → 管理模型」，最后一步按了只关卡片，没有下一步。
+
+**改了什么**
+- 模型中心分成两层：快速连接（名称 / 供应商 / 模型 ID / API Key + 测试连接）常驻；
+  Base URL、采样参数、人格、余额、形象模板、立绘收进「高级设置」。
+- 新建模型时按供应商自动带出默认 Base URL / 模型 ID / 余额地址（Base URL 现在藏在高级里，
+  不自动填用户会以为不用填）。自定义供应商自动展开高级；保存报错字段在高级区时也自动展开。
+- 新增主进程 `pet-models:test`：20 秒超时；支持未保存草稿和临时 Key，不落盘、不切模型；
+  请求只带一条「只回复 OK」的消息，不带人格、工具和上下文。`buildTestBody` 加了 2 项单测。
+- Key 提示明确「测试不会保存」；新建模型测试成功后提示点「创建模型」保存。
+- 桌宠首启第 3 步主按钮改成「去连接」，点击直接调用 `models.openCenter()`；打不开时状态栏报原因。
+
+**怎么验的**
+- `npm test`：382/0（新增 2 项 `buildTestBody`）。
+- `node --check`：`src/main.js`、`src/ai-gateway.js`、`src/model-center.js`、
+  `src/model-center-preload.js`、`src/renderer.js` 全通过。
+- DOM 静态检查：`src/model-center.html` 33 个 id 无重复，`model-center.js` 的
+  `getElementById` 引用全部存在，CSS 花括号 94/94。
+- 用 mock `window.modelAPI` 在浏览器里跑同一份 CSS/JS：快速区布局正常；测试成功显示
+  「连接成功 · 0.6s · 回复：OK」，401 显示错误文案；高级区展开后 Base URL 自动为
+  `https://api.deepseek.com/v1`。
+- 未在真实 Electron 里点过，也未用真实 Key 测过；需要 `npm start` 后补一次。

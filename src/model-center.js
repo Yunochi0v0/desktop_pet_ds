@@ -23,6 +23,8 @@ const els = {
   formTitle: document.getElementById('form-title'),
   formMode: document.getElementById('form-mode'),
   formStatus: document.getElementById('form-status'),
+  testStatus: document.getElementById('test-status'),
+  advancedBox: document.getElementById('advanced-box'),
   name: document.getElementById('f-name'),
   provider: document.getElementById('f-provider'),
   model: document.getElementById('f-model'),
@@ -43,6 +45,7 @@ const els = {
   artStatus: document.getElementById('art-status'),
   btnReset: document.getElementById('btn-reset'),
   btnSave: document.getElementById('btn-save'),
+  btnTest: document.getElementById('btn-test'),
 };
 
 const state = {
@@ -243,7 +246,11 @@ function clearForm() {
   els.formTitle.textContent = '加入新模型';
   els.formMode.textContent = '新模型';
   els.btnSave.textContent = '创建模型';
-  setStatus(els.formStatus, '填好基本信息后先创建，再上传自定义立绘。');
+  // 新建时把供应商默认值带出来（Base URL / 默认模型 ID / 余额地址），
+  // 这些现在收在「高级设置」里，不自动填的话用户会以为不用填。
+  applyProviderPreset(els.provider.value);
+  setStatus(els.formStatus, '填好后可以先点「测试连接」；立绘、人格这些都在「高级设置」里。');
+  setStatus(els.testStatus, '');
   renderArt();
 }
 
@@ -252,6 +259,7 @@ function selectModel(id, options) {
   if (!model) return;
   state.editingId = id;
   fillForm(model);
+  setStatus(els.testStatus, '');
   els.formTitle.textContent = '编辑模型';
   els.formMode.textContent = model.id === state.activeId ? '当前模型' : '可切换';
   els.btnSave.textContent = '保存修改';
@@ -477,8 +485,73 @@ function collectForm() {
   return input;
 }
 
+function openAdvanced() {
+  if (els.advancedBox) els.advancedBox.open = true;
+}
+
+function isAdvancedField(field) {
+  const name = String(field || '');
+  return (
+    ['baseUrl', 'maxTokens', 'temperature', 'persona', 'balanceUrl', 'artTemplate'].includes(name) ||
+    name.startsWith('art.')
+  );
+}
+
+function clearTestStatus() {
+  if (els.testStatus && els.testStatus.textContent) setStatus(els.testStatus, '');
+}
+
+/**
+ * 测试连接：直接拿当前表单（包括还没保存的字段和刚粘进来的 Key）发一条
+ * 最小请求。不建条目、不切模型，失败也不影响已保存的配置。
+ */
+async function onTest() {
+  clearTestStatus();
+  const input = collectForm();
+  if (!input.model) {
+    setStatus(els.testStatus, '先填模型 ID，例如 deepseek-chat。', 'error');
+    els.model.focus();
+    return;
+  }
+  const typedKey = els.key.value.trim();
+  if (!typedKey && !state.keyConfigured) {
+    setStatus(els.testStatus, '先填 API Key 再测试。', 'error');
+    els.key.focus();
+    return;
+  }
+
+  els.btnTest.disabled = true;
+  els.btnTest.textContent = '测试中…';
+  setStatus(els.testStatus, '正在发一条最小请求…');
+  try {
+    const res = await api.test({ ...input, key: typedKey });
+    if (!res || !res.ok) {
+      setStatus(
+        els.testStatus,
+        (res && (res.message || res.error)) || '连接失败，检查 Base URL 和网络。',
+        'error'
+      );
+      return;
+    }
+    const seconds = res.latencyMs ? ` · ${(Number(res.latencyMs) / 1000).toFixed(1)}s` : '';
+    const sample = res.sample ? ` · 回复：${res.sample}` : '';
+    const saveHint = state.editingId ? '' : ' · 点「创建模型」保存';
+    setStatus(els.testStatus, `连接成功${seconds}${sample}${saveHint}`, 'ok');
+  } catch (err) {
+    setStatus(
+      els.testStatus,
+      '测试请求没发出去：' + (err && err.message ? err.message : String(err)),
+      'error'
+    );
+  } finally {
+    els.btnTest.disabled = false;
+    els.btnTest.textContent = '测试连接';
+  }
+}
+
 async function onSave(ev) {
   ev.preventDefault();
+  clearTestStatus();
   const input = collectForm();
   const isNew = !state.editingId;
   // 必须在 refresh 之前记住用户选了什么：refresh 会用条目里的值重填表单，
@@ -496,10 +569,11 @@ async function onSave(ev) {
   try {
     const res = await api.save(input);
     if (!res || !res.ok) {
-      const msg =
-        res && Array.isArray(res.errors) && res.errors.length
-          ? res.errors.map((e) => e.message).join('；')
-          : (res && res.error) || '保存失败';
+      const errors = res && Array.isArray(res.errors) ? res.errors : [];
+      if (errors.some((e) => isAdvancedField(e.field))) openAdvanced();
+      const msg = errors.length
+        ? errors.map((e) => e.message).join('；')
+        : (res && res.error) || '保存失败';
       setStatus(els.formStatus, msg, 'error');
       return;
     }
@@ -538,6 +612,7 @@ async function onSave(ev) {
 
 async function onClearKey() {
   if (!state.editingId) return;
+  clearTestStatus();
   const res = await api.key.clear(state.editingId);
   if (res) {
     state.keyConfigured = false;
@@ -602,14 +677,20 @@ async function boot() {
   if (!state.editingId) clearForm();
 
   els.provider.addEventListener('change', () => {
+    clearTestStatus();
     applyProviderPreset(els.provider.value);
+    // 自定义供应商没有默认 Base URL，必须展开让用户填，否则保存只会报一个看不见的错。
+    if (els.provider.value === 'custom') openAdvanced();
   });
+  // 任何字段一改，上一次「连接成功」就不再代表当前配置。
+  els.form.addEventListener('input', clearTestStatus);
   els.artTemplate.addEventListener('change', () => {
     renderArt();
   });
   els.form.addEventListener('submit', onSave);
   els.btnNew.addEventListener('click', clearForm);
   els.btnReset.addEventListener('click', clearForm);
+  els.btnTest.addEventListener('click', onTest);
   els.btnKeyClear.addEventListener('click', onClearKey);
   els.btnExport.addEventListener('click', onExportPersona);
   els.btnImport.addEventListener('click', onImportPersona);

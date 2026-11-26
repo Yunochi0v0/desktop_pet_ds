@@ -2982,6 +2982,123 @@ ipcMain.handle('pet-models:save', (event, payload) => {
   }
 });
 
+/**
+ * 模型中心「测试连接」。
+ *
+ * 只验证「Base URL + 模型 ID + Key」这一条链路，不落盘、不切模型。
+ * 和 ai:complete 的区别：
+ *   · 允许带一份还没保存的表单草稿（含临时 Key），所以新建模型时也能先测；
+ *   · 20 秒就放弃，用户在窗口里等不了 3 分钟；
+ *   · 请求体走 buildTestBody，不带人格、工具和上下文。
+ */
+const TEST_CONNECTION_TIMEOUT_MS = 20000;
+
+ipcMain.handle('pet-models:test', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const p = payload && typeof payload === 'object' ? payload : {};
+
+  let model;
+  try {
+    model = modelRegistry.normalizeModel(
+      { ...p, id: p.id || 'test-connection' },
+      p.id || 'test-connection'
+    );
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+
+  if (!model.model) return { ok: false, error: '先填模型 ID，例如 deepseek-chat。' };
+  if (!model.baseUrl) return { ok: false, error: 'Base URL 是空的：在「高级设置」里填上接口地址。' };
+  if (!/^https?:\/\//i.test(model.baseUrl)) {
+    return { ok: false, error: 'Base URL 必须以 http:// 或 https:// 开头。' };
+  }
+
+  const typedKey = String(p.key || '').trim();
+  const savedKey = p.id ? readSecretKey(modelSecretName(String(p.id))) : '';
+  const key = typedKey || savedKey;
+  if (!key) {
+    return {
+      ok: false,
+      code: 'no-key',
+      error: p.id ? '这个模型还没有 Key，先在下面填一把，或先保存再测。' : '先填 API Key 再测试。',
+    };
+  }
+
+  let body;
+  try {
+    body = aiGateway.buildTestBody(model);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEST_CONNECTION_TIMEOUT_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  const startedAt = Date.now();
+
+  try {
+    const res = await fetch(aiGateway.chatUrl(model), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!res || res.ok !== true) {
+      const status = res ? res.status : 0;
+      let detail = '';
+      try {
+        const text = await res.text();
+        const parsed = JSON.parse(text);
+        detail = (parsed && parsed.error && (parsed.error.message || parsed.error.type)) || '';
+      } catch (err) {
+        /* 错误体不是 JSON */
+      }
+      return {
+        ok: false,
+        status,
+        message: aiGateway.describeHttpError(status, model.providerLabel, detail),
+      };
+    }
+
+    let data;
+    try {
+      data = await res.json();
+    } catch (err) {
+      return { ok: false, message: '返回的内容不是合法 JSON，检查 Base URL 是不是接口根地址。' };
+    }
+
+    const message = data && data.choices && data.choices[0] ? data.choices[0].message : null;
+    if (!message) {
+      return { ok: false, message: '接口通了，但返回里没有 choices——模型名可能不对。' };
+    }
+    const content = typeof message.content === 'string' ? message.content.trim() : '';
+    const reasoning =
+      typeof message.reasoning_content === 'string' ? message.reasoning_content.trim() : '';
+
+    return {
+      ok: true,
+      model: model.model,
+      latencyMs: Date.now() - startedAt,
+      sample: (content || reasoning).replace(/\s+/g, ' ').slice(0, 60),
+    };
+  } catch (err) {
+    if (controller.signal.aborted) {
+      return {
+        ok: false,
+        aborted: true,
+        message: `连接超时（${TEST_CONNECTION_TIMEOUT_MS / 1000} 秒）。检查网络，或确认 Base URL 能直连。`,
+      };
+    }
+    return { ok: false, message: aiGateway.describeNetworkError(err, model.providerLabel) };
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 ipcMain.handle('pet-models:providers', (event) => {
   if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
   return {
