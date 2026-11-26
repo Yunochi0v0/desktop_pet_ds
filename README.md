@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/images/character.png" width="200" alt="Prompt Pet 桌宠立绘" />
+<img src="docs/images/character.png" width="200" alt="Desktop Pet 桌宠立绘" />
 
-# Prompt Pet · 代码精灵
+# Desktop Pet · 代码精灵
 
 **一个常驻桌面、完全不挡你干活的透明桌宠。**
 会聊天、会吐槽、会陪你专注计时，还能顺手看看今天天气。
@@ -20,7 +20,7 @@
 
 写代码时想问 AI 一句话，却要先切窗口、开网页、登录——心流断一次，状态回不来。
 
-Prompt Pet 把这件事压缩成**点一下桌上那个小东西**。
+Desktop Pet 把这件事压缩成**点一下桌上那个小东西**。
 
 它以一个透明悬浮球的形式待在屏幕角落：
 
@@ -55,17 +55,17 @@ Windows 包只有 `x64` 构建，ARM 版 Windows 未做测试。
 
 ### macOS（Apple Silicon）
 
-下载 `Prompt-Pet-0.2.2-arm64.dmg`，双击挂载，把 `Prompt Pet.app` 拖进 Applications。
+下载 `Desktop-Pet-0.3.3-arm64.dmg`，双击挂载，把 `Desktop Pet.app` 拖进 Applications。
 
 本版本**未做 Apple 公证**，首次打开会被 Gatekeeper 拦下：
 
 - macOS 14 及以前：右键点图标 →「打开」→ 弹窗里再点「打开」
 - macOS 15 起：双击被拦后，去「系统设置 → 隐私与安全性」，在页面底部点「仍要打开」
-- 或者直接在终端执行：`xattr -dr com.apple.quarantine "/Applications/Prompt Pet.app"`
+- 或者直接在终端执行：`xattr -dr com.apple.quarantine "/Applications/Desktop Pet.app"`
 
 ### Windows（x64）
 
-- `Prompt-Pet-0.2.2-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
+- `Desktop-Pet-0.3.3-setup-x64.exe`：安装版，可选安装目录、创建桌面快捷方式
 
 首次运行 Windows SmartScreen 可能提示「Windows 已保护你的电脑」（未做代码签名），点「更多信息」→「仍要运行」即可。
 
@@ -297,7 +297,7 @@ dsh web --no-open --port 0
 
 ### 说明就写在仓库里
 
-「06 人格系统」标题右侧的「怎么用」是一个弹窗，内容直接读 [人格系统使用指南](../docs/人格迁移使用指南.md)（文件名保持旧名，避免打包路径变化）。改文档不用改代码，重新点开就是新的。
+「06 人格系统」标题右侧的「怎么用」是一个弹窗，内容直接读 [人格系统使用指南](docs/人格迁移使用指南.md)（文件名保持旧名，避免打包路径变化）。改文档不用改代码，重新点开就是新的。
 
 <div align="center">
   <img src="docs/images/hall-guide.png" width="620" alt="使用说明弹窗" />
@@ -309,8 +309,8 @@ dsh web --no-open --port 0
 
 **仓库里不存在任何密钥。** 这一点是刻意的设计：
 
-- API Key 只保存在你本机的 `localStorage`，路径在 `~/Library/Application Support/Prompt Pet/` 下
-- 请求由主进程发起，Key 不经过渲染进程的 DOM
+- API Key 存在本机的加密文件里（`secret-store`，AES-256-GCM），不写进 `models.json`
+- 请求由主进程发起；主进程会把 Key 回传给渲染进程用于显示和切换模型，所以它不是「渲染进程拿不到」的隔离
 - `.gitignore` 已排除 `.env`，项目本身也不需要 `.env`
 
 所以这个仓库可以放心公开——**没有 Key 的人跑起来只会得到一个不会说话的桌宠**。

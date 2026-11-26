@@ -10,7 +10,7 @@
 ## 0. 先读什么（按顺序）
 
 1. 本文件。
-2. [`AGENTS.md`](../../AGENTS.md) —— 工作区纪律、个人版/比赛版边界。
+2. [`AGENTS.md`](../../AGENTS.md) —— 工作区纪律、归档边界。
 3. [`PLAN_MULTI_CHARACTER.md`](PLAN_MULTI_CHARACTER.md) §3.2 与 §4 E1/E2 —— 动画账本与阶段目标。
 4. [`DECISIONS.md`](DECISIONS.md) D47—D51、D62、D67 —— 动画、批准、DSH 交互层的历史决定。
 5. 素材侧契约：`~/Desktop/素材/Prompt-Pet-多模型多角色-实现提示词.md` **§8.5**（16:40 版）。
@@ -394,4 +394,4 @@ pkill -f "prompt-pet/node_modules/electron"
 - 不要 `object-fit: cover` 裁 GLM/Kimi；16:9 用 contain + 信息区。
 - 不要把 DSH 默认聊天界面重新嵌回前台；D67 已改成后台 + 自绘。
 - 不要改 `素材/` 源文件来“让构建通过”；构建脚本只读。
-- 不要改 `Desktop/桌宠（比赛版）/`；比赛版只做快照，不反向同步。
+- 不要改 `~/Desktop/桌宠-比赛归档/`；归档只读，不从那边反向同步。

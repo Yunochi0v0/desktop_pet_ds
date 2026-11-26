@@ -4676,3 +4676,32 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - ⌃⌥Q → electron 进程 0、残留 `dsh web` 0、调试端口关闭；
 - 修复前同机复现：6 个 `/Applications/Prompt Pet.app` 进程全在；
 - `npm test` 373/0（新增 `test/dsh-external.test.js` 9 项）。
+
+## 2026-11-26 · 赛后收尾 + 可复现构建（B0）
+
+**比赛收尾**
+- 比赛版快照已删除；比赛材料归档到 `~/Desktop/桌宠-比赛归档/`（83M / 34 个文件）。
+- 删除工作区内 `outputs/desktop-pet-competition`、`outputs/competition-build`、
+  `outputs/DesktopPet-demo`、`outputs/screenshots-competition`、`docs/competition`、
+  `outputs/反馈与修复-润色版.md`、`prompt-pet/docs/COMPETITION.md`。
+- `AGENTS.md` 去掉双版本对照 / 同步规则 / 比赛信息，改成单一开发线 + 归档只读；
+  `docs/HANDOFF_ANIMATION.md` 的「不要改比赛版」改成「归档只读」。
+
+**B0 可复现构建**
+- `docs/人格迁移使用指南.md` 移进仓库（原来 `extraResources.from` 指向仓库外，干净检出打不出包）。
+- `package.json` 的 `extraResources.from` 改成 `docs/人格迁移使用指南.md`。
+- `src/hall/main.js` 的 `locateGuide()` 增加 `path.join(appRoot, 'docs')`，开发态能找到；
+  打包仍走 `Resources/docs`。
+- `.github/workflows/build.yml`：两个 job 的 `npm ci` 后加 `npm test`；删掉 macOS 多余的
+  Ad-hoc sign 步（`after-pack.js` 已签）；`--prepackaged` 路径改成 `dist/mac-arm64/Desktop Pet.app`。
+- README 的 0.2.2 包名、`Prompt Pet.app`、`../docs` 链接、Key 存储说明全部更新到
+  0.3.3 / Desktop Pet。
+
+**验证**
+- `npm test`：380/0。
+- `node --check src/hall/main.js`、YAML 解析通过。
+- `npm run pack` 成功；`dist/mac-arm64/Desktop Pet.app/Contents/Resources/docs/人格迁移使用指南.md`
+  存在（13KB）。
+- `npm run dist` 的 zip 生成成功；dmg 因本会话沙箱禁用 `hdiutil`
+  （`hdiutil: create failed - 操作不被允许`）失败，不是配置问题。
+- 本会话仍起不了 Electron，未点 UI；B0 只动构建与文档，无运行时行为变化。

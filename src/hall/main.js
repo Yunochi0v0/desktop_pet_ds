@@ -4730,6 +4730,7 @@ let lastMemoryCount = -1;
 function locateGuide() {
   const appRoot = appRef ? appRef.getAppPath() : path.join(__dirname, '..', '..');
   return guide.findGuide([
+    path.join(appRoot, 'docs'),
     path.join(appRoot, '..', 'docs'),
     path.join(__dirname, '..', '..', '..', 'docs'),
     path.join(process.resourcesPath || '', 'docs'),

@@ -93,7 +93,7 @@
     "afterPack": "scripts/after-pack.js",
     "extraResources": [
       {
-        "from": "../docs/人格迁移使用指南.md",
+        "from": "docs/人格迁移使用指南.md",
         "to": "docs/人格迁移使用指南.md"
       }
     ]
