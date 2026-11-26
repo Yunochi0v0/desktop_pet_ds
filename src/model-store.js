@@ -24,6 +24,19 @@ const SAFE_ID = /^[a-zA-Z0-9_-]{1,40}$/;
 const SAFE_FILE = /^[a-zA-Z0-9._-]{1,80}$/;
 const ALLOWED_ART_EXT = new Set(['.png', '.webp', '.jpg', '.jpeg']);
 
+// 2026-11-26：Moonshot 下线全部 K2 preview / kimi-latest（官方建议迁到 kimi-k3）。
+// 只改「还停在旧出厂值」的预置条目；用户自己改过的模型名不动。
+const RETIRED_KIMI_MODELS = new Set([
+  'kimi-k2-0711-preview',
+  'kimi-k2-0905-preview',
+  'kimi-k2-turbo-preview',
+  'kimi-k2-thinking',
+  'kimi-k2-thinking-turbo',
+  'kimi-latest',
+  'kimi-thinking-preview',
+]);
+const PRESET_MODEL_VERSION = 1;
+
 function readJson(file) {
   try {
     const raw = fs.readFileSync(file, 'utf8');
@@ -122,6 +135,30 @@ function createModelStore(options) {
     return added;
   }
 
+  /**
+   * 把「还停在旧出厂值」的预置模型名迁到当前出厂值。
+   * 只认预置 id + 已下线的旧名，用户自己填的模型名一律不碰。
+   * @returns {boolean} 是否有条目被改
+   */
+  function migratePresetModels(d) {
+    let changed = false;
+    for (const preset of P.presetModels(now())) {
+      const model = d.models.find((m) => m.id === preset.id);
+      if (!model) continue;
+      if (preset.id !== 'kimi') continue;
+      const retired = RETIRED_KIMI_MODELS.has(String(model.model || ''));
+      // 已经是 kimi-k3 但没勾推理的，也要补上：K3 锁死采样参数，
+      // 不勾 reasoning 就会把 temperature 发出去，直接 400。
+      const needsReasoning = model.model === preset.model && model.reasoning !== true;
+      if (!retired && !needsReasoning) continue;
+      if (retired) model.model = preset.model;
+      model.reasoning = true;
+      model.updatedAt = now();
+      changed = true;
+    }
+    return changed;
+  }
+
   function load() {
     if (data) return data;
     const raw = readJson(file);
@@ -140,6 +177,12 @@ function createModelStore(options) {
     // 下次启动不会再被强行塞回来。
     if (raw.presetsSeeded !== 1) {
       seedMissingPresets(data);
+      save();
+    }
+
+    // Kimi K2 系列在 2026 年下线；老用户条目里若还是旧出厂值，迁到 kimi-k3。
+    if (raw.presetModelVersion !== PRESET_MODEL_VERSION) {
+      migratePresetModels(data);
       save();
     }
 
@@ -190,6 +233,8 @@ function createModelStore(options) {
       presetOfflineVersion: 2,
       // 预置人格的版本：2 = 人格留在代码里，条目不再存出厂文本
       presetPersonaVersion: 2,
+      // 预置模型名的版本：1 = Kimi K2 系列迁到 kimi-k3
+      presetModelVersion: PRESET_MODEL_VERSION,
       updatedAt: now(),
     };
     writeJsonAtomic(file, payload);

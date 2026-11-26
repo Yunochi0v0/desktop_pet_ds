@@ -33,7 +33,7 @@ const PROVIDERS = {
     id: 'moonshot',
     label: 'Moonshot（Kimi）',
     baseUrl: 'https://api.moonshot.cn/v1',
-    defaultModel: 'kimi-k2-0905-preview',
+    defaultModel: 'kimi-k3',
     balanceUrl: 'https://api.moonshot.cn/v1/users/me/balance',
     balanceFormat: 'moonshot',
   },

@@ -257,3 +257,42 @@ test('保存不带 persona 不会动内置人格；写了就覆盖，清空就�
   assert.equal(reset.ok, true);
   assert.equal(store.get('kimi').personaResolved, builtin);
 });
+
+test('旧 Kimi K2 出厂模型名迁到 kimi-k3，自定义条目不动', () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'models.json');
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      activeId: 'kimi',
+      presetsSeeded: 1,
+      models: [
+        {
+          id: 'kimi',
+          name: 'Kimi',
+          provider: 'moonshot',
+          model: 'kimi-k2-0905-preview',
+          baseUrl: 'https://api.moonshot.cn/v1',
+          artTemplate: 'kimi',
+        },
+        {
+          id: 'mine',
+          name: '我的 Kimi 代理',
+          provider: 'custom',
+          model: 'kimi-k2-0905-preview',
+          baseUrl: 'https://example.test/v1',
+          artTemplate: 'ds',
+        },
+      ],
+    })
+  );
+
+  const store = createModelStore({ userDataDir: dir });
+  assert.equal(store.get('kimi').model, 'kimi-k3');
+  // K3 锁死采样参数，迁移时必须把 reasoning 打开
+  assert.equal(store.get('kimi').reasoning, true);
+  // 只迁预置条目：用户自己建的同名模型保留原值
+  assert.equal(store.get('mine').model, 'kimi-k2-0905-preview');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).presetModelVersion, 1);
+});

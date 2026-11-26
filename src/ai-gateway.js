@@ -69,16 +69,14 @@ function buildChatBody(model, input) {
  */
 function buildTestBody(model) {
   if (!model || typeof model !== 'object') throw new Error('缺少模型条目');
-  const out = {
+  // 不带 temperature：kimi-k3 / o 系列这类模型把采样参数锁死，
+  // 传任何值都可能直接 400。测试只关心「通不通」，不需要调采样。
+  return {
     model: String(model.model || ''),
     messages: [{ role: 'user', content: '只回复 OK 两个字母，不要解释。' }],
     max_tokens: 128,
     stream: false,
   };
-  if (!model.reasoning && model.temperature !== null && model.temperature !== undefined) {
-    out.temperature = Number(model.temperature);
-  }
-  return out;
 }
 
 function buildHeaders(apiKey) {

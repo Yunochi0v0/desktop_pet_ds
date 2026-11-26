@@ -59,10 +59,11 @@ test('测试连接只发最小请求，且不带人格 / 工具', () => {
   assert.equal(body.messages.length, 1);
   assert.equal('tools' in body, false);
   assert.equal('response_format' in body, false);
-  assert.equal(body.temperature, 0.4);
+  // 测试连接不带 temperature：kimi-k3 这类模型只接受固定采样值
+  assert.equal('temperature' in body, false);
 });
 
-test('测试连接对推理模型不发 temperature', () => {
+test('测试连接对任何模型都不发 temperature', () => {
   const body = G.buildTestBody({ ...MODEL, reasoning: true });
   assert.equal('temperature' in body, false);
 });

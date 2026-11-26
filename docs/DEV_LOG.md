@@ -4732,3 +4732,13 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   「连接成功 · 0.6s · 回复：OK」，401 显示错误文案；高级区展开后 Base URL 自动为
   `https://api.deepseek.com/v1`。
 - 未在真实 Electron 里点过，也未用真实 Key 测过；需要 `npm start` 后补一次。
+
+**B1 补丁（同日）：Kimi 预置迁到 kimi-k3**
+- 真机点「测试连接」时发现 `kimi-k2-0905-preview` 返回「Not found the model or Permission denied」；
+  Moonshot 已下线全部 K2 preview / `kimi-latest`，官方建议迁到 `kimi-k3`。
+- 预置条目与 `PROVIDERS.moonshot.defaultModel` 改成 `kimi-k3`；K3 是常驻推理模型，
+  预置条目 `reasoning: true`，聊天不再发被平台锁死的 `temperature`。
+- `models.json` 增加 `presetModelVersion: 1` 迁移：只改「还停在旧出厂值」的 `kimi` 预置条目，
+  用户自己建的同名模型不动；已经是 `kimi-k3` 但没勾推理的也补上 `reasoning: true`。
+- 「测试连接」请求本身不再带 `temperature`，避免 kimi-k3 / o 系列这类锁定采样参数的模型直接 400。
+- `npm test`：383/0（新增迁移测试）。

@@ -226,10 +226,11 @@ function presetModels(now) {
       name: 'Kimi',
       provider: 'moonshot',
       providerLabel: 'Moonshot（Kimi）',
-      model: 'kimi-k2-0905-preview',
+      model: 'kimi-k3',
       maxTokens: 1600,
       temperature: 0.8,
-      reasoning: false,
+      // K3 是常驻推理模型，采样参数由平台锁死；勾上 reasoning 让聊天不发 temperature。
+      reasoning: true,
       artTemplate: 'kimi',
       persona: '',
       offline: {

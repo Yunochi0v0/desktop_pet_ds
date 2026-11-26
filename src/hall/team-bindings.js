@@ -5,8 +5,8 @@
 // 每个职责实际派给哪个 DSH 路由。真正的执行编排（派 subagent、状态机）不在这里。
 //
 // 为什么不直接复用角色的 model 字段：
-//   桌宠角色说 deepseek-chat / kimi-k2-0905-preview / glm-4.6，
-//   DSH 那边能调的叫 deepseek-flash / kimi-k3 / glm-4-plus —— 两套名字对不上，
+//   桌宠角色说 deepseek-chat / kimi-k3 / glm-4.6，
+//   DSH 那边能调的叫 deepseek-flash / kimi-k3 / glm-4-plus —— 供应商和模型不是一一对应，
 //   所以每个职责单独存 provider + model，默认值按角色给一份能对上的。
 //
 // 文件：<userData>/bindings.json
