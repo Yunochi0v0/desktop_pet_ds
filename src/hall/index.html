@@ -342,7 +342,7 @@
     <div class="t76-doc-body settings-card">
 
       <div class="t76-sec" data-sec="link">
-        <div class="t76-sec-head"><span>01</span>连接<em>LINK</em></div>
+        <div class="t76-sec-head"><span>01</span>应用<em>APP</em></div>
         <label class="setting-row">
           <input type="checkbox" id="auto-start" checked />
           <span>
@@ -361,6 +361,10 @@
           <button class="link-btn danger" id="btn-sign-out" hidden>退出登录</button>
         </div>
         <div class="t76-inline">
+          <button class="link-btn" id="btn-open-dsh-settings">打开 DSH 设置</button>
+          <span class="t76-note-inline">模型路由、工具与外观</span>
+        </div>
+        <div class="t76-inline">
           <button class="link-btn" id="btn-quit-app">退出 Desktop Pet</button>
           <span class="t76-note-inline">关掉整个应用，不只是工作台</span>
         </div>
@@ -370,10 +374,33 @@
           <button class="primary" id="btn-save">保存并连接</button>
         </div>
         <div class="settings-msg" id="settings-msg"></div>
+        <div class="setting-block">
+          <div class="setting-label">诊断与修复</div>
+          <div class="diag-panel" id="diag-panel">
+            <div class="persona-head">
+              <span class="persona-title">服务状态</span>
+              <span class="persona-state" id="diag-state">—</span>
+            </div>
+            <div class="diag-grid" id="diag-grid"></div>
+            <label class="diag-path">
+              <span>dsh 路径（留空 = 自动查找）</span>
+              <input id="dsh-bin" type="text" spellcheck="false" placeholder="dsh 可执行文件，或 DSH 安装目录" />
+            </label>
+            <div class="diag-actions">
+              <button class="ghost" id="btn-diag-reconnect">重新连接</button>
+              <button class="ghost" id="btn-diag-restart">重启服务</button>
+              <button class="ghost" id="btn-diag-save-bin">保存路径</button>
+              <button class="ghost" id="btn-diag-sync">同步桌面端配置</button>
+              <button class="ghost" id="btn-diag-devtools">DSH 开发者工具</button>
+              <button class="ghost" id="btn-diag-copy">复制诊断信息</button>
+            </div>
+            <pre class="diag-log" id="diag-log">还没有日志。</pre>
+          </div>
+        </div>
       </div>
 
       <div class="t76-sec" data-sec="notify">
-        <div class="t76-sec-head"><span>02</span>提醒<em>ALERTS</em></div>
+        <div class="t76-sec-head"><span>02</span>提醒与环境<em>ALERTS &amp; AMBIENCE</em></div>
         <div class="setting-block">
           <div class="setting-label">回复提醒</div>
           <div class="persona-seg" id="notify-modes">
@@ -383,10 +410,7 @@
           </div>
           <p class="setting-note">窗口在后台时长任务做完会提醒你；每条回复只提醒一次，30 秒冷却。</p>
         </div>
-      </div>
-
-      <div class="t76-sec" data-sec="sound">
-        <div class="t76-sec-head"><span>03</span>环境音<em>AMBIENCE</em></div>
+        <div class="setting-label">环境音</div>
         <div class="setting-block">
           <div class="sound-row">
             <div class="persona-seg" id="sound-kinds">
@@ -409,8 +433,9 @@
         </div>
       </div>
 
+
       <div class="t76-sec" data-sec="hooks" id="section-hooks">
-        <div class="t76-sec-head"><span>04</span>脚本钩子<em>HOOKS</em></div>
+        <div class="t76-sec-head"><span>03</span>脚本钩子<em>HOOKS</em></div>
         <div class="setting-block">
           <p class="hook-warn">命令会用你的登录 shell 和完整权限执行。只添你自己看得懂的；回复内容不会传进去。</p>
           <div class="hook-list" id="hook-list"></div>
@@ -430,7 +455,7 @@
       </div>
 
       <div class="t76-sec" data-sec="dnd">
-        <div class="t76-sec-head"><span>05</span>免打扰<em>DO NOT DISTURB</em></div>
+        <div class="t76-sec-head"><span>04</span>免打扰<em>DO NOT DISTURB</em></div>
         <div class="setting-block">
           <label class="setting-row">
             <input type="checkbox" id="dnd-enabled" />
@@ -449,7 +474,7 @@
 
       <div class="t76-sec" data-sec="persona">
         <div class="t76-sec-head">
-          <span>06</span>人格系统<em>PERSONA</em>
+          <span>05</span>人格系统<em>PERSONA</em>
           <button type="button" class="link-btn guide-btn" id="btn-open-guide" title="人格系统使用指南">怎么用</button>
         </div>
 
@@ -682,29 +707,6 @@
         </div>
       </div>
 
-      <div class="t76-sec" data-sec="diag">
-        <div class="t76-sec-head"><span>07</span>诊断<em>DIAGNOSTICS</em></div>
-        <div class="diag-panel" id="diag-panel">
-          <div class="persona-head">
-            <span class="persona-title">服务状态</span>
-            <span class="persona-state" id="diag-state">—</span>
-          </div>
-          <div class="diag-grid" id="diag-grid"></div>
-          <label class="diag-path">
-            <span>dsh 路径（留空 = 自动查找）</span>
-            <input id="dsh-bin" type="text" spellcheck="false" placeholder="dsh 可执行文件，或 DSH 安装目录" />
-          </label>
-          <div class="diag-actions">
-            <button class="ghost" id="btn-diag-reconnect">重新连接</button>
-            <button class="ghost" id="btn-diag-restart">重启服务</button>
-            <button class="ghost" id="btn-diag-save-bin">保存路径</button>
-            <button class="ghost" id="btn-diag-sync">同步桌面端配置</button>
-            <button class="ghost" id="btn-diag-devtools">DSH 开发者工具</button>
-            <button class="ghost" id="btn-diag-copy">复制诊断信息</button>
-          </div>
-          <pre class="diag-log" id="diag-log">还没有日志。</pre>
-        </div>
-      </div>
 
     </div>
   </section>

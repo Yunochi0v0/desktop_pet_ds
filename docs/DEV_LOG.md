@@ -4939,3 +4939,11 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 桌宠改为 Enter 发送、Shift+Enter 换行；⌘/Ctrl+Enter 继续兼容。中文输入法 `isComposing` 保护不变。
 - 输入框提示、桌宠帮助注释同步为「Enter 发送 · Shift+↵ 换行」；工作台 placeholder 改为中文。
 - `npm test` 396/0；`node --check src/renderer.js` 通过；`git diff --check` 干净。未重启 Electron，实际字号和回车行为待下一次手点。
+
+## 2026-11-28 · 优化 4/8：设置收成 5 区 + 删模型记忆选项
+
+- 工作台设置从 7 个区块收成 5 个：01 应用（连接 + 诊断与修复 + 退出）、02 提醒与环境（回复提醒 + 环境音）、03 脚本钩子、04 免打扰、05 人格系统。
+- 「DSH 设置」不再只能从右栏 MORE 进；01 应用区新增「打开 DSH 设置」入口，走同一个 `t76.show('dsh-settings')` + `loadDshSettings()`。
+- 模型中心删除模型新增「连这个模型的聊天、好感和记忆一起删」勾选，默认不勾；不勾时主进程不再广播 `deletedId`，`model:<id>:*` 保留在本机。勾选时仍走原来的 `stateStore.deleteModelData()`。
+- 删除确认框按勾选状态写出不同后果；删完重置勾选。
+- `npm test` 396/0；`node --check` ui-router / model-center / main / preload 通过；HTML 结构检查 322 个 id 无重复、无标签错位。

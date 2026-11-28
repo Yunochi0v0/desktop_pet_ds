@@ -499,6 +499,10 @@
     t76.show('dsh-settings');
     loadDshSettings();
   });
+  $('btn-open-dsh-settings')?.addEventListener('click', () => {
+    t76.show('dsh-settings');
+    loadDshSettings();
+  });
   $('dshset-refresh')?.addEventListener('click', () => loadDshSettings());
   $('dshset-native')?.addEventListener('click', () => {
     if (window.hallAPI && window.hallAPI.openNative) window.hallAPI.openNative();

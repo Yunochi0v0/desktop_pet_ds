@@ -3062,6 +3062,7 @@ ipcMain.handle('pet-models:save', (event, payload) => {
 ipcMain.handle('pet-models:delete', (event, payload) => {
   if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
   const id = String((payload && payload.id) || '');
+  const deleteMemory = Boolean(payload && payload.deleteMemory);
   try {
     const res = getModelStore().remove(id);
     if (!res.ok) return res;
@@ -3070,7 +3071,8 @@ ipcMain.handle('pet-models:delete', (event, payload) => {
     const active = getModelStore().getActiveRaw();
     broadcastModelsChanged({
       activeId: active ? active.id : '',
-      deletedId: res.removedId,
+      // 默认保留聊天和记忆；只有用户明确勾选才广播 deletedId。
+      ...(deleteMemory ? { deletedId: res.removedId } : {}),
     });
     return { ok: true, removedId: res.removedId, activeId: res.activeId };
   } catch (err) {

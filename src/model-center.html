@@ -185,13 +185,17 @@
           <div id="model-manage" class="model-manage" hidden>
             <div class="manage-head">
               <span>管理这个模型</span>
-              <span class="hint">排序只影响列表；删除会同时删掉本机 Key 和立绘。</span>
+              <span class="hint">排序只影响列表；删除会删掉本机 Key 和立绘，记忆默认保留。</span>
             </div>
             <div class="manage-actions">
               <button id="btn-move-up" class="btn btn-ghost btn-sm" type="button">上移</button>
               <button id="btn-move-down" class="btn btn-ghost btn-sm" type="button">下移</button>
               <button id="btn-delete-model" class="btn btn-danger btn-sm" type="button">删除模型</button>
             </div>
+            <label class="manage-memory">
+              <input type="checkbox" id="delete-memory" />
+              <span>连这个模型的聊天、好感和记忆一起删</span>
+            </label>
           </div>
         </form>
       </section>

@@ -50,6 +50,7 @@ const els = {
   btnMoveUp: document.getElementById('btn-move-up'),
   btnMoveDown: document.getElementById('btn-move-down'),
   btnDelete: document.getElementById('btn-delete-model'),
+  deleteMemory: document.getElementById('delete-memory'),
 };
 
 const state = {
@@ -152,17 +153,22 @@ async function deleteModel() {
     setStatus(els.formStatus, '至少要留一个模型。', 'warn');
     return;
   }
+  const withMemory = Boolean(els.deleteMemory && els.deleteMemory.checked);
   const ok = window.confirm(
     `删除「${model.name}」？\n\n这会同时删除本机的 Key 和这个模型的自定义立绘，不能撤销。`
+      + (withMemory
+        ? '\n\n这个模型记住的聊天、好感和记忆也会一起删掉。'
+        : '\n\n聊天和记忆会保留在本机（界面上不再显示）；要一起删请勾选「连聊天、好感和记忆一起删」。')
   );
   if (!ok) return;
   if (!confirmDiscard()) return;
 
-  const res = await api.remove(model.id);
+  const res = await api.remove(model.id, { deleteMemory: withMemory });
   if (!res || !res.ok) {
     setStatus(els.formStatus, (res && res.error) || '删除失败', 'error');
     return;
   }
+  if (els.deleteMemory) els.deleteMemory.checked = false;
   await refresh({ selectId: res.activeId || '' });
   setStatus(els.formStatus, `已删除「${model.name}」。`, 'ok');
 }
