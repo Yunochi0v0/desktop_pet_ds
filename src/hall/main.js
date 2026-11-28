@@ -3672,9 +3672,9 @@ function registerIpc() {
   });
 
   // 单个会话的完整对话（解压 DSH 日志，拿到原始 markdown）
-  ipcMain.handle('hall:session-detail', (_event, id) => {
+  ipcMain.handle('hall:session-detail', async (_event, id) => {
     try {
-      return sessionStore.readDetail(String(id || ''));
+      return await sessionStore.readDetail(String(id || ''));
     } catch (err) {
       return { ok: false, error: 'session-detail-failed', detail: err.message };
     }

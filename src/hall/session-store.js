@@ -21,6 +21,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
+const { promisify } = require('node:util');
+
+const zstdDecompress = promisify(zlib.zstdDecompress);
 
 const DETAIL_CACHE_MAX = 4;
 const TEXT_LIMIT = 240000;
@@ -323,7 +326,7 @@ function parseEvents(lines) {
   return { title, messages, counters: { turns, steps, toolCalls } };
 }
 
-function readDetail(id) {
+async function readDetail(id) {
   const file = sessionFile(id);
   if (!file) return { ok: false, error: 'session-log-missing', id };
   let stat;
@@ -340,7 +343,7 @@ function readDetail(id) {
 
   let parsed;
   try {
-    const buf = zlib.zstdDecompressSync(fs.readFileSync(file));
+    const buf = await zstdDecompress(fs.readFileSync(file));
     const lines = buf.toString('utf8').split('\n');
     parsed = parseEvents(lines);
   } catch (err) {

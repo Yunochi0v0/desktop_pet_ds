@@ -4954,3 +4954,9 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 记忆卡说明改成「好感由日常对话的语气累积，清聊天和情节记忆不会把它归零；它没有进度条，只作为她说话时的参考」。
 - 工作台 `hall:*` 的敏感写入口统一加 `isHallSender(event)`：保存 API Key、设置 dsh 路径、装插件、打开工作区文件夹、应用/保存人格、保存钩子、改/还原 DSH 配置、退出应用、团队派发/取消/停止全部。不可信来源返回「不可信的调用来源」。
 - `npm test` 396/0；`node --check` hall main / model-center 通过；`git diff --check` 干净。
+
+## 2026-11-28 · 优化 9：长会话日志异步解压
+
+- `src/hall/session-store.js` 的 `readDetail()` 改为 async，zstd 解压从 `zstdDecompressSync` 换成 promisify 后的 `zlib.zstdDecompress`，不再在主进程事件循环里同步解压整份长日志。
+- `src/hall/main.js` 的 `hall:session-detail` 改为 async + await；缓存命中/文件缺失仍按原样返回。
+- 验证：`npm test` 396/0；`node --check` session-store / hall main 通过。
