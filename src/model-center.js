@@ -46,6 +46,10 @@ const els = {
   btnReset: document.getElementById('btn-reset'),
   btnSave: document.getElementById('btn-save'),
   btnTest: document.getElementById('btn-test'),
+  manage: document.getElementById('model-manage'),
+  btnMoveUp: document.getElementById('btn-move-up'),
+  btnMoveDown: document.getElementById('btn-move-down'),
+  btnDelete: document.getElementById('btn-delete-model'),
 };
 
 const state = {
@@ -96,6 +100,54 @@ function modelById(id) {
 
 function currentModel() {
   return modelById(state.editingId) || modelById(state.activeId);
+}
+
+/** 管理区只对「已经存在的条目」出现；新建中的草稿没有可排序/可删除的东西。 */
+function updateManage() {
+  if (!els.manage) return;
+  const idx = state.models.findIndex((m) => m.id === state.editingId);
+  const editing = idx >= 0;
+  els.manage.hidden = !editing;
+  if (!editing) return;
+  els.btnMoveUp.disabled = idx <= 0;
+  els.btnMoveDown.disabled = idx >= state.models.length - 1;
+  els.btnDelete.disabled = state.models.length <= 1;
+}
+
+async function moveModel(delta) {
+  const idx = state.models.findIndex((m) => m.id === state.editingId);
+  const to = idx + delta;
+  if (idx < 0 || to < 0 || to >= state.models.length) return;
+  const ids = state.models.map((m) => m.id);
+  [ids[idx], ids[to]] = [ids[to], ids[idx]];
+  const res = await api.reorder(ids);
+  if (!res || !res.ok) {
+    setStatus(els.formStatus, (res && res.error) || '排序失败', 'error');
+    return;
+  }
+  await refresh({ selectId: state.editingId });
+  setStatus(els.formStatus, '已调整顺序。', 'ok');
+}
+
+async function deleteModel() {
+  const model = modelById(state.editingId);
+  if (!model) return;
+  if (state.models.length <= 1) {
+    setStatus(els.formStatus, '至少要留一个模型。', 'warn');
+    return;
+  }
+  const ok = window.confirm(
+    `删除「${model.name}」？\n\n这会同时删除本机的 Key 和这个模型的自定义立绘，不能撤销。`
+  );
+  if (!ok) return;
+
+  const res = await api.remove(model.id);
+  if (!res || !res.ok) {
+    setStatus(els.formStatus, (res && res.error) || '删除失败', 'error');
+    return;
+  }
+  await refresh({ selectId: res.activeId || '' });
+  setStatus(els.formStatus, `已删除「${model.name}」。`, 'ok');
 }
 
 // -----------------------------------------------------------------------------
@@ -163,6 +215,7 @@ async function refresh(options) {
   state.models = res.models || [];
   state.activeId = res.activeId || '';
   renderList();
+  updateManage();
 
   const target = options && options.selectId;
   if (target) {
@@ -252,6 +305,7 @@ function clearForm() {
   setStatus(els.formStatus, '填好后可以先点「测试连接」；立绘、人格这些都在「高级设置」里。');
   setStatus(els.testStatus, '');
   renderArt();
+  updateManage();
 }
 
 function selectModel(id, options) {
@@ -265,6 +319,7 @@ function selectModel(id, options) {
   els.btnSave.textContent = '保存修改';
   if (!options || !options.keepMode) setStatus(els.formStatus, '');
   renderArt();
+  updateManage();
 }
 
 function applyProviderPreset(providerId) {
@@ -694,6 +749,9 @@ async function boot() {
   els.btnKeyClear.addEventListener('click', onClearKey);
   els.btnExport.addEventListener('click', onExportPersona);
   els.btnImport.addEventListener('click', onImportPersona);
+  els.btnMoveUp.addEventListener('click', () => moveModel(-1));
+  els.btnMoveDown.addEventListener('click', () => moveModel(1));
+  els.btnDelete.addEventListener('click', deleteModel);
 
   api.onChanged(() => {
     refresh();

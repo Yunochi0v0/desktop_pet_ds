@@ -388,6 +388,56 @@ function createModelStore(options) {
   }
 
   /**
+   * 删除一个模型。
+   * 规则：
+   *   · 至少留一个，否则桌宠没有可用条目；
+   *   · 删的是当前模型时，自动切到原位置的下一个（没有就上一个）；
+   *   · 立绘目录跟着删，Key 由主进程按 model:<id> 清掉。
+   */
+  function remove(id) {
+    const d = load();
+    const target = String(id || '');
+    const idx = d.models.findIndex((m) => m.id === target);
+    if (idx < 0) return { ok: false, error: '模型不存在' };
+    if (d.models.length <= 1) return { ok: false, error: '至少要留一个模型' };
+
+    const removed = d.models[idx];
+    d.models.splice(idx, 1);
+    if (d.activeId === removed.id) {
+      const next = d.models[Math.min(idx, d.models.length - 1)];
+      d.activeId = next ? next.id : d.models[0].id;
+    }
+    save();
+
+    try {
+      fs.rmSync(path.join(artRoot, removed.id), { recursive: true, force: true });
+    } catch (err) {
+      /* 立绘删不掉不影响条目删除，下次覆盖写也会复用同名目录 */
+    }
+    return { ok: true, removedId: removed.id, activeId: d.activeId };
+  }
+
+  /**
+   * 按前端给的 id 顺序重排。
+   * 只接受完整排列，避免「传一半」把没传的模型悄悄排到后面。
+   */
+  function reorder(ids) {
+    const d = load();
+    const list = Array.isArray(ids) ? ids.map((id) => String(id || '')) : [];
+    const current = d.models.map((m) => m.id);
+    if (
+      list.length !== current.length ||
+      new Set(list).size !== list.length ||
+      current.some((id) => !list.includes(id))
+    ) {
+      return { ok: false, error: '排序列表不完整' };
+    }
+    d.models = list.map((id) => d.models.find((m) => m.id === id));
+    save();
+    return { ok: true, activeId: d.activeId };
+  }
+
+  /**
    * 保存一张立绘：把用户选的文件复制进 userData，条目里只记文件名。
    * @returns {{ok:boolean, file?:string, url?:string, error?:string}}
    */
@@ -492,6 +542,8 @@ function createModelStore(options) {
     getActiveRaw,
     setActive,
     upsert,
+    remove,
+    reorder,
     saveArt,
     clearArt,
     ids,

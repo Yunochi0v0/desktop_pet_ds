@@ -1083,6 +1083,17 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   cursor: not-allowed;
 }
 
+/* 请求进行中：同一颗按钮变成「停止」。用红而不是品牌蓝，
+   是为了和「发送」这个动作明确分开，避免误点。 */
+.bubble-send.is-stop {
+  color: #ffffff;
+  background: #e5484d;
+}
+
+.bubble-send.is-stop:hover:not(:disabled) {
+  background: #d93d42;
+}
+
 /* =============================================================================
    Phase 3：消息列表
    ============================================================================= */
@@ -1459,6 +1470,23 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
    文案长度从「（翻找钱包中...）」到一整句余额都有可能，所以这里只定
    字号 / 行高 / 内边距，不做定高 —— 高度交给内容，setPanel 会重新量。
    ----------------------------------------------------------------------------- */
+.wallet-link {
+  border: 1px solid rgba(77, 107, 254, 0.35);
+  background: rgba(77, 107, 254, 0.06);
+  color: var(--brand);
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wallet-link:hover {
+  background: rgba(77, 107, 254, 0.12);
+  border-color: rgba(77, 107, 254, 0.6);
+}
+
 .wallet-text {
   margin: 2px 0;
   padding: 2px 0 2px;

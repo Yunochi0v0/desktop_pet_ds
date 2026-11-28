@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('modelAPI', {
   getActive: () => ipcRenderer.invoke('pet-models:get-active'),
   setActive: (id) => ipcRenderer.invoke('pet-models:set-active', id),
   save: (input) => ipcRenderer.invoke('pet-models:save', input),
+  remove: (id) => ipcRenderer.invoke('pet-models:delete', { id: String(id || '') }),
+  reorder: (ids) => ipcRenderer.invoke('pet-models:reorder', { ids: Array.isArray(ids) ? ids : [] }),
   test: (input) => ipcRenderer.invoke('pet-models:test', input),
   providers: () => ipcRenderer.invoke('pet-models:providers'),
   pickArt: (payload) => ipcRenderer.invoke('pet-models:pick-art', payload),

@@ -148,7 +148,7 @@ const activeModelAtBoot =
     ? api.models.activeSync()
     : null;
 
-// 当前模型 ID：state 还没初始化时也要能读到（readKey 等早期调用）
+// 当前模型 ID：state 还没初始化时也要能读到（模型命名空间、迁移等早期调用）
 let currentModelId = (activeModelAtBoot && activeModelAtBoot.id) || 'ds';
 
 /**
@@ -192,6 +192,7 @@ const viewWeather = document.getElementById('view-weather');
 // Phase 3.14：右键查余额的专用视图（只在右键时出现，不碰聊天记录和输入框）
 const viewWallet = document.getElementById('view-wallet');
 const walletText = document.getElementById('wallet-text');
+const walletOpenModels = document.getElementById('wallet-open-models');
 
 // Phase 3.22 新增：猜拳面板（气泡的第四个视图）
 const viewGame = document.getElementById('view-game');
@@ -2124,7 +2125,8 @@ async function init() {
   //    否则一旦有人改 index.html 时漏了 hidden，两个视图就会叠在一起显示。
   setPanel('chat');
   // 启动时只「有没有钥匙」，不解密 —— 解密在 macOS 旧格式下会触发钥匙串授权框。
-  refreshKeyStatus({ light: true });
+  migrateLegacyKey();
+  refreshKeyStatus();
   updateModelCard();
 
   // 7.5) Phase 3.12：把上次的记忆和好感度读回来（重启后接着聊）
@@ -2209,7 +2211,7 @@ async function init() {
       hasKey:
         api.secret && typeof api.secret.has === 'function'
           ? api.secret.has(`model:${currentModelId}`)
-          : Boolean(readKey()),
+          : Boolean(state.hasModelKey),
       cspConnect: readCspConnectSrc(),
     });
   }
@@ -2620,8 +2622,37 @@ function openBubble() {
   }
 }
 
+/**
+ * 停掉正在飞的那条请求。
+ * 只负责「告诉主进程 + 立刻把界面收回空闲」；不负责往聊天流里写台词 ——
+ * 被主动停掉的这一轮不该再冒充「模型回答失败」去触发离线台词。
+ */
+function abortCurrentRequest() {
+  if (!state.sending) return false;
+  const requestId = state.abortRequestId;
+  state.sending = false;
+  state.abort = null;
+  if (state.timeoutId) {
+    clearTimeout(state.timeoutId);
+    state.timeoutId = 0;
+  }
+  setThinking(false);
+  if (requestId && api && api.ai && typeof api.ai.abort === 'function') {
+    try {
+      api.ai.abort(requestId);
+    } catch (err) {
+      /* 请求可能已经结束，abort 失败不影响本地收尾 */
+    }
+  }
+  setTag('已停止生成', 'empty');
+  updateSendState();
+  return true;
+}
+
 function closeBubble() {
   if (!state.bubbleOpen || !bubble) return;
+  // 收起气泡等于「这一轮我不看了」；请求不该在后台继续烧 token。
+  if (state.sending) abortCurrentRequest();
   state.bubbleOpen = false;
 
   // Phase 3.36：抽屉跟着气泡一起收，下次打开是干净的一行「其他」。
@@ -4961,43 +4992,24 @@ function noteMemoryProgress() {
 }
 
 /**
- * P0-4：Key 现在住在 userData/secret.bin，由主进程用 safeStorage 加密
- * （macOS 钥匙串 / Windows DPAPI）。渲染进程拿到的仍是明文 —— 它要用它发请求，
- * 区别在于**磁盘上不是明文**，同机其它进程读文件也读不出来。
- *
- * 兼容：老版本存在 localStorage['deepseek_api_key'] 的明文，第一次读到时
- * 顺手加密迁走并把明文删掉。用户不需要做任何操作。
+ * 旧版明文 Key 只存在于 DS 时代，且只可能属于 ds。
+ * 迁移走一次「写入主进程加密存储 + 删掉 localStorage」，之后渲染层不再读 Key 明文。
  */
-function readKey() {
-  // 当前模型的 Key。多模型下绝不能读「某个全局 Key」——那会把 A 的钥匙用到 B 上。
-  // Key 只由主进程持有；这里保留读取只是为了兼容「有没有配 Key」这类同步判断。
-  const secretName = `model:${currentModelId}`;
+function migrateLegacyKey() {
+  if (currentModelId !== 'ds') return;
   try {
-    if (api && api.secret && typeof api.secret.get === 'function') {
-      const secret = api.secret.get(secretName);
-      if (typeof secret === 'string' && secret.trim()) return secret.trim();
-    }
-  } catch (err) {
-    /* 落到下一级 */
-  }
-
-  // 旧版明文（只在 DS 时代存在）：读到就迁进当前模型的条目，然后删明文
-  try {
-    if (!hasLocalStorage()) return '';
+    if (!hasLocalStorage()) return;
     const value = store.getItem(API_KEY_STORAGE_KEY);
-    if (typeof value !== 'string' || !value.trim()) return '';
+    if (typeof value !== 'string' || !value.trim()) return;
     const plain = value.trim();
-    try {
-      if (api && api.secret && typeof api.secret.set === 'function' && api.secret.set(plain, secretName)) {
+    if (api && api.secret && typeof api.secret.set === 'function') {
+      if (api.secret.set(plain, 'model:ds')) {
         store.removeItem(API_KEY_STORAGE_KEY);
         console.log('[PromptPet] 旧明文 Key 已迁入加密存储');
       }
-    } catch (err) {
-      /* 迁移失败先用着明文 */
     }
-    return plain;
   } catch (err) {
-    return '';
+    /* 迁移失败不影响启动；旧明文留在原处，下次再试 */
   }
 }
 
@@ -5047,13 +5059,6 @@ function removeKey() {
     /* 忽略 */
   }
   return cleared;
-}
-
-/** 只显示开头和结尾，中间打码 —— 状态栏里可以放心显示 */
-function maskKey(key) {
-  const k = String(key || '');
-  if (k.length <= 12) return 'sk-…';
-  return `${k.slice(0, 5)}…${k.slice(-4)}`;
 }
 
 // -----------------------------------------------------------------------------
@@ -7362,20 +7367,16 @@ function showKeyStatus(text, kind) {
  * 有 key 时显示打码后的确认信息，没有时给出引导。
  * light = 启动时用：只问「有没有」，不读明文（避免触发系统授权弹窗）。
  */
-function refreshKeyStatus(options = {}) {
+function refreshKeyStatus() {
   if (!keyStatus) return;
-  if (options.light && api && api.secret && typeof api.secret.has === 'function') {
-    if (!api.secret.has(`model:${currentModelId}`)) {
-      showKeyStatus('还没填钥匙：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
-    } else {
-      showKeyStatus('已保存（在模型中心可以换一把新的）', 'ok');
-    }
-    return;
-  }
-  const key = readKey();
-  if (key) {
-    // Phase 3.20：一句话说完「存了什么」+「怎么改」，不再啰嗦「点保存可以换一张」
-    showKeyStatus(`已保存：${maskKey(key)}（在模型中心可以换一把新的）`, 'ok');
+  const has =
+    api && api.secret && typeof api.secret.has === 'function'
+      ? api.secret.has(`model:${currentModelId}`)
+      : false;
+  state.hasModelKey = Boolean(has);
+  if (has) {
+    // 只显示「有没有」，不把 Key 的任何片段带回渲染层。
+    showKeyStatus('已保存（在模型中心可以换一把新的）', 'ok');
   } else {
     // P0-1：不填也能聊（走离线台词库），所以这里不能说「才能聊天」
     showKeyStatus('还没填钥匙：能聊，但只有几句本地台词；填了就能好好回答。', 'empty');
@@ -7393,7 +7394,8 @@ function updateModelCard() {
     const src = modelArtFor(state.depth, FACE_POT);
     if (src && modelCardArt.getAttribute('src') !== src) modelCardArt.src = src;
   }
-  refreshKeyStatus({ light: true });
+  migrateLegacyKey();
+  refreshKeyStatus();
 }
 
 // -----------------------------------------------------------------------------
@@ -7584,11 +7586,24 @@ async function onImportPersona() {
   }
 }
 
-/** 发送按钮：没内容或正在发送时禁用 */
+/**
+ * 发送按钮：没内容时禁用；正在请求时变成「停止」并保持可点。
+ * 以前发送中就整颗灰掉，用户没有任何办法中断一个 180 秒的请求。
+ */
 function updateSendState() {
   if (!bubbleSend) return;
+  if (state.sending) {
+    bubbleSend.textContent = '停止';
+    bubbleSend.disabled = false;
+    bubbleSend.classList.add('is-stop');
+    bubbleSend.setAttribute('aria-label', '停止生成');
+    return;
+  }
   const hasText = bubbleInput ? String(bubbleInput.value || '').trim().length > 0 : false;
-  bubbleSend.disabled = state.sending || !hasText;
+  bubbleSend.textContent = '发送';
+  bubbleSend.disabled = !hasText;
+  bubbleSend.classList.remove('is-stop');
+  bubbleSend.setAttribute('aria-label', '发送');
 }
 
 /** 输入框跟着内容长高（最多 160px，再多就内部滚动） */
@@ -7922,7 +7937,7 @@ function onSaveKey() {
 }
 
 function onClearKey() {
-  const had = Boolean(readKey());
+  const had = Boolean(state.hasModelKey);
   removeKey();
   if (keyInput) keyInput.value = '';
   refreshKeyStatus();
@@ -9943,8 +9958,7 @@ function sameIntentShape(a, b) {
 async function retryIntentWithAi(failedIntent) {
   const text = localIntentText;
   if (!text || aiRetryBusy || aiRetryDoneFor === text) return false;
-  const key = readKey();
-  if (!key) return false;
+  if (!state.hasModelKey) return false;
 
   aiRetryDoneFor = text;
   aiRetryBusy = true;
@@ -10230,7 +10244,6 @@ async function onSend() {
   markActive();
   wakeUp();
 
-  const key = readKey();
   appendMessage('user', text);
   // 每日小结：只数「用户说了几句」，她回几句不参与统计
   bumpDaily('chats');
@@ -10305,7 +10318,7 @@ async function onSend() {
   // P0-1：没配 key 不再是一堵墙。
   //   以前这里直接甩一句「先去填钥匙」，等于把第一次打开的人挡在门外；
   //   现在先用本地台词接住这一轮，引导只在第一次出现一次（见 runOfflineReply）。
-  if (!key) {
+  if (!state.hasModelKey) {
     releaseSendLock();
     runOfflineReply(text);
     setTag('本地模式 · 设置里填钥匙后就能好好答', 'empty');
@@ -10323,7 +10336,7 @@ async function onSend() {
 
     let aiIntent = null;
     try {
-      const slots = await requestIntentSlots(key, text);
+      const slots = await requestIntentSlots(text);
       aiIntent = intentFromSlots(slots);
     } catch (err) {
       aiIntent = null;
@@ -10406,6 +10419,13 @@ async function onSend() {
     updateMemoryStatus();
 
     setTag(idleTag());
+    return;
+  }
+
+  // 被用户主动停掉的一轮：不写离线台词、不当作失败，状态栏已经由
+  // abortCurrentRequest() 改成「已停止生成」。
+  if (result.aborted) {
+    setTag('已停止生成', 'empty');
     return;
   }
 
@@ -10552,6 +10572,11 @@ function bindPhase3Events() {
 
   if (bubbleSend) {
     bubbleSend.addEventListener('click', () => {
+      // 请求进行中时这颗按钮已经是「停止」，不能再走发送。
+      if (state.sending) {
+        abortCurrentRequest();
+        return;
+      }
       onSend();
     });
   }
@@ -10568,6 +10593,17 @@ function bindPhase3Events() {
   if (modelOpen) {
     modelOpen.addEventListener('click', async () => {
       if (!api || !api.models || typeof api.models.openCenter !== 'function') return;
+      const res = await api.models.openCenter();
+      if (res && res.ok === false) setTag('模型窗口打不开：' + (res.error || '未知原因'), 'error');
+    });
+  }
+
+  if (walletOpenModels) {
+    walletOpenModels.addEventListener('click', async () => {
+      if (!api || !api.models || typeof api.models.openCenter !== 'function') {
+        setTag('这个版本打不开模型中心。', 'error');
+        return;
+      }
       const res = await api.models.openCenter();
       if (res && res.ok === false) setTag('模型窗口打不开：' + (res.error || '未知原因'), 'error');
     });

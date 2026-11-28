@@ -57,6 +57,7 @@ const secretStore = require('./secret-store');
 const modelRegistry = require('./model-registry');
 const { createModelStore } = require('./model-store');
 const aiGateway = require('./ai-gateway');
+const { createStateFileStore } = require('./state-file');
 // 小结里的「工作台」一栏：复用工作台自己的会话缓存解析，
 // 不重复实现一遍（两份代码读同一个目录，格式一变就要改两处）。
 const usage = require('./hall/usage');
@@ -2565,37 +2566,21 @@ function secretFilePath() {
 }
 
 function readStateFile() {
-  try {
-    const raw = fs.readFileSync(stateFilePath(), 'utf8');
-    const data = JSON.parse(raw);
-    return data && typeof data === 'object' ? data : null;
-  } catch (err) {
-    // 第一次运行没有文件是正常的；文件坏了也照样启动（store 会从空状态起步）
-    return null;
-  }
+  return getStateFileStore().read();
+}
+
+let stateFileStore = null;
+
+function getStateFileStore() {
+  if (!stateFileStore) stateFileStore = createStateFileStore(stateFilePath());
+  return stateFileStore;
 }
 
 let stateWriteTimer = null;
 let statePending = null;
 
 function writeStateNow(payload) {
-  const file = stateFilePath();
-  const tmp = `${file}.tmp`;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
-    fs.renameSync(tmp, file);
-    // 存档里有聊天记录和个人画像：只给自己读，别人（同机其他账号）读不到
-    try {
-      fs.chmodSync(file, 0o600);
-    } catch (err) {
-      /* Windows 上没有 chmod，忽略 */
-    }
-    return true;
-  } catch (err) {
-    console.warn('[PromptPet] 状态落盘失败：' + err.message);
-    return false;
-  }
+  return getStateFileStore().write(payload);
 }
 
 function scheduleStateWrite(payload) {
@@ -2819,15 +2804,6 @@ function clearSecretKey(name) {
   return writeSecretEntries(entries);
 }
 
-// 同步：渲染进程的 readKey() 是同步函数，散落在几十处，改 async 会引出竞态
-ipcMain.on('pet-secret:get', (event, name) => {
-  if (!isTrustedSender(event)) {
-    event.returnValue = '';
-    return;
-  }
-  event.returnValue = readSecretKey(name);
-});
-
 ipcMain.on('pet-secret:has', (event, name) => {
   if (!isTrustedSender(event)) {
     event.returnValue = false;
@@ -2977,6 +2953,36 @@ ipcMain.handle('pet-models:save', (event, payload) => {
       savedId: res.model.id,
     });
     return { ok: true, model: modelWithKeyState(res.model) };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-models:delete', (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const id = String((payload && payload.id) || '');
+  try {
+    const res = getModelStore().remove(id);
+    if (!res.ok) return res;
+    // 条目删了，Key 不能留在 secret.bin 里变成孤儿。
+    clearSecretKey(modelSecretName(id));
+    const active = getModelStore().getActiveRaw();
+    broadcastModelsChanged({ activeId: active ? active.id : '' });
+    return { ok: true, removedId: res.removedId, activeId: res.activeId };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('pet-models:reorder', (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const ids = payload && Array.isArray(payload.ids) ? payload.ids : [];
+  try {
+    const res = getModelStore().reorder(ids);
+    if (!res.ok) return res;
+    const active = getModelStore().getActiveRaw();
+    broadcastModelsChanged({ activeId: active ? active.id : '' });
+    return { ok: true, activeId: res.activeId };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
   }

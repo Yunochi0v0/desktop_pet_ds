@@ -192,3 +192,38 @@ test('人格文本随条目保存，并能读回', () => {
   assert.equal(res.ok, true);
   assert.equal(store.get(res.model.id).persona, '你是测试角色，只说实话。');
 });
+
+test('删除模型：删非当前条目不影响 active，删当前条目自动顺延', () => {
+  const dir = tmpDir();
+  const store = createModelStore({ userDataDir: dir });
+
+  assert.equal(store.remove('kimi').ok, true);
+  assert.deepEqual(store.list().map((m) => m.id), ['ds', 'glm']);
+  assert.equal(store.getActive().id, 'ds');
+
+  assert.equal(store.remove('ds').ok, true);
+  assert.deepEqual(store.list().map((m) => m.id), ['glm']);
+  assert.equal(store.getActive().id, 'glm');
+});
+
+test('删除模型：至少留一个', () => {
+  const dir = tmpDir();
+  const store = createModelStore({ userDataDir: dir });
+  store.remove('kimi');
+  store.remove('glm');
+  const res = store.remove('ds');
+  assert.equal(res.ok, false);
+  assert.match(res.error, /至少/);
+});
+
+test('排序：只接受完整排列，顺序会落盘', () => {
+  const dir = tmpDir();
+  const store = createModelStore({ userDataDir: dir });
+
+  assert.equal(store.reorder(['glm', 'ds']).ok, false);
+  assert.equal(store.reorder(['glm', 'ds', 'kimi']).ok, true);
+  assert.deepEqual(store.list().map((m) => m.id), ['glm', 'ds', 'kimi']);
+
+  const again = createModelStore({ userDataDir: dir });
+  assert.deepEqual(again.list().map((m) => m.id), ['glm', 'ds', 'kimi']);
+});

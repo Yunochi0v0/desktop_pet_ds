@@ -4777,3 +4777,29 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   1) 点另一个会话，DSH 拒绝时是否提示、是否还停在旧会话；
   2) 停留 10 秒看左侧列表滚动位置/焦点是否不再跳；
   3) 隐藏工作台 10 分钟后 DSH 是否退出，重新打开是否自动重启。
+
+## 2026-11-28 · 清单前段：停止生成 / 状态备份 / 模型管理 / 余额入口 / Key 收口
+
+**问题**
+- 发送后没有停止入口，关气泡也会把请求丢在后台跑满 180 秒；被 abort 的一轮还会补一句离线台词。
+- state.json 是原子写，但没有上一份备份；文件坏了只能从空状态开始。
+- 模型中心只能新建/编辑，不能删除或排序；余额失败只说「没配 Key」，没有去配置的入口。
+- 主进程仍通过 `pet-secret:get` 把 Key 明文同步给渲染层，和「Key 不进渲染层」的目标相反。
+
+**改了什么**
+- 停止生成：`abortCurrentRequest()` 统一清 sending / abort / timeout / thinking，发送按钮在
+  请求中变成「停止」；`onSend` 收到 `aborted` 直接返回，不再写离线台词；关气泡也会停止。
+- 状态备份：新增 `src/state-file.js`，原子写 + 写前 `.bak` + 读失败回退修复；`main.js`
+  的 `readStateFile` / `writeStateNow` 委托给它。
+- 模型管理：`model-store.remove/reorder`，模型中心底部「上移 / 下移 / 删除模型」；
+  删除同时清 Key 和立绘，至少保留一个模型。
+- 余额入口：钱包页脚「去模型中心」。
+- 命名：气泡标题默认「大肥鱼」，不再先闪 `DS`。
+- Key 收口：删除渲染层的 `readKey` / `maskKey` 与主进程 `pet-secret:get`；只保留
+  `secret.has` 和一次性旧明文迁移，发送前只判断 `state.hasModelKey`。
+
+**怎么验的**
+- `npm test`：389/0（新增 state-file 3 项、model-store 3 项）。
+- `node --check`：renderer / main / preload / model-center / model-store 通过。
+- 模型中心用 `/tmp/mc-preview2` + mock API 预览：快速区、高级区、管理区都正常渲染。
+- 仍需 `npm start` 手点：停止按钮、模型删除/排序、旧 Key 迁移后的首次发送。

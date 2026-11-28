@@ -167,13 +167,6 @@ contextBridge.exposeInMainWorld('petAPI', {
         return false;
       }
     },
-    get: (name) => {
-      try {
-        return String(ipcRenderer.sendSync('pet-secret:get', name) || '');
-      } catch (err) {
-        return '';
-      }
-    },
     set: (value, name) => {
       try {
         return (
