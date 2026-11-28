@@ -252,6 +252,7 @@ const memoryToggle = document.getElementById('memory-toggle');
 const memoryPanel = document.getElementById('memory-panel');
 const memoryProfile = document.getElementById('memory-profile');
 const memoryList = document.getElementById('memory-list');
+const memoryAuto = document.getElementById('memory-auto');
 
 // Phase 3.21 新增：语音播报 / 剪贴板吐槽 两个下拉框 + 状态行
 const speechSelect = document.getElementById('speech-select');
@@ -1790,6 +1791,7 @@ const state = {
   profile: '', // 一小段稳定画像（称呼、在做什么、作息、雷点）
   episodePending: 0, // 距下次压缩还攒了几轮
   distilling: false, // 压缩请求进行中（防重入）
+  memoryAuto: true, // 是否允许后台调用模型整理记忆（用户可关）
   memoryOpen: false, // 设置页「她记得的事」列表是否展开
   // —— 变身动画（Phase 3.7）——
   booting: true, // 启动时恢复档位不播动画（否则一开屏角色先消失一下）
@@ -2147,6 +2149,22 @@ async function init() {
   }
   renderMemoryList();
   updateMemoryStatus();
+  try {
+    state.memoryAuto = store.getItem('pet_memory_auto') !== '0';
+  } catch (err) {
+    state.memoryAuto = true;
+  }
+  if (memoryAuto) {
+    memoryAuto.checked = state.memoryAuto;
+    memoryAuto.addEventListener('change', () => {
+      state.memoryAuto = Boolean(memoryAuto.checked);
+      try {
+        store.setItem('pet_memory_auto', state.memoryAuto ? '1' : '0');
+      } catch (err) {
+        /* 写不下只影响下次启动的默认值 */
+      }
+    });
+  }
 
   // 7.6) Phase 3.16：好感度读回来才知道该长什么样（启动时的 applyDepth
   //      只用了默认 50，这里用真实数值再纠正一次）。用 instant 避免开屏闪图。
@@ -4994,6 +5012,7 @@ async function distillMemory() {
 /** 成功聊完一轮后调用：只累计，到阈值才真的发压缩请求（不阻塞调用方） */
 function noteMemoryProgress() {
   state.episodePending += 1;
+  if (state.memoryAuto === false) return;
   if (state.episodePending < MEMORY_DISTILL_EVERY) return;
   // 不 await：它的返回值对聊天没有意义，失败也已经内部吞掉
   distillMemory();

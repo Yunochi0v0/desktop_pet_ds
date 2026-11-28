@@ -4896,3 +4896,10 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 重新可见时恢复巡检并立刻补一次 `checkSleepDeadline()`，不会因为隐藏期间「该睡没睡」而错乱。
 - 桌宠正常显示在桌面上时 `document.hidden` 为 false，行为不变。
 - `npm test` 396/0；`node --check src/renderer.js` 通过；本会话起不了 Electron，未手点。
+
+## 2026-11-28 · P2：自动整理记忆可关 / 人格导入墓碑只清本模型
+
+- 设置 → 记忆管理新增「自动整理记忆」开关，默认开。关掉后 `noteMemoryProgress` 不再发起每 6 轮一次的压缩请求，只保留原始聊天；开关存 `pet_memory_auto`，属于本机偏好，不按模型隔离。
+- 人格导入的 `removed` 过滤原来会把所有 `model:*:` 前缀剥掉再比对，B 模型的墓碑会误命中 A 模型导入的同名键；改为只处理 `model:<id>:` 前缀。
+- `npm test` 396/0；`node --check src/main.js`、`node --check src/renderer.js` 通过。
+- 本会话起不了 Electron；待手点：设置里关掉开关后连续聊 6 轮不应有额外请求；导入人格后别的模型记忆不应被清。
