@@ -1001,7 +1001,7 @@ function ensureDshServer() {
     setDshStatus(
       'blocked',
       `检测到 ${other}正在运行。它和工作台共用同一份 ~/.dsh，同时开会互相踩。`
-      + '请先完全退出 DSH（⌘Q / 托盘退出），再点下面的按钮重新连接。'
+      + '请先完全退出 DSH（菜单或托盘退出，或关掉运行它的终端），再点下面的按钮重新连接。'
     );
     return;
   }

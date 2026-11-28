@@ -596,6 +596,11 @@ body {
   font-weight: 600;
 }
 
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
 .btn-primary:disabled {
   opacity: 0.55;
   cursor: not-allowed;

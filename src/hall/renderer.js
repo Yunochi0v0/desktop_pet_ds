@@ -452,7 +452,7 @@ function applyDshStatus(payload) {
     phTitle.textContent = '先把 DSH 关掉';
     phDesc.textContent = message
       || 'DeepSeek Harness 正在运行，它和工作台共用同一份配置。'
-        + '请先完全退出 DSH（菜单或托盘退出），再回来点下面的按钮。';
+        + '请先完全退出 DSH（菜单或托盘退出，或关掉运行它的终端），再回来点下面的按钮。';
     phBtn.textContent = '我已关闭，重试';
     phBtn.dataset.mode = 'recheck';
     phBtn.hidden = false;
@@ -565,7 +565,7 @@ function paintBlockedLogin(message) {
   setOnboardCopy(
     '先把 DSH 关掉',
     message || 'DeepSeek Harness 正在运行，它和工作台共用同一份配置。'
-      + '请先完全退出 DSH（⌘Q / 托盘退出），再回来点下面的按钮。',
+      + '请先完全退出 DSH（菜单或托盘退出，或关掉运行它的终端），再回来点下面的按钮。',
     '关掉 DSH 后点下面的按钮，工作台会重新连接；不会再动你已经登录好的账号。'
   );
   btnOnboardLogin.disabled = false;

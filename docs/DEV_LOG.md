@@ -4910,3 +4910,12 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 诊断页仍保留原有的「版本适配」行；两条路径共用 `dshVersionCache`，不会重复跑命令。
 - CI 顶层权限从 `contents: write` 收窄到 `contents: read`，只在两个构建 job 上单独给 `contents: write`，release 步骤仍可用。
 - `npm test` 396/0；`node --check` hall main / hall renderer 通过；YAML 解析通过；本会话起不了 Electron，未看实际横幅。
+
+## 2026-11-28 · 实机检查（CDP）：设置标题换行 / 模型按钮禁用态 / 旧品牌
+
+- 通过 `--remote-debugging-port=9222` 连真实 Electron，确认桌宠气泡、设置、模型中心、工作台 blocked 页能正常渲染；图片资源无 404。
+- 发现设置页「记忆管理」标题右侧的「记忆 8 条 · 她记得 0 件事 · 最近 5 轮会带给模型」在 300px 气泡里被 `overflow:hidden` 截断，且与标题挤在同一行；`.settings-card-head` 改为可换行，长摘要落到下一行。
+- 模型中心「上移 / 下移 / 删除模型」的 `disabled` 状态没有视觉反馈；补 `.btn:disabled` 的 0.42 透明度与 `not-allowed`。
+- 工作台登录页左上角仍写 `PROMPT PET`，与实际应用名不一致；改成 `DESKTOP PET`。DSH 被占用时的「⌘Q / 托盘退出」改为平台无关的「菜单或托盘退出，或关掉运行它的终端」。
+- 实测：DeepSeek 真实 Key「测试连接」成功 0.5s；新建模型草稿卡正常；未保存修改切模型会拦截；隐藏暂停的 body class 可正确切换；停止按钮在发送中显示「停止」。
+- `npm test` 396/0；`node --check` hall main / hall renderer / main 通过；`git diff --check` 干净。

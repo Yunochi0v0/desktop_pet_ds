@@ -2572,9 +2572,10 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 /* 卡片标题行：左边标题，右边一行小字（「本机保存」/「记忆 N 条 · 最近 5 轮…」） */
 .settings-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 2px 12px;
   min-width: 0;
 }
 
