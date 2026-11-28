@@ -6656,3 +6656,27 @@ html[data-page="login"] { background: #0a0904 !important; }
   outline: 1px solid var(--line-hi);
   outline-offset: 2px;
 }
+
+/* 可读性：正文 +1px，标签保持原字号。
+   会话正文原来 14.5，设置说明 12.5，空态提示 11.5；标签（时间、来源、按钮）不动。 */
+.t76 .wb-msg {
+  font-size: 15.5px;
+}
+.t76 .wb-msg--tool,
+.t76 .wb-msg--thought {
+  font-size: 14px;
+}
+.t76 .setting-note,
+.t76 .setting-row small {
+  font-size: 13.5px;
+}
+.t76 .wb-empty {
+  font-size: 13.5px;
+}
+.t76 .wb-empty-sessions .wb-empty-hint {
+  font-size: 12.5px;
+}
+.t76 .t76-doc p,
+.t76 .t76-doc li {
+  font-size: 15px;
+}

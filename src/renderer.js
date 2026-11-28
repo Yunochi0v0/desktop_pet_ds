@@ -588,7 +588,7 @@ const PlatformKeys = window.PlatformKeys || {
 const toPlatformKeys = (text) => PlatformKeys.toPlatformKeys(text, IS_MAC);
 const localizeShortcuts = (root) => PlatformKeys.localizeShortcuts(root, IS_MAC);
 
-const TAG_HINT = toPlatformKeys('↩ 换行 · ⌘/Ctrl+↵ 发送');
+const TAG_HINT = toPlatformKeys('Enter 发送 · Shift+↵ 换行');
 
 // -----------------------------------------------------------------------------
 // Phase 3.5：思考深度 → 立绘差分
@@ -10545,15 +10545,14 @@ function bindPhase3Events() {
       updateSendState();
     });
 
-    // ↩ 换行；⌘/Ctrl + ↵ 发送。
+    // Enter 发送，Shift+Enter 换行；⌘/Ctrl+Enter 继续兼容旧习惯。
     // isComposing 判断是给中文输入法用的：选字时按回车是「确认候选词」，
     // 不拦掉的话会莫名其妙把半成品发出去。
     bubbleInput.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' || event.isComposing) return;
-      if (event.metaKey || event.ctrlKey) {
-        event.preventDefault();
-        onSend();
-      }
+      if (event.shiftKey && !event.metaKey && !event.ctrlKey) return;
+      event.preventDefault();
+      onSend();
     });
   }
 

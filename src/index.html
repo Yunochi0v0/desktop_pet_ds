@@ -310,7 +310,7 @@
 
           <!--
             spellcheck 关掉，避免桌面宠上出现红色波浪线。
-            ↩ 换行、⌘/Ctrl+↵ 发送（见 renderer.js 的 phase3 事件绑定）。
+            Enter 发送、Shift+↵ 换行；⌘/Ctrl+↵ 也继续可用（见 renderer.js 的 phase3 事件绑定）。
           -->
           <textarea
             id="bubble-input"
@@ -323,7 +323,7 @@
           ></textarea>
 
           <div class="bubble-foot">
-            <span id="bubble-tag" class="bubble-tag">↩ 换行 · ⌘/Ctrl+↵ 发送</span>
+            <span id="bubble-tag" class="bubble-tag">Enter 发送 · Shift+↵ 换行</span>
             <button id="bubble-send" class="bubble-send" type="button">
               发送
             </button>

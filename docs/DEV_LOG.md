@@ -4932,3 +4932,10 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `refreshModel()` 改为对该预期失败静默（`cmd(..., { quiet: true })`）；`bootModel` 仍按原来的 2 秒重试，最终失败才打一条总结。
 - 重载后三个页面（桌宠 / 模型中心 / 工作台）控制台均无 warning / exception。
 - `npm test` 396/0；`node --check src/hall/renderer.js` 通过。
+
+## 2026-11-28 · 优化 3/5：可读性与发送键
+
+- 工作台正文 +1px：会话正文 14.5→15.5、工具/思考 13→14、设置说明与 `setting-row small` 12.5→13.5、空态提示 11.5→12.5、帮助页段落 14→15；标签（时间、来源、按钮、侧栏）保持原字号。
+- 桌宠改为 Enter 发送、Shift+Enter 换行；⌘/Ctrl+Enter 继续兼容。中文输入法 `isComposing` 保护不变。
+- 输入框提示、桌宠帮助注释同步为「Enter 发送 · Shift+↵ 换行」；工作台 placeholder 改为中文。
+- `npm test` 396/0；`node --check src/renderer.js` 通过；`git diff --check` 干净。未重启 Electron，实际字号和回车行为待下一次手点。
