@@ -3922,6 +3922,39 @@ body[data-mood="excited"] .pet-core::before {
   color: var(--ink-2);
 }
 
+.summary-greeting {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.summary-action {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border: 1px solid rgba(77, 107, 254, 0.22);
+  border-radius: 999px;
+  background: rgba(77, 107, 254, 0.06);
+  color: var(--brand-ink, #3551d6);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.summary-action:hover {
+  background: rgba(77, 107, 254, 0.12);
+  border-color: rgba(77, 107, 254, 0.38);
+}
+
 /* 作者文案槽位：现在留空不显示；填字之后就是她的一段话 */
 .summary-comment {
   margin: 2px 0 0;

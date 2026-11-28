@@ -276,6 +276,9 @@
               才升级成工具栏顶层的独立按钮。
             -->
             <div id="quick-more-panel" class="quick-more-panel" role="group" aria-label="其他功能" hidden>
+              <button id="quick-today" class="quick-action" type="button" data-action="summary">
+                ☀️ 今天
+              </button>
               <button
                 id="quick-pomo"
                 class="quick-action"
@@ -645,6 +648,7 @@
             </button>
           </div>
 
+          <p id="summary-greeting" class="summary-greeting"></p>
           <ul id="summary-rows" class="summary-rows" role="list"></ul>
 
           <!--
@@ -662,6 +666,12 @@
 
           <!-- 作者文案槽位：内容为空时整块不显示 -->
           <p id="summary-comment" class="summary-comment" hidden></p>
+
+          <div class="summary-actions" role="group" aria-label="从今天接着做">
+            <button type="button" class="summary-action" data-summary-action="todo">看待办</button>
+            <button type="button" class="summary-action" data-summary-action="focus">专注 25 分</button>
+            <button type="button" class="summary-action" data-summary-action="weather">看天气</button>
+          </div>
 
           <p class="summary-foot">—— 今天就是这样。她记着呢。</p>
         </div>

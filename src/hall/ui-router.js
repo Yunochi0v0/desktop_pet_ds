@@ -1099,6 +1099,29 @@
 
   $('wb-runline-stop')?.addEventListener('click', () => cancelTeamRun());
 
+  // 右栏「更多工具」：低频入口收进二级，点外面 / Esc / 选中任一项都会收起。
+  const moreBtn = $('btn-more');
+  const morePanel = $('rail-more');
+  const setRailMore = (open) => {
+    if (!moreBtn || !morePanel) return;
+    morePanel.hidden = !open;
+    moreBtn.classList.toggle('is-open', open);
+    moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  moreBtn?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setRailMore(morePanel.hidden);
+  });
+  morePanel?.addEventListener('click', () => setRailMore(false));
+  document.addEventListener('click', (event) => {
+    if (!morePanel || morePanel.hidden) return;
+    if (morePanel.contains(event.target) || moreBtn.contains(event.target)) return;
+    setRailMore(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && morePanel && !morePanel.hidden) setRailMore(false);
+  });
+
   $('btn-team')?.addEventListener('click', () => {
     t76.show('team');
     loadTeam().then(() => refreshTeamSwitch());

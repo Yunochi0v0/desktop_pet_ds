@@ -4803,3 +4803,21 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `node --check`：renderer / main / preload / model-center / model-store 通过。
 - 模型中心用 `/tmp/mc-preview2` + mock API 预览：快速区、高级区、管理区都正常渲染。
 - 仍需 `npm start` 手点：停止按钮、模型删除/排序、旧 Key 迁移后的首次发送。
+
+## 2026-11-28 · 清单后段：工作台 IA / DSH 版本检查 / 日常入口
+
+**问题**
+- 工作台右栏 7 个一级按钮 + 招式库，低频的用量/配置/插件/帮助和每天用的通知/设置/团队混在一起。
+- DSH 版本只在诊断里显示一个字符串，用户不知道「这个版本能不能用工作台」；DSH 升级改 DOM 后，第一个坏掉的往往是看不到原因的按钮。
+- 桌宠能聊天、待办、天气、番茄、小结，但入口分散，缺少一个「今天」的收口。
+
+**改了什么**
+- 右栏只常驻 ALERTS / SETTINGS / TEAM + MORE；USAGE、DSH CONFIG、PLUGINS、HELP 收进 MORE 二级，点外面 / Esc / 选中任一项收起。
+- 新增 `src/hall/dsh-version.js`：从 `dsh --version` 里解析 `0.2.2-rc.5` 这类字符串，按 0.2.2 做软兼容检查；诊断页新增「版本适配」一行，低于版本标红但不阻止连接。
+- 「其他」抽屉新增「☀️ 今天」，直接打开今日小结；小结里新增时段问候和三个动作：看待办、专注 25 分、看天气。这样早上看天气/待办、白天开番茄、晚上看小结走同一个入口。
+
+**怎么验的**
+- `npm test`：393/0（新增 dsh-version 4 项）。
+- `node --check`：renderer / hall main / hall renderer / ui-router / dsh-version 通过。
+- `git diff --check`：无空白错误。
+- 未实机点工作台 MORE（本会话起不了 Electron）；建议 `npm start` 后点一次 MORE、诊断页、桌宠「其他 → 今天」。

@@ -6588,3 +6588,20 @@ html[data-page="login"] { background: #0a0904 !important; }
 .t76 .t76-sec-head .guide-btn:hover {
   color: var(--a1);
 }
+
+/* 右栏「更多工具」：把低频入口收进二级，常驻只留 ALERTS / SETTINGS / TEAM */
+.t76 .t76-rail-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #3a2f0c;
+}
+.t76 .t76-rail-more[hidden] {
+  display: none;
+}
+.t76 .t76-rail-btn.is-open {
+  border-color: var(--line-dim);
+  background: #0f0c04;
+  color: var(--text);
+}

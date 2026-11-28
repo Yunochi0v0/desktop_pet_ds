@@ -211,6 +211,7 @@ const summaryHallValue = document.getElementById('summary-hall-value');
 const summaryHallList = document.getElementById('summary-hall-list');
 const summaryComment = document.getElementById('summary-comment');
 const summaryClose = document.getElementById('summary-close');
+const summaryGreeting = document.getElementById('summary-greeting');
 // Phase 3.34：结果后的【再来一局】/【不玩了】已删除 ——
 // 「再来一局」等价于再点一张手牌，「不玩了」等价于右上角 ✕。
 // 手牌区因此常驻，不再有需要互相切换的第二块区域。
@@ -6825,6 +6826,13 @@ function runQuickAction(action) {
     openLetterFromEasterEgg();
     return;
   }
+  if (action === 'summary') {
+    if (!openDailySummary()) {
+      if (!state.bubbleOpen) openBubble();
+      appendMessage('assistant', '今天的小结还没准备好，晚点再看。', { plain: true, copy: false });
+    }
+    return;
+  }
 }
 
 /**
@@ -8348,6 +8356,21 @@ function renderDailySummary() {
     summaryDate.textContent = data.date + (data.weekday ? ' · ' + data.weekday : '');
   }
 
+  if (summaryGreeting) {
+    const hour = new Date().getHours();
+    const line =
+      hour >= 5 && hour < 11
+        ? '早上好。先看一眼今天，再挑一件小事开始。'
+        : hour >= 11 && hour < 14
+          ? '中午好。上午的账已经记在这儿了。'
+          : hour >= 14 && hour < 18
+            ? '下午好。还剩多少力气，自己挑。'
+            : hour >= 18 && hour < 23
+              ? '晚上好。今天到这儿了，看一眼再收尾。'
+              : '夜深了。今天的事明天再算，先去睡。';
+    summaryGreeting.textContent = line;
+  }
+
   summaryRows.textContent = '';
   data.rows.forEach((row) => {
     const li = document.createElement('li');
@@ -8762,6 +8785,23 @@ function bindDailySummaryEvents() {
       closeDailySummary();
     });
   }
+
+  document.querySelectorAll('[data-summary-action]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      const action = btn.getAttribute('data-summary-action');
+      if (action === 'todo') {
+        closeDailySummary();
+        openTodoPanel();
+      } else if (action === 'focus') {
+        closeDailySummary();
+        startPomodoro(POMO_FOCUS);
+        setTag('专注 25 分钟 · 开始了', 'empty');
+      } else if (action === 'weather') {
+        openWeatherPanel();
+      }
+    });
+  });
 
   // 托盘「今天的小结」
   if (api && typeof api.onOpenDaily === 'function') {

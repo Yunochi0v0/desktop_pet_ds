@@ -48,6 +48,7 @@ const cmdShim = require('./cmd-shim');
 const { BACKEND } = require('./backend-meta');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
+const dshVersion = require('./dsh-version');
 const stats = require('./stats');
 const migrate = require('./migrate');
 const personaGuard = require('./persona-guard');
@@ -3075,6 +3076,7 @@ function registerIpc() {
           }
           : null,
         dshVersion: dshVersionCache.version,
+        dshCompat: dshVersion.checkDshVersion(dshVersionCache.version),
         status: dshStatus,
         message: dshMessage,
         autoStart: config.autoStart,

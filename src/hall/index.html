@@ -289,21 +289,26 @@
         <button type="button" class="t76-rail-btn" id="btn-notices" title="Alerts">
           <i class="t76-ri">&#9673;</i><span>ALERTS</span><i class="notice-dot t76-dot-mark" id="notice-dot" hidden></i>
         </button>
-        <button type="button" class="t76-rail-btn" id="btn-usage" title="Usage">
-          <i class="t76-ri">&#9636;</i><span>USAGE</span>
-        </button>
         <button type="button" class="t76-rail-btn" id="btn-settings" title="Settings">
           <i class="t76-ri">&#9881;</i><span>SETTINGS</span>
         </button>
-        <button type="button" class="t76-rail-btn" id="btn-dsh-settings" title="DSH config">
-          <i class="t76-ri">D</i><span>DSH CONFIG</span>
+        <button type="button" class="t76-rail-btn" id="btn-more" title="更多工具" aria-expanded="false" aria-controls="rail-more">
+          <i class="t76-ri">&#8943;</i><span>MORE<small>TOOLS</small></span>
         </button>
-        <button type="button" class="t76-rail-btn" id="btn-help" title="Help / Guide">
-          <i class="t76-ri">?</i><span>HELP<small>GUIDE</small></span>
-        </button>
-        <button type="button" class="t76-rail-btn" id="btn-plugins" title="Plugins">
-          <i class="t76-ri">&#8862;</i><span>PLUGINS</span>
-        </button>
+        <div class="t76-rail-more" id="rail-more" hidden>
+          <button type="button" class="t76-rail-btn" id="btn-usage" title="Usage">
+            <i class="t76-ri">&#9636;</i><span>USAGE</span>
+          </button>
+          <button type="button" class="t76-rail-btn" id="btn-dsh-settings" title="DSH config">
+            <i class="t76-ri">D</i><span>DSH CONFIG</span>
+          </button>
+          <button type="button" class="t76-rail-btn" id="btn-plugins" title="Plugins">
+            <i class="t76-ri">&#8862;</i><span>PLUGINS</span>
+          </button>
+          <button type="button" class="t76-rail-btn" id="btn-help" title="Help / Guide">
+            <i class="t76-ri">?</i><span>HELP<small>GUIDE</small></span>
+          </button>
+        </div>
         <button type="button" class="t76-rail-btn" id="btn-team" title="Team duties">
           <i class="t76-ri">&#9678;</i><span>TEAM</span>
         </button>
@@ -831,7 +836,7 @@
         <tr><td>动画区</td><td>单人显示当前模型自己的房间，团队显示客厅。按 DSH 的忙闲、批准请求切 idle / work / approval；不是 GIF，是逐帧读 manifest。</td></tr>
         <tr><td>对话区</td><td>消息流：你、模型、工具调用、思考过程。右侧竖条是导航，点一下跳到对应轮次。</td></tr>
         <tr><td>输入区</td><td>Enter 发送，Shift+Enter 换行。下面一行是模型与推理等级。</td></tr>
-        <tr><td>功能栏</td><td>通知、用量、设置、DSH 配置、帮助、插件、团队；最下面是招式库。</td></tr>
+        <tr><td>功能栏</td><td>常驻通知、设置、团队；用量、DSH 配置、插件、帮助收在 <b>MORE</b> 里。最下面是招式库。</td></tr>
       </table>
 
       <p><b>SYNC</b> 是「重新读一遍磁盘」：把左栏的会话列表和当前会话的消息从 <code>~/.dsh</code> 里再拉一次。它只读，不重启 DSH、不改任何东西。什么时候用：在 DSH 窗口里新建或删了会话、手动动过会话目录、或者跑完一轮发现消息没刷出来。</p>

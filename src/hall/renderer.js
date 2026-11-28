@@ -1165,6 +1165,11 @@ function renderDiagnostics(data) {
         data.dshBin || ('未找到' + (data.dshTried ? '（试过 ' + data.dshTried + ' 处）' : '')),
         data.dshBinExists ? 'good' : 'bad'),
       diagRow('dsh 版本', data.dshVersion || '未知'),
+      diagRow(
+        '版本适配',
+        (data.dshCompat && data.dshCompat.message) || '未检查',
+        data.dshCompat && data.dshCompat.ok ? 'good' : 'bad'
+      ),
       diagRow('服务状态', data.status === 'ready' ? '运行中' : (data.status || '—'),
         data.status === 'ready' ? 'good' : 'bad'),
       diagRow('端口', data.port || '—'),
