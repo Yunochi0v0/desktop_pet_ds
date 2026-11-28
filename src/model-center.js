@@ -24,6 +24,8 @@ const els = {
   formMode: document.getElementById('form-mode'),
   formStatus: document.getElementById('form-status'),
   testStatus: document.getElementById('test-status'),
+  testTarget: document.getElementById('test-target'),
+  baseUrlWarning: document.getElementById('baseurl-warning'),
   advancedBox: document.getElementById('advanced-box'),
   name: document.getElementById('f-name'),
   provider: document.getElementById('f-provider'),
@@ -324,6 +326,7 @@ function fillForm(model) {
   els.keyHint.textContent = state.keyConfigured
     ? '这个模型已经配过 Key；只有填写新值才会覆盖。'
     : 'Key 只存在本机加密文件里，不会写进 models.json。';
+  updateEndpointHints();
 }
 
 /**
@@ -374,6 +377,7 @@ function clearForm() {
   // 新建时把供应商默认值带出来（Base URL / 默认模型 ID / 余额地址），
   // 这些现在收在「高级设置」里，不自动填的话用户会以为不用填。
   applyProviderPreset(els.provider.value);
+  updateEndpointHints();
   setStatus(els.formStatus, '填好后可以先点「测试连接」；立绘、人格这些都在「高级设置」里。');
   setStatus(els.testStatus, '');
   renderArt();
@@ -411,6 +415,7 @@ function applyProviderPreset(providerId) {
     const map = { moonshot: 'kimi', zhipu: 'glm', deepseek: 'ds' };
     if (map[providerId]) els.artTemplate.value = map[providerId];
   }
+  updateEndpointHints();
 }
 
 // -----------------------------------------------------------------------------
@@ -635,6 +640,34 @@ function clearTestStatus() {
   if (els.testStatus && els.testStatus.textContent) setStatus(els.testStatus, '');
 }
 
+/** 测试连接会打到哪个 host：让用户先看见目标，避免把 Key 发错地方。 */
+function endpointInfo() {
+  const raw = String(els.baseUrl.value || '').trim()
+    || (state.providers.find((p) => p.id === els.provider.value) || {}).baseUrl
+    || '';
+  if (!raw) return { host: '', warn: '' };
+  try {
+    const url = new URL(raw);
+    const host = url.hostname;
+    const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host);
+    const warn = url.protocol === 'http:' && !local
+      ? '这是明文 HTTP 地址：Key 和对话会以明文经过网络，只在你信任的局域网或中转站使用。'
+      : '';
+    return { host, warn };
+  } catch (err) {
+    return { host: '', warn: 'Base URL 不是合法地址，测试会失败。' };
+  }
+}
+
+function updateEndpointHints() {
+  const info = endpointInfo();
+  if (els.testTarget) els.testTarget.textContent = info.host ? `目标：${info.host}` : '';
+  if (els.baseUrlWarning) {
+    els.baseUrlWarning.textContent = info.warn;
+    els.baseUrlWarning.hidden = !info.warn;
+  }
+}
+
 /**
  * 测试连接：直接拿当前表单（包括还没保存的字段和刚粘进来的 Key）发一条
  * 最小请求。不建条目、不切模型，失败也不影响已保存的配置。
@@ -654,6 +687,7 @@ async function onTest() {
     return;
   }
 
+  updateEndpointHints();
   els.btnTest.disabled = true;
   els.btnTest.textContent = '测试中…';
   setStatus(els.testStatus, '正在发一条最小请求…');
@@ -813,6 +847,8 @@ async function boot() {
   await refresh();
   if (!state.editingId) clearForm();
 
+  els.baseUrl.addEventListener('input', updateEndpointHints);
+  els.provider.addEventListener('change', updateEndpointHints);
   els.provider.addEventListener('change', () => {
     clearTestStatus();
     applyProviderPreset(els.provider.value);

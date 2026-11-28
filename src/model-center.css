@@ -690,3 +690,20 @@ body [tabindex]:focus-visible {
 .manage-memory input {
   accent-color: var(--bad);
 }
+
+/* 测试连接前先写清目标 host，避免用户以为测的是“当前保存的地址” */
+.test-target {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.test-target:empty {
+  display: none;
+}
+.hint-warn {
+  color: var(--warn);
+}
+.hint-warn[hidden] {
+  display: none;
+}

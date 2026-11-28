@@ -96,6 +96,7 @@
 
             <div class="test-row">
               <button id="btn-test" class="btn btn-ghost" type="button">测试连接</button>
+              <span id="test-target" class="test-target"></span>
               <p id="test-status" class="status" role="status"></p>
             </div>
           </div>
@@ -111,6 +112,7 @@
                 <label class="field">
                   <span>Base URL</span>
                   <input id="f-baseurl" type="text" placeholder="https://api.example.com/v1" />
+                  <small class="hint hint-warn" id="baseurl-warning" hidden></small>
                 </label>
 
                 <label class="field">
