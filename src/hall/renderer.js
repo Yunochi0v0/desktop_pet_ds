@@ -357,6 +357,17 @@ function applyDshStatus(payload) {
   if (url) currentUrl = url;
   document.body.dataset.dsh = status;
 
+  // 版本差太远时工作台的按钮会「点了没反应」。不拦连接，但常驻一条横幅，
+  // 让人知道该升级，而不是以为工作台坏了。
+  const compat = payload && payload.compat;
+  const compatBar = $('dsh-compat');
+  const compatText = $('dsh-compat-text');
+  if (compatBar && compatText) {
+    const warn = Boolean(compat && compat.known && !compat.ok);
+    compatBar.hidden = !warn;
+    if (warn) compatText.textContent = compat.message;
+  }
+
   // 登录页也要跟着变：blocked 时它整页换成「先关掉 DSH」的提示
   if (status === 'blocked') {
     dshBlocked = true;

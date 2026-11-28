@@ -4903,3 +4903,10 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 人格导入的 `removed` 过滤原来会把所有 `model:*:` 前缀剥掉再比对，B 模型的墓碑会误命中 A 模型导入的同名键；改为只处理 `model:<id>:` 前缀。
 - `npm test` 396/0；`node --check src/main.js`、`node --check src/renderer.js` 通过。
 - 本会话起不了 Electron；待手点：设置里关掉开关后连续聊 6 轮不应有额外请求；导入人格后别的模型记忆不应被清。
+
+## 2026-11-28 · P2：DSH 版本横幅 / CI 权限收窄
+
+- 工作台启动时异步跑一次 `dsh --version`，把结果随 `hall:dsh-status` 推到界面；版本低于 `0.2.2` 时在工作页顶部常驻一条黄色横幅，写明当前版本和「按钮可能点了没反应」，不阻断连接。
+- 诊断页仍保留原有的「版本适配」行；两条路径共用 `dshVersionCache`，不会重复跑命令。
+- CI 顶层权限从 `contents: write` 收窄到 `contents: read`，只在两个构建 job 上单独给 `contents: write`，release 步骤仍可用。
+- `npm test` 396/0；`node --check` hall main / hall renderer 通过；YAML 解析通过；本会话起不了 Electron，未看实际横幅。

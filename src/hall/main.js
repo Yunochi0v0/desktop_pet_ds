@@ -694,12 +694,33 @@ function pushPetStateThrottled() {
 
 function pushDshStatus() {
   pushPetState();
+  const compat = dshVersion.checkDshVersion(dshVersionCache ? dshVersionCache.version : '');
   send('hall:dsh-status', {
     status: dshStatus,
     message: dshMessage,
     url: config.dshUrl,
     autoStart: config.autoStart,
     starting: dshStarting,
+    compat,
+  });
+}
+
+/**
+ * 只查一次 `dsh --version`。
+ * 诊断页也会查，但那是用户点进去才查；版本提示要在工作页常驻，
+ * 所以启动时顺手查一次，查不到就保持 unknown，不挡任何操作。
+ */
+let dshVersionProbing = '';
+function probeDshVersion(bin) {
+  if (!bin) return;
+  if (dshVersionCache && dshVersionCache.bin === bin && dshVersionCache.version) return;
+  if (dshVersionProbing === bin) return;
+  dshVersionProbing = bin;
+  diagnostics.readVersion(bin).then((version) => {
+    dshVersionCache = { bin, version };
+    pushDshStatus();
+  }).catch(() => {}).finally(() => {
+    if (dshVersionProbing === bin) dshVersionProbing = '';
   });
 }
 
@@ -969,6 +990,8 @@ function ensureDshServer() {
     setDshStatus('missing');
     return;
   }
+
+  probeDshVersion(bin);
 
   // 用户自己开着 DSH 桌面端时，两边会抢同一份 ~/.dsh（登录态、会话、workspace.json）。
   // 硬起的结果是：工作台这边起不来，或者起来了把桌面端的存储写乱 ——
@@ -3084,7 +3107,7 @@ function registerIpc() {
   ipcMain.handle('hall:diagnostics', async () => {
     try {
       const bin = resolveDshBinary();
-      if (!dshVersionCache || dshVersionCache.bin !== bin) {
+      if (!dshVersionCache || dshVersionCache.bin !== bin || !dshVersionCache.version) {
         const version = await diagnostics.readVersion(bin);
         dshVersionCache = { bin, version };
       }
