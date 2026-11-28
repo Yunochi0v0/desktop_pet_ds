@@ -921,8 +921,11 @@ function scheduleDshIdleStop(delay = DSH_IDLE_STOP_MS) {
     }
     console.log('[Hall] 工作台隐藏 10 分钟且没有活动，停止 DSH 服务');
     stopDshServer();
-    // token 跟着进程一起失效，留着只会让下次加载打到死端口
+    // token 跟着进程一起失效，留着只会让下次加载打到死端口。
+    // 同时把状态改成未配置：否则下次 open 只 show 窗口，界面仍挂 ready，
+    // 用户看到 ONLINE 但所有请求都打到一个已经退出的进程。
     config.dshUrl = '';
+    setDshStatus('unconfigured', 'DSH 已停止；重新打开工作台会自动启动。');
     pushDshStatus();
   }, delay);
   if (typeof dshIdleTimer.unref === 'function') dshIdleTimer.unref();
@@ -2303,6 +2306,11 @@ function open() {
     // 回归修复：以前这里直接 return，桌宠没被收起来，
     // 「工作台 → 桌宠 → 工作台」之后右侧一直露着桌宠窗口。
     handOffPet();
+    // 空闲停服后 hide 的窗口还在：这里必须把 DSH 重新拉起来，
+    // 否则界面停在 ready、实际没有进程，发消息全失败。
+    if (config.autoStart && !dshProc && !dshStarting) {
+      ensureDshServer();
+    }
     return;
   }
   // 又回来了：DSH 进程原样复用（上面的 cancelDshIdleStop 已经取消停服）。
@@ -2649,7 +2657,15 @@ function registerIpc() {
       bindings: bindings.bindings,
     });
     const label = mode === 'team' ? 'Lead · ' + (bindings.bindings.lead || {}).character : '单人';
-    return teamRunnerInstance().run({
+    // 不要把整个 run 的 Promise 返回给渲染层：预检 + 派发 + 等队友最长 30 分钟，
+    // 以前 takeSend 会一直 await，输入框已清、正文被吞，再按 Enter 也没反应。
+    // 现在立刻返回 queued 状态，后续状态全部走 pushTeamRun 事件。
+    const runner = teamRunnerInstance();
+    const before = runner.state();
+    if (before && !['done', 'failed', 'cancelled'].includes(before.status)) {
+      return { ok: false, message: '上一轮还在跑，等它结束或先点停止。' };
+    }
+    const pending = runner.run({
       task,
       mode,
       workspace,
@@ -2657,6 +2673,12 @@ function registerIpc() {
       brief,
       label,
     });
+    if (pending && typeof pending.catch === 'function') {
+      pending.catch((err) => {
+        console.warn('[Hall] 团队任务异常结束：' + (err && err.message ? err.message : err));
+      });
+    }
+    return { ok: true, run: runner.state() };
   });
 
   ipcMain.handle('hall:team-cancel', async () => {

@@ -992,12 +992,13 @@
       bindings: team,
       workspace: window.__wbCwd || '',
     }).catch(() => null);
-    if (!res) {
-      paintTeamRun({ status: 'failed', message: '调用失败' });
+    if (!res || !res.ok) {
+      const why = (res && res.message) || '没跑起来';
+      paintTeamRun({ status: 'failed', message: why });
+      if (window.__wbRestoreDraft) window.__wbRestoreDraft(task);
       return true;
     }
     if (res.run) paintTeamRun(res.run);
-    else if (!res.ok) paintTeamRun({ status: 'failed', message: res.message || '没跑起来' });
     return true;
   }
   window.__wbTakeSend = takeSend;

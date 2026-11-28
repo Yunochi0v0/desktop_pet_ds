@@ -176,8 +176,31 @@ function isTrustedSender(event) {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return false;
   // 模型中心是受控的本地窗口（自己的 preload + 同一套模型 IPC），
-  // 允许它调用白名单通道；它拿不到 Node，也加载不了远程页面。
+  // 允许它调用白名单通道。
+  // 2026-11-28：只比对窗口对象还不够 —— 窗口被拖进来的页面导航后仍是同一个
+  // BrowserWindow，preload 会继续注入。导航锁必须同时存在（见 lockLocalWindow）。
   return win === mainWindow || win === modelCenterWindow;
+}
+
+/**
+ * 锁住一个本地窗口：只允许它停在自己的页面，其他导航一律拒绝。
+ *
+ * 桌宠和模型中心都带 preload（petAPI / modelAPI），一旦窗口被拖入的 HTML
+ * 导航走，新页面会继承 preload，等于把 Key、记忆、文件操作交给陌生页面。
+ * 工作台早就有同样的锁（src/hall/main.js lockNavigation），这里补上另外两个。
+ */
+function lockLocalWindow(win) {
+  if (!win || win.isDestroyed()) return;
+  const wc = win.webContents;
+  wc.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (event, url) => {
+    if (url === wc.getURL()) return;
+    event.preventDefault();
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+  });
 }
 
 // -----------------------------------------------------------------------------
@@ -1509,6 +1532,7 @@ function createWindow() {
   // 启动前先确认文件都在
   checkFiles();
 
+  lockLocalWindow(mainWindow);
   mainWindow.loadFile(INDEX_HTML);
 
   // 页面加载失败时，把真实原因打到终端 —— 排错时最有用的一行
@@ -1604,6 +1628,7 @@ function createModelCenterWindow() {
     },
   });
 
+  lockLocalWindow(modelCenterWindow);
   modelCenterWindow.loadFile(MODEL_CENTER_HTML);
   modelCenterWindow.once('ready-to-show', () => {
     modelCenterWindow.show();
@@ -2674,12 +2699,18 @@ function hasAnySecretFile() {
 
 const SECRET_DEFAULT_NAME = `model:${modelRegistry.DEFAULT_MODEL_ID}`;
 
+// 解密失败和「文件不存在」必须分开：前者如果当成空表继续写，会把其它模型
+// 的 Key 全部覆盖掉（新密文里只剩刚写的那一把）。
+let secretReadFailed = false;
+
 /** 把 secret.bin 解密成明文 JSON 文本；读不到返回 '' */
 function readSecretText() {
   let buf;
+  secretReadFailed = false;
   try {
     buf = fs.readFileSync(secretFilePath());
   } catch (err) {
+    if (err.code !== 'ENOENT') secretReadFailed = true;
     return '';
   }
 
@@ -2688,6 +2719,19 @@ function readSecretText() {
     try {
       return secretStore.decryptLocal(buf, getLocalSecretKey());
     } catch (err) {
+      // 主文件坏了先试上一版备份：secret.bin.bak 是上一次原子写的旧密文。
+      try {
+        const bak = fs.readFileSync(secretFilePath() + '.bak');
+        if (secretStore.isLocalFormat(bak)) {
+          const text = secretStore.decryptLocal(bak, getLocalSecretKey());
+          secretReadFailed = false;
+          console.warn('[PromptPet] secret.bin 解不开，已回退到上一版备份');
+          return text;
+        }
+      } catch (bakErr) {
+        /* 没有备份 */
+      }
+      secretReadFailed = true;
       console.warn('[PromptPet] 本地密钥解密失败（可能换了机器）：' + err.message);
       return '';
     }
@@ -2735,6 +2779,10 @@ function readSecretEntries() {
 }
 
 function writeSecretEntries(entries) {
+  if (secretReadFailed) {
+    console.warn('[PromptPet] secret.bin 解不开，拒绝覆盖写入');
+    return false;
+  }
   const clean = {};
   for (const [name, value] of Object.entries(entries || {})) {
     if (typeof value === 'string' && value) clean[name] = value;
@@ -2749,12 +2797,21 @@ function writeSecretEntries(entries) {
     } else {
       buf = secretStore.encryptLocal(payload, getLocalSecretKey());
     }
-    fs.writeFileSync(file, buf, { mode: 0o600 });
+    // 原子写 + 上一版备份：直接覆盖时断电会留下半个密文，
+    // 而解不开的密文又会被当成空表，下一次写就把全部 Key 冲掉。
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, buf, { mode: 0o600 });
     try {
-      fs.chmodSync(file, 0o600);
+      fs.chmodSync(tmp, 0o600);
     } catch (err) {
       /* Windows 忽略 */
     }
+    try {
+      if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak');
+    } catch (err) {
+      /* 备份失败不阻断主写入 */
+    }
+    fs.renameSync(tmp, file);
     return true;
   } catch (err) {
     console.warn('[PromptPet] Key 保存失败：' + err.message);
@@ -2982,7 +3039,10 @@ ipcMain.handle('pet-models:delete', (event, payload) => {
     // 条目删了，Key 不能留在 secret.bin 里变成孤儿。
     clearSecretKey(modelSecretName(id));
     const active = getModelStore().getActiveRaw();
-    broadcastModelsChanged({ activeId: active ? active.id : '' });
+    broadcastModelsChanged({
+      activeId: active ? active.id : '',
+      deletedId: res.removedId,
+    });
     return { ok: true, removedId: res.removedId, activeId: res.activeId };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : String(err) };
@@ -3035,9 +3095,25 @@ ipcMain.handle('pet-models:test', async (event, payload) => {
   }
 
   const typedKey = String(p.key || '').trim();
-  const savedKey = p.id ? readSecretKey(modelSecretName(String(p.id))) : '';
-  const key = typedKey || savedKey;
+  const saved = p.id ? getModelStore().getRaw(String(p.id)) : null;
+  const savedKey = saved ? readSecretKey(modelSecretName(String(p.id))) : '';
+  // 2026-11-28 安全修复：已保存的 Key 只允许发往「已保存的那个 Base URL」。
+  // 以前这里 typedKey || savedKey 不看地址，用户把供应商切到 Moonshot（预设会
+  // 自动改 Base URL）或手填一个中转站，点「测试连接」就会把原供应商的 Key
+  // 通过 Authorization 头发给这个尚未保存的地址。
+  const normBase = (v) => String(v || '').trim().replace(/\/+$/, '');
+  const savedBase = normBase(saved && saved.baseUrl);
+  const formBase = normBase(model.baseUrl);
+  const canUseSavedKey = Boolean(savedBase) && savedBase === formBase;
+  const key = typedKey || (canUseSavedKey ? savedKey : '');
   if (!key) {
+    if (savedKey && !canUseSavedKey) {
+      return {
+        ok: false,
+        code: 'base-changed',
+        error: 'Base URL 改过了。测试不会把已保存的 Key 发到新地址：请先手填这把 Key，或保存后再测。',
+      };
+    }
     return {
       ok: false,
       code: 'no-key',

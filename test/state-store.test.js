@@ -183,3 +183,29 @@ test('snapshot 返回副本：改它不影响内部状态', () => {
   snap.a = 'hacked';
   assert.strictEqual(store.getItem('a'), '1');
 });
+
+test('deletePrefix 只清指定模型的命名空间，并留墓碑', () => {
+  const saved = [];
+  const store = makeStore({
+    load: () => ({
+      version: 1,
+      data: {
+        'model:ds:chat_history': '[1]',
+        'model:ds:favor': '80',
+        'model:kimi:chat_history': '[2]',
+        favor: '20'
+      },
+      removed: []
+    }),
+    save: (payload) => saved.push(payload)
+  });
+
+  assert.strictEqual(store.deletePrefix('model:ds:'), 2);
+  assert.strictEqual(store.getItem('model:ds:favor'), null);
+  assert.strictEqual(store.getItem('model:kimi:chat_history'), '[2]');
+  assert.strictEqual(store.getItem('favor'), '20');
+
+  const last = saved[saved.length - 1];
+  assert.ok(!Object.prototype.hasOwnProperty.call(last.data, 'model:ds:favor'));
+  assert.ok(last.removed.indexOf('model:ds:favor') !== -1, '删掉的键要留墓碑');
+});

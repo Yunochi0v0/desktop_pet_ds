@@ -1763,6 +1763,7 @@ const state = {
   // —— Phase 3 ——
   panel: 'chat', // 当前显示哪个视图：'chat' | 'settings' | 'wallet' | 'game'
   sending: false, // 请求进行中（用来拦重复发送）
+  sendSeq: 0, // 发送代际：停止/重发后旧请求不许再改 state
   thinking: false, // 思考动画是否开启
   abort: null, // 旧字段（保留防遗漏引用）
   abortRequestId: '', // 当前请求的 ID：切模型/停止时用它通知主进程
@@ -2625,6 +2626,9 @@ function openBubble() {
  */
 function abortCurrentRequest() {
   if (!state.sending) return false;
+  // 先推进代际：旧 onSend 的 await/finally 看到 seq 不匹配就必须停手，
+  // 不能把用户刚发出的下一条请求的 sending / timeout 清掉。
+  state.sendSeq += 1;
   const requestId = state.abortRequestId;
   state.sending = false;
   state.abort = null;
@@ -2645,10 +2649,14 @@ function abortCurrentRequest() {
   return true;
 }
 
-function closeBubble() {
+function closeBubble(options) {
   if (!state.bubbleOpen || !bubble) return;
-  // 收起气泡等于「这一轮我不看了」；请求不该在后台继续烧 token。
-  if (state.sending) abortCurrentRequest();
+  // 默认「收起 = 这一轮不看了」，请求不该在后台继续烧 token。
+  // 但窗口失焦只是用户点了一下别处，不代表要放弃回答，所以 blur 会传
+  // { abort: false }。以前这里一刀切 abort，切出去看一眼别的 App，
+  // 长回答就被静默砍掉了。
+  const shouldAbort = !options || options.abort !== false;
+  if (state.sending && shouldAbort) abortCurrentRequest();
   state.bubbleOpen = false;
 
   // Phase 3.36：抽屉跟着气泡一起收，下次打开是干净的一行「其他」。
@@ -3574,7 +3582,8 @@ function bindEvents() {
   window.addEventListener('blur', () => {
     cancelInteraction();
     setImeFriendly(false);
-    if (state.bubbleOpen) closeBubble();
+    // 只收界面，不中止请求：用户点一下别的窗口不该等于「停止生成」。
+    if (state.bubbleOpen) closeBubble({ abort: false });
   });
 
   // 视口尺寸变了，气泡（含待办 / 天气页）要重新量、重新摆
@@ -8865,11 +8874,13 @@ function onPetContextMenu(event) {
  */
 async function refreshBalance() {
   const seq = ++state.balanceSeq;
+  const modelAtFetch = state.activeModelId;
   showWalletMessage(BALANCE_LOADING_TEXT);
 
   const result = await fetchBalance();
-  // 期间用户可能左键切回聊天、或又点了一次查余额：旧请求不许盖掉新状态
-  if (seq !== state.balanceSeq || state.panel !== 'wallet') return;
+  // 期间用户可能左键切回聊天、又点了一次查余额、或切了模型：
+  // 旧请求不许盖掉新状态，否则 Kimi 的余额会配着 DS 的台词显示。
+  if (seq !== state.balanceSeq || state.panel !== 'wallet' || state.activeModelId !== modelAtFetch) return;
 
   if (result.ok) {
     showWalletMessage(
@@ -10033,6 +10044,10 @@ async function onSend() {
   if (!text) return; // 空输入不发请求
   if (state.sending) return; // 正在发送，拦住重复点击
 
+  // 这一轮的代际与模型：停止后重发、或中途切模型时，旧请求回来只能丢弃。
+  const seq = ++state.sendSeq;
+  const modelAtSend = state.activeModelId;
+
   if (state.panel !== 'chat') setPanel('chat');
 
   // Phase 3.16：能打字发消息，显然不是「闲着」，顺手把她叫醒
@@ -10055,6 +10070,7 @@ async function onSend() {
 
   /** 本地指令 / 无 key 的提前返回路径共用：解除锁并刷新按钮 */
   const releaseSendLock = () => {
+    if (seq !== state.sendSeq) return;
     state.sending = false;
     updateSendState();
   };
@@ -10066,6 +10082,7 @@ async function onSend() {
   if (REMIND_HINT_RE.test(text) && api && typeof api.reminderTry === 'function') {
     try {
       const reminder = await api.reminderTry(text);
+      if (seq !== state.sendSeq) return;
       if (reminder && reminder.matched) {
         appendMessage('assistant', reminder.reply || '记下了。');
         if (readSpeechOn()) speakText(plainForSpeech(reminder.reply));
@@ -10088,6 +10105,7 @@ async function onSend() {
     localIntentText = text;
     try {
       await runLocalIntent(localIntent);
+      if (seq !== state.sendSeq) return;
       releaseSendLock();
       setTag(idleTag());
     } catch (err) {
@@ -10132,6 +10150,10 @@ async function onSend() {
     let aiIntent = null;
     try {
       const slots = await requestIntentSlots(text);
+      if (seq !== state.sendSeq) {
+        setThinking(false);
+        return;
+      }
       aiIntent = intentFromSlots(slots);
     } catch (err) {
       aiIntent = null;
@@ -10168,6 +10190,8 @@ async function onSend() {
   );
   setThinking(true);
 
+  if (seq !== state.sendSeq || state.activeModelId !== modelAtSend) return;
+
   let result;
   try {
     result = await requestModel(text);
@@ -10175,17 +10199,22 @@ async function onSend() {
     // 理论上不会走到这里（requestModel 自己吞了异常），但兜一层更稳妥
     result = { ok: false, message: `出了点意外=（ ${err && err.message ? err.message : ''}` };
   } finally {
-    // 无论成功、失败、超时，都必须把「思考中」收回来 ——
-    // 否则动画会一直转，用户以为程序卡死了。
-    state.sending = false;
-    state.abort = null;
-    if (state.timeoutId) {
-      clearTimeout(state.timeoutId);
-      state.timeoutId = 0;
+    // 只有「这一代」才有权收回状态。停止后立刻重发时，旧请求的 finally
+    // 如果照旧清 sending/timeout，会把新请求的锁和计时器一起清掉。
+    if (seq === state.sendSeq) {
+      state.sending = false;
+      state.abort = null;
+      if (state.timeoutId) {
+        clearTimeout(state.timeoutId);
+        state.timeoutId = 0;
+      }
+      setThinking(false);
+      updateSendState();
     }
-    setThinking(false);
-    updateSendState();
   }
+
+  // 中途停止/切模型：旧一轮的结果直接丢弃，不再写聊天流或历史。
+  if (seq !== state.sendSeq || state.activeModelId !== modelAtSend) return;
 
   if (result.ok) {
     // 推理过程放在回答上面，默认折叠：想看的人点开，不想看的人不被打扰
@@ -10631,8 +10660,15 @@ async function applyActiveModel(model) {
     return true;
   }
 
-  // 1) 先停掉上一个模型的请求
-  if (state.abortRequestId && api && api.ai && typeof api.ai.abort === 'function') {
+  // 切模型也让钱包里的旧余额作废：fetchBalance 是异步的，回来时 active
+  // 可能已经换了，seq 不递增就会把旧供应商的数字写进新模型的钱包。
+  state.balanceSeq += 1;
+
+  // 1) 先停掉上一个模型的请求。abortCurrentRequest 会推进 sendSeq，
+  //    旧 onSend 回来时才知道自己已经过期，不能把新模型的 state 改掉。
+  if (state.sending) {
+    abortCurrentRequest();
+  } else if (state.abortRequestId && api && api.ai && typeof api.ai.abort === 'function') {
     try {
       api.ai.abort(state.abortRequestId);
     } catch (err) {
@@ -10744,6 +10780,14 @@ if (api && api.models && typeof api.models.onChanged === 'function') {
     if (!payload) return;
     const activeId = payload.activeId || state.activeModelId;
     if (!activeId) return;
+    // 模型被删：先把它的命名空间清掉，哪怕删的不是当前模型也要做。
+    if (payload.deletedId && api.stateStore && typeof api.stateStore.deleteModelData === 'function') {
+      try {
+        api.stateStore.deleteModelData(payload.deletedId);
+      } catch (err) {
+        console.warn('[PromptPet] 清理模型记忆失败：', err);
+      }
+    }
     // 三种情况要刷新：
     //   ① 切到了另一个模型（activeId 变了）；
     //   ② 刚保存的就是当前模型（savedId === activeId）—— 补 Key、换立绘、改人格；

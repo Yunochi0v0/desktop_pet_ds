@@ -239,6 +239,22 @@ function createStateStore(options) {
       return true;
     },
 
+    /** 删除某个前缀下的全部键（模型被删时清理 model:<id>:*）。 */
+    deletePrefix(prefix) {
+      const p = String(prefix || '');
+      if (!p) return 0;
+      let count = 0;
+      for (const key of Object.keys(state.data)) {
+        if (!key.startsWith(p)) continue;
+        delete state.data[key];
+        if (state.removed.indexOf(key) === -1) state.removed.push(key);
+        mirrorToNative(key, null);
+        count += 1;
+      }
+      if (count) markDirty();
+      return count;
+    },
+
     /** 当前全部键值（导出 / 排查用），返回副本 */
     snapshot() {
       return Object.assign({}, state.data);

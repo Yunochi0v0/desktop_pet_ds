@@ -404,8 +404,13 @@ function createModelStore(options) {
     const removed = d.models[idx];
     d.models.splice(idx, 1);
     if (d.activeId === removed.id) {
-      const next = d.models[Math.min(idx, d.models.length - 1)];
-      d.activeId = next ? next.id : d.models[0].id;
+      // 顺延候选必须过校验：用户可能有一个「传过一两张图、custom 但不齐」的
+      // 草稿条目，直接切过去会让桌宠立绘回落、人格为空，而且没有任何报错。
+      const order = [];
+      for (let i = idx; i < d.models.length; i += 1) order.push(d.models[i]);
+      for (let i = idx - 1; i >= 0; i -= 1) order.push(d.models[i]);
+      const pick = order.find((m) => R.validateModel(m).ok) || d.models[0];
+      d.activeId = pick.id;
     }
     save();
 
@@ -480,6 +485,8 @@ function createModelStore(options) {
 
     model.art = model.art || { low: {}, high: {}, max: {} };
     model.art[tier] = model.art[tier] || {};
+    const prevTemplate = model.artTemplate;
+    const prevFile = model.art[tier][state];
     // 同状态换了扩展名（png → webp）时，别留下旧文件
     for (const old of R.ART_STATES) {
       const prev = model.art[tier][old];
@@ -493,8 +500,32 @@ function createModelStore(options) {
     }
     model.art[tier][state] = fileName;
     // 上传了自定义图 = 用户明确要用自定义形象。这里先切模板，
-    // 让界面刷新后仍然显示刚传的图；真正能不能启用，由 setActive 的校验把关。
+    // 让界面刷新后仍然显示刚传的图。
     model.artTemplate = 'custom';
+    // 当前正在用的模型不能因为一次上传就变成不合法状态：桌宠不经过
+    // setActive 启动，校验不过也照样会用它。非 active 的草稿条目允许不齐。
+    if (model.id === d.activeId) {
+      const check = R.validateModel(model);
+      if (!check.ok) {
+        model.art[tier][state] = prevFile;
+        model.artTemplate = prevTemplate;
+        model.updatedAt = now();
+        save();
+        // 同一个状态换图时 target 可能就是旧文件：这时不能删，否则
+        // 回滚后的条目会指向一个已经被删掉的图。
+        if (prevFile !== fileName) {
+          try {
+            fs.unlinkSync(target);
+          } catch (err) {
+            /* 新文件孤儿不影响条目 */
+          }
+        }
+        return {
+          ok: false,
+          error: check.errors.map((e) => e.message).join('；') + '（当前模型不能缺必填立绘）',
+        };
+      }
+    }
     model.updatedAt = now();
     save();
     return { ok: true, file: fileName, url: artUrl(id, fileName) };
@@ -509,6 +540,19 @@ function createModelStore(options) {
     const model = d.models.find((m) => m.id === id);
     if (!model || !model.art || !model.art[tier]) return { ok: true };
     const fileName = model.art[tier][state];
+    // 先做一次「删掉之后」的校验：active 模型删必填图会直接坏掉，
+    // 但 setActive 只在切换时校验，启动路径不会兜底。
+    if (model.id === d.activeId && fileName) {
+      const trial = JSON.parse(JSON.stringify(model));
+      delete trial.art[tier][state];
+      const check = R.validateModel(trial);
+      if (!check.ok) {
+        return {
+          ok: false,
+          error: check.errors.map((e) => e.message).join('；') + '（当前模型不能缺必填立绘）',
+        };
+      }
+    }
     if (fileName) {
       try {
         fs.unlinkSync(path.join(artDir(id), fileName));

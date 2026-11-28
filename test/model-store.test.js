@@ -227,3 +227,21 @@ test('排序：只接受完整排列，顺序会落盘', () => {
   const again = createModelStore({ userDataDir: dir });
   assert.deepEqual(again.list().map((m) => m.id), ['glm', 'ds', 'kimi']);
 });
+
+test('当前模型上传单张立绘不会把它变成不合法的 active 条目', () => {
+  const dir = tmpDir();
+  const store = createModelStore({ userDataDir: dir });
+  const src = path.join(dir, 'one.png');
+  fs.writeFileSync(src, 'not-really-a-png');
+
+  // ds 是预置条目（artTemplate=ds，不要求上传）。传一张图会切到 custom，
+  // 但只传了一张，三档必填不齐；不能让它以 active 身份留下来。
+  const before = store.getActive();
+  assert.equal(before.id, 'ds');
+  const res = store.saveArt('ds', 'high', 'sleep', src);
+  assert.equal(res.ok, false);
+  const after = store.get('ds');
+  assert.equal(after.artTemplate, 'ds');
+  assert.deepEqual(after.art, { low: {}, high: {}, max: {} });
+  assert.equal(fs.existsSync(path.join(dir, 'models', 'ds', 'art', 'high-sleep.png')), false);
+});

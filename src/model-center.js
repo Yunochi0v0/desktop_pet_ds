@@ -61,6 +61,7 @@ const state = {
   editingId: '', // '' = 新增
   keyConfigured: false,
   tier: 'high',
+  dirty: false, // 表单有未保存修改（含刚粘进来的 Key）
 };
 
 function setStatus(node, text, kind) {
@@ -68,6 +69,18 @@ function setStatus(node, text, kind) {
   node.textContent = text || '';
   if (kind) node.dataset.kind = kind;
   else delete node.dataset.kind;
+}
+
+function setDirty(value) {
+  state.dirty = Boolean(value);
+}
+
+/** 有未保存修改时先问一句；返回 false = 用户选择取消。 */
+function confirmDiscard() {
+  if (!state.dirty) return true;
+  const ok = window.confirm('当前模型有未保存的修改（包括刚填的 Key），确定丢弃？');
+  if (ok) setDirty(false);
+  return ok;
 }
 
 function el(tag, props, children) {
@@ -125,7 +138,10 @@ async function moveModel(delta) {
     setStatus(els.formStatus, (res && res.error) || '排序失败', 'error');
     return;
   }
-  await refresh({ selectId: state.editingId });
+  // 排序只动列表，不重填表单：用户可能还有没保存的 Base URL / 人格 / Key。
+  state.models = ids.map((id) => modelById(id)).filter(Boolean);
+  renderList();
+  updateManage();
   setStatus(els.formStatus, '已调整顺序。', 'ok');
 }
 
@@ -140,6 +156,7 @@ async function deleteModel() {
     `删除「${model.name}」？\n\n这会同时删除本机的 Key 和这个模型的自定义立绘，不能撤销。`
   );
   if (!ok) return;
+  if (!confirmDiscard()) return;
 
   const res = await api.remove(model.id);
   if (!res || !res.ok) {
@@ -219,11 +236,11 @@ async function refresh(options) {
 
   const target = options && options.selectId;
   if (target) {
-    selectModel(target, { keepMode: true });
+    selectModel(target, { keepMode: true, force: true });
   } else if (state.editingId && modelById(state.editingId)) {
-    selectModel(state.editingId, { keepMode: true });
+    selectModel(state.editingId, { keepMode: true, force: true });
   } else if (state.activeId) {
-    selectModel(state.activeId, { keepMode: true });
+    selectModel(state.activeId, { keepMode: true, force: true });
   }
   renderArt();
 }
@@ -311,8 +328,11 @@ function clearForm() {
 function selectModel(id, options) {
   const model = modelById(id);
   if (!model) return;
+  const force = Boolean(options && options.force);
+  if (!force && id !== state.editingId && !confirmDiscard()) return;
   state.editingId = id;
   fillForm(model);
+  setDirty(false);
   setStatus(els.testStatus, '');
   els.formTitle.textContent = '编辑模型';
   els.formMode.textContent = model.id === state.activeId ? '当前模型' : '可切换';
@@ -503,6 +523,7 @@ async function clearArt(tier, artState) {
 // -----------------------------------------------------------------------------
 
 async function switchTo(id) {
+  if (id !== state.activeId && !confirmDiscard()) return;
   const res = await api.setActive(id);
   if (!res || !res.ok) {
     const msg =
@@ -512,6 +533,7 @@ async function switchTo(id) {
     setStatus(els.formStatus, msg, 'error');
     return;
   }
+  setDirty(false);
   await refresh({ selectId: id });
   setStatus(els.formStatus, `已切换到「${(modelById(id) || {}).name || id}」。`, 'ok');
   setStatus(els.personaStatus, '');
@@ -634,6 +656,7 @@ async function onSave(ev) {
     }
 
     const model = res.model;
+    setDirty(false);
     // Key：只有填了新值才写。空字符串 = 不改。
     const keyValue = els.key.value.trim();
     if (keyValue) {
@@ -683,9 +706,10 @@ async function onClearKey() {
 // -----------------------------------------------------------------------------
 
 async function onExportPersona() {
-  if (!state.activeId) return;
+  const targetId = state.editingId || state.activeId;
+  if (!targetId) return;
   setStatus(els.personaStatus, '正在导出…');
-  const res = await api.exportModelPersona(state.activeId);
+  const res = await api.exportModelPersona(targetId);
   if (!res || !res.ok) {
     if (res && res.canceled) {
       setStatus(els.personaStatus, '已取消。');
@@ -698,9 +722,10 @@ async function onExportPersona() {
 }
 
 async function onImportPersona() {
-  if (!state.activeId) return;
+  const targetId = state.editingId || state.activeId;
+  if (!targetId) return;
   setStatus(els.personaStatus, '正在导入…');
-  const res = await api.importModelPersona(state.activeId);
+  const res = await api.importModelPersona(targetId);
   if (!res || !res.ok) {
     if (res && res.canceled) {
       setStatus(els.personaStatus, '已取消。');
@@ -709,7 +734,7 @@ async function onImportPersona() {
     setStatus(els.personaStatus, (res && res.error) || '导入失败', 'error');
     return;
   }
-  setStatus(els.personaStatus, `已导入 ${res.count || 0} 项到「${(modelById(state.activeId) || {}).name || ''}」。`, 'ok');
+  setStatus(els.personaStatus, `已导入 ${res.count || 0} 项到「${(modelById(targetId) || {}).name || ''}」。`, 'ok');
 }
 
 // -----------------------------------------------------------------------------
@@ -738,13 +763,22 @@ async function boot() {
     if (els.provider.value === 'custom') openAdvanced();
   });
   // 任何字段一改，上一次「连接成功」就不再代表当前配置。
-  els.form.addEventListener('input', clearTestStatus);
+  els.form.addEventListener('input', () => {
+    clearTestStatus();
+    setDirty(true);
+  });
+  els.form.addEventListener('change', () => setDirty(true));
   els.artTemplate.addEventListener('change', () => {
+    setDirty(true);
     renderArt();
   });
   els.form.addEventListener('submit', onSave);
-  els.btnNew.addEventListener('click', clearForm);
-  els.btnReset.addEventListener('click', clearForm);
+  els.btnNew.addEventListener('click', () => {
+    if (confirmDiscard()) clearForm();
+  });
+  els.btnReset.addEventListener('click', () => {
+    if (confirmDiscard()) clearForm();
+  });
   els.btnTest.addEventListener('click', onTest);
   els.btnKeyClear.addEventListener('click', onClearKey);
   els.btnExport.addEventListener('click', onExportPersona);
@@ -754,7 +788,8 @@ async function boot() {
   els.btnDelete.addEventListener('click', deleteModel);
 
   api.onChanged(() => {
-    refresh();
+    // 正在改这张表单时不要用外部刷新把它冲掉；保存/切换会自己 refresh。
+    if (!state.dirty) refresh();
   });
 }
 

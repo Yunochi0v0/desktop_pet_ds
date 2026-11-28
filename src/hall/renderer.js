@@ -455,6 +455,13 @@ function applyDshStatus(payload) {
     phDesc.textContent = (message || '检查地址后重试')
       + ' 打开设置里的「连接诊断」可以看到具体原因。';
     phBtn.textContent = '打开诊断';
+    // 以前这里没改 dataset.mode，按钮还停在顶部的 'login'，点一下
+    // 又回登录页，诊断页永远到不了。
+    phBtn.dataset.mode = 'settings';
+    phBtn.hidden = false;
+    phBtn.disabled = false;
+    phBtn2.hidden = false;
+    phBtn2.textContent = '重新检查';
     return;
   }
 
@@ -466,6 +473,11 @@ function applyDshStatus(payload) {
     phDesc.textContent = 'Run dsh web --no-open in a terminal and paste the token URL';
   }
   phBtn.textContent = '打开设置';
+  phBtn.dataset.mode = 'settings';
+  phBtn.hidden = false;
+  phBtn.disabled = false;
+  phBtn2.hidden = false;
+  phBtn2.textContent = '重新检查';
 }
 
 if (window.hallAPI) {
@@ -5215,9 +5227,21 @@ localizeShortcuts(document.body);
       sessionRowEls.clear();
       sessionHeadEls.clear();
       const empty = document.createElement('div');
-      empty.className = 'wb-empty';
+      empty.className = 'wb-empty wb-empty-sessions';
       empty.style.margin = '18px 6px';
-      empty.textContent = 'NO SESSIONS';
+      const title = document.createElement('div');
+      title.textContent = '还没有会话';
+      const hint = document.createElement('div');
+      hint.className = 'wb-empty-hint';
+      hint.textContent = '选一个工作区，建一条会话开始。';
+      const start = document.createElement('button');
+      start.type = 'button';
+      start.className = 't76-btn primary';
+      start.textContent = '新建会话';
+      start.addEventListener('click', () => openWsPicker(start));
+      empty.appendChild(title);
+      empty.appendChild(hint);
+      empty.appendChild(start);
       rail.appendChild(empty);
       return;
     }
@@ -5494,7 +5518,7 @@ localizeShortcuts(document.body);
       renderNav();
       const empty = document.createElement('div');
       empty.className = 'wb-empty';
-      empty.textContent = detailId ? '这条会话还没有消息。' : 'Pick a session on the left, or create one.';
+      empty.textContent = detailId ? '这条会话还没有消息。' : '左边还没有会话。点「新建会话」选一个工作区开始。';
       msgsEl.appendChild(empty);
       return;
     }
@@ -6221,6 +6245,15 @@ localizeShortcuts(document.body);
     renderSessions();
   }
 
+  // 团队派发失败时把正文还给输入框：调用方（ui-router）只负责判断，
+  // 不该再复制一份 input 的 DOM 逻辑。
+  window.__wbRestoreDraft = (text) => {
+    input.value = String(text || '');
+    input.style.height = 'auto';
+    input.style.height = Math.min(96, input.scrollHeight) + 'px';
+    input.focus();
+  };
+
   async function send() {
     const text = input.value.trim();
     const images = pending.filter((a) => a.kind === 'image');
@@ -6364,7 +6397,10 @@ localizeShortcuts(document.body);
       const n = res && res.children;
       if (n) showToast(`已停手，打断 ${res.accepted || 0}/${n} 个队友`);
     };
-    const call = window.hallAPI && window.hallAPI.stopAll;
+    // 团队任务必须走 teamCancel：stopAll 只停主会话，runner 看到 busy=false
+    // 会以为任务跑完了，把状态记成 done。teamCancel 会先取消 runner。
+    const call = window.hallAPI
+      && (window.hallAPI.teamCancel || window.hallAPI.stopAll);
     if (call) call().then(done).catch(() => { stopEl.disabled = false; });
     else cmd('stop').then(done).catch(() => { stopEl.disabled = false; });
   });

@@ -4837,3 +4837,27 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `node --check`：main / preload / renderer 通过。
 - `npm test`：393/0。
 - 本会话起不了 Windows Electron，需在 Windows 上右键桌宠确认菜单能弹出、退出能真正结束进程。
+
+## 2026-11-28 · 审计清单 P0/P1：窗口导航锁 / 测试连接 Key / 团队与模型数据完整性
+
+**问题**
+- 桌宠和模型中心没有导航锁：拖入一个本地 HTML 就能让 preload 继续注入，进而改 Base URL、把已保存 Key 发走、读聊天/记忆、调文件操作。
+- 模型中心「测试连接」在 Base URL 已被改动时仍会带出已保存 Key，等于把 Key 发给未保存的新地址。
+- 窗口失焦会中止正在生成的回答；停止后立刻重发时，旧请求的 `finally` 会清掉新请求的锁和计时器。
+- 工作台空闲停服后不重启、团队「停止」会被 runner 记成 done、团队派发阻塞并吞正文、连接失败按钮又回登录页。
+- 删模型只删条目/立绘，`model:<id>:*` 的聊天/画像/待办永久留在 state.json；`secret.bin` 直接覆盖写，坏了会被当成空表。
+- 模型中心未保存改动点一下左栏就丢；删除 active 模型顺延到不合法条目；active 上传单张立绘可绕过校验。
+
+**改了什么**
+- 导航锁：`lockLocalWindow()` 管住桌宠/模型中心（拒绝新窗口、只允许当前 URL），两个 preload 在 document 捕获阶段拦 dragover/drop。
+- 测试连接：只有表单 Base URL 与已保存条目一致才允许使用已保存 Key；改过地址时要求手填临时 Key，否则返回 `base-changed`。
+- 停止/重发：`state.sendSeq` 代际号贯穿 `onSend` 的每个 await 与 `finally`；`abortCurrentRequest()` 推进代际；blur 只收界面不 abort；切模型同时作废旧余额回包。
+- 工作台：停服置 `unconfigured` 并在 `open()` 重新启动；团队 STOP 走 `teamCancel`；`hall:team-run` 立即返回 queued，失败把正文还给输入框；`commit()` 确认 DSH 真的接收；连接失败按钮改 `settings`；无会话时给中文空态 +「新建会话」。
+- 数据完整性：`state-store.deletePrefix()` 清模型命名空间并写墓碑，`pet-models:delete` 广播 `deletedId`；`secret.bin` 改 tmp + rename + `.bak`，解密失败拒绝覆盖；模型中心 dirty 确认；active 模型立绘上传/清除先校验，失败回滚。
+- 可访问性：输入提示对比度提高，`/ :focus-visible` 焦点环恢复。
+
+**怎么验的**
+- `npm test`：395/0（新增 deletePrefix、active 立绘回滚测试）。
+- `node --check`：main / preload / renderer / state-store / model-store / model-center / hall main / hall renderer / dsh-map / ui-router 全部通过。
+- `git diff --check`：无空白错误。
+- 本会话起不了 Electron，以下必须 `npm start` 手点：拖 HTML 到桌宠/模型中心不应导航；改 Base URL 后测试连接应要求手填 Key；失焦后回答应继续；停止后立刻重发不应双请求；工作台无会话空态、连接失败按钮、团队停止/派发；删模型后 state.json 不再有该命名空间。

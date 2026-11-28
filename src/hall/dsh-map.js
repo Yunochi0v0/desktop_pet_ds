@@ -300,13 +300,16 @@
 
   async function commit() {
     await new Promise((r) => setTimeout(r, 120));
+    const editor = document.querySelector('[data-composer-input="true"]');
+    if (!editor) return false;
+    const accepted = () => readBusy() || !String(textOf(editor)).trim();
     const send = document.querySelector('button[aria-label="发送消息"],button[aria-label*="发送"]');
     if (send && !send.disabled) {
       send.click();
-      return true;
+      // 点下去不等于发出去了：DSH 可能因为会话被占用、附件还在上传而忽略提交。
+      // 以前这里无条件 return true，渲染层以为成功、输入框已经清空，消息就没了。
+      return Boolean(await waitFor(accepted, 1600, 100));
     }
-    const editor = document.querySelector('[data-composer-input="true"]');
-    if (!editor) return false;
     for (const type of ['keydown', 'keypress', 'keyup']) {
       editor.dispatchEvent(
         new KeyboardEvent(type, {
@@ -319,7 +322,7 @@
         })
       );
     }
-    return true;
+    return Boolean(await waitFor(accepted, 1600, 100));
   }
 
   // ---------------------------------------------------------------------------

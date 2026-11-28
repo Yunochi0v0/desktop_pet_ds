@@ -64,3 +64,25 @@ contextBridge.exposeInMainWorld('modelAPI', {
     return () => ipcRenderer.removeListener('pet-models:changed', listener);
   },
 });
+
+// -----------------------------------------------------------------------------
+// 拖放安全：窗口不接受「把文件/链接拖进来导航」
+//
+// 主进程已经用 will-navigate 拦导航，这里再挡一层默认拖放行为。否则用户拖一张
+// 图片/HTML 进来，Chromium 可能先把页面导航走，再触发 will-navigate，体验上已经
+// 闪了一下；而且拖放落到输入框时也不该变成「打开文件」。
+// -----------------------------------------------------------------------------
+function blockDropNavigation() {
+  const stop = (event) => {
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+  };
+  ['dragover', 'drop'].forEach((type) => {
+    document.addEventListener(type, stop, true);
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', blockDropNavigation, { once: true });
+} else {
+  blockDropNavigation();
+}
