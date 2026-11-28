@@ -225,9 +225,6 @@ const quickMorePanel = document.getElementById('quick-more-panel');
 const quickMoreBadge = document.getElementById('quick-more-badge');
 const quickPomo = document.getElementById('quick-pomo');
 const quickLetter = document.getElementById('quick-letter');
-const keyInput = document.getElementById('key-input');
-const keySave = document.getElementById('key-save');
-const keyClear = document.getElementById('key-clear');
 const keyStatus = document.getElementById('key-status');
 // 2026-11-17：设置页的「模型」卡片（Key 输入已移到模型中心）
 const modelOpen = document.getElementById('model-open');
@@ -235,9 +232,6 @@ const modelCardArt = document.getElementById('model-card-art');
 const modelCardName = document.getElementById('model-card-name');
 const modelCardMeta = document.getElementById('model-card-meta');
 // P0-4：换台机器（导出 / 导入人格）
-const personaExport = document.getElementById('persona-export');
-const personaImport = document.getElementById('persona-import');
-const personaStatus = document.getElementById('persona-status');
 
 // Phase 3.5 新增，Phase 3.31 由滑轨改成三段式选择器：
 //   三个按钮各自对应一个档位（data-depth 存 low/high/max），
@@ -2049,7 +2043,7 @@ let imeFriendly = false;
 
 function isTextField(el) {
   if (!el) return false;
-  if (el === bubbleInput || el === keyInput) return true;
+  if (el === bubbleInput) return true;
   const tag = String(el.tagName || '').toUpperCase();
   return tag === 'TEXTAREA' || tag === 'INPUT';
 }
@@ -3594,7 +3588,7 @@ function bindEvents() {
 
   // ⑥ 输入法专属：聚焦到文本控件时降窗口层级，让候选词面板浮上来。
   //    ⚠️ focus / blur 不冒泡，所以直接绑到三个输入框上（不要用 focusin 委托）。
-  [bubbleInput, keyInput, todoInput].forEach((field) => {
+  [bubbleInput, todoInput].forEach((field) => {
     if (!field) return;
     field.addEventListener('focus', () => {
       setImeFriendly(true);
@@ -5014,54 +5008,6 @@ function migrateLegacyKey() {
   }
 }
 
-function writeKey(key) {
-  const text = String(key == null ? '' : key).trim();
-  if (!text) return false;
-
-  try {
-    if (api && api.secret && typeof api.secret.set === 'function') {
-      if (api.secret.set(text, `model:${currentModelId}`)) {
-        // 明文那份必须清掉，否则加密形同虚设
-        try {
-          if (hasLocalStorage()) store.removeItem(API_KEY_STORAGE_KEY);
-        } catch (err) {
-          /* 删不掉也只是多留一份旧值，不影响本次保存 */
-        }
-        return true;
-      }
-    }
-  } catch (err) {
-    /* 落到明文兜底 */
-  }
-
-  // 系统没有加密能力（少数 Linux 桌面）→ 退回文件明文，但至少不再是浏览器缓存
-  try {
-    if (!hasLocalStorage()) return false;
-    store.setItem(API_KEY_STORAGE_KEY, text);
-    return store.getItem(API_KEY_STORAGE_KEY) === text;
-  } catch (err) {
-    return false;
-  }
-}
-
-function removeKey() {
-  let cleared = false;
-  try {
-    if (api && api.secret && typeof api.secret.clear === 'function') {
-      cleared = api.secret.clear(`model:${currentModelId}`) === true;
-    }
-  } catch (err) {
-    cleared = false;
-  }
-
-  try {
-    if (hasLocalStorage()) store.removeItem(API_KEY_STORAGE_KEY);
-  } catch (err) {
-    /* 忽略 */
-  }
-  return cleared;
-}
-
 // -----------------------------------------------------------------------------
 // P0-1：离线人格兜底
 // -----------------------------------------------------------------------------
@@ -5307,7 +5253,7 @@ function writeDepth(depth) {
   try {
     if (!hasLocalStorage()) return false;
     store.setItem(DEPTH_STORAGE_KEY, value);
-    // 和 writeKey 一样：写进去再读回来，别「以为记住了」
+    // 写进去再读回来，别「以为记住了」
     return store.getItem(DEPTH_STORAGE_KEY) === value;
   } catch (err) {
     return false;
@@ -7430,170 +7376,6 @@ const PERSONA_EXPORT_KEYS = [
   CLIP_ROAST_STORAGE_KEY
 ];
 
-const PERSONA_PACK_KIND = 'prompt-pet-persona';
-const PERSONA_PACK_VERSION = 1;
-
-function setPersonaStatus(text, kind) {
-  if (!personaStatus) return;
-  personaStatus.textContent = String(text || '');
-  if (kind) personaStatus.dataset.kind = kind;
-  else delete personaStatus.dataset.kind;
-}
-
-/** 拼一份人格存档（JSON 字符串） */
-function buildPersonaPack() {
-  let snapshot = {};
-  try {
-    snapshot = store && typeof store.snapshot === 'function' ? store.snapshot() : {};
-  } catch (err) {
-    snapshot = {};
-  }
-
-  const data = {};
-  for (const key of PERSONA_EXPORT_KEYS) {
-    const value = snapshot[key];
-    if (typeof value === 'string') data[key] = value;
-  }
-
-  return JSON.stringify(
-    {
-      kind: PERSONA_PACK_KIND,
-      version: PERSONA_PACK_VERSION,
-      exportedAt: Date.now(),
-      app: 'Desktop Pet',
-      data
-    },
-    null,
-    2
-  );
-}
-
-async function onExportPersona() {
-  if (!api || typeof api.exportPersona !== 'function') {
-    setPersonaStatus('这个环境不支持导出（只在桌面版里可用）。', 'error');
-    return;
-  }
-
-  // 导出前先落盘：用户可能刚好在上一秒改过好感/心情
-  try {
-    if (store && typeof store.flush === 'function') store.flush();
-  } catch (err) {
-    /* 忽略 */
-  }
-
-  if (personaExport) personaExport.disabled = true;
-  setPersonaStatus('正在准备存档…', 'empty');
-
-  try {
-    const result = await api.exportPersona(buildPersonaPack());
-    if (!result || result.ok !== true) {
-      setPersonaStatus(
-        result && result.canceled ? '已取消。' : `导出失败：${(result && result.error) || '未知原因'}`,
-        result && result.canceled ? 'empty' : 'error'
-      );
-      return;
-    }
-    setPersonaStatus('已导出到：' + result.path, 'ok');
-  } catch (err) {
-    setPersonaStatus(`导出失败：${err && err.message ? err.message : err}`, 'error');
-  } finally {
-    if (personaExport) personaExport.disabled = false;
-  }
-}
-
-/** 校验外部文件：宁可拒绝，也不要把一份乱七八糟的数据灌进存档 */
-function parsePersonaPack(text) {
-  let pack;
-  try {
-    pack = JSON.parse(String(text || ''));
-  } catch (err) {
-    return { ok: false, error: '文件不是合法的 JSON' };
-  }
-  if (!pack || typeof pack !== 'object') return { ok: false, error: '文件内容为空' };
-
-  // 允许两种形状：带 kind 的正式存档，或者只有 data 的裸对象
-  const data = pack.data && typeof pack.data === 'object' ? pack.data : null;
-  if (!data) return { ok: false, error: '存档里没有 data 字段' };
-  if (pack.kind && pack.kind !== PERSONA_PACK_KIND) {
-    return { ok: false, error: '这不是 Desktop Pet 的人格存档' };
-  }
-
-  const clean = {};
-  let count = 0;
-  for (const key of PERSONA_EXPORT_KEYS) {
-    const value = data[key];
-    if (typeof value !== 'string') continue;
-    clean[key] = value;
-    count += 1;
-  }
-  if (!count) return { ok: false, error: '存档里没有任何可用的记忆' };
-  return { ok: true, data: clean, count };
-}
-
-async function onImportPersona() {
-  if (!api || typeof api.importPersona !== 'function') {
-    setPersonaStatus('这个环境不支持导入（只在桌面版里可用）。', 'error');
-    return;
-  }
-
-  if (personaImport) personaImport.disabled = true;
-  setPersonaStatus('正在读取存档…', 'empty');
-
-  try {
-    const picked = await api.importPersona();
-    if (!picked || picked.ok !== true) {
-      setPersonaStatus(
-        picked && picked.canceled ? '已取消。' : `读取失败：${(picked && picked.error) || '未知原因'}`,
-        picked && picked.canceled ? 'empty' : 'error'
-      );
-      return;
-    }
-
-    const parsed = parsePersonaPack(picked.text);
-    if (!parsed.ok) {
-      setPersonaStatus(`不导入：${parsed.error}`, 'error');
-      return;
-    }
-
-    // 覆盖记忆是有破坏性的，必须让人亲手确认一次
-    if (typeof window.confirm === 'function') {
-      const yes = window.confirm(
-        `导入会用存档覆盖当前的聊天记录、好感与画像（共 ${parsed.count} 项）。\n确定继续吗？`
-      );
-      if (!yes) {
-        setPersonaStatus('已取消。', 'empty');
-        return;
-      }
-    }
-
-    if (!store || typeof store.replaceAll !== 'function') {
-      setPersonaStatus('当前存储不支持导入。', 'error');
-      return;
-    }
-    const ok = store.replaceAll(parsed.data, false);
-    if (!ok) {
-      setPersonaStatus('写入失败：存储不可用。', 'error');
-      return;
-    }
-    if (typeof store.flush === 'function') store.flush();
-
-    setPersonaStatus(`已导入 ${parsed.count} 项，马上刷新…`, 'ok');
-    // 整页重载最稳：需要重新读历史 / 好感 / 情绪 / 画像，
-    // 逐项热更新等于把 init 的 7.5 节再写一遍，还会有漏项。
-    setTimeout(() => {
-      try {
-        window.location.reload();
-      } catch (err) {
-        /* 忽略 */
-      }
-    }, 600);
-  } catch (err) {
-    setPersonaStatus(`导入失败：${err && err.message ? err.message : err}`, 'error');
-  } finally {
-    if (personaImport) personaImport.disabled = false;
-  }
-}
-
 /**
  * 发送按钮：没内容时禁用；正在请求时变成「停止」并保持可点。
  * 以前发送中就整颗灰掉，用户没有任何办法中断一个 180 秒的请求。
@@ -7648,7 +7430,6 @@ function focusPanel() {
     return;
   }
   if (state.panel === 'settings') {
-    if (keyInput) keyInput.focus();
   } else if (state.panel === 'game') {
     // 牌桌没有输入框：把焦点从聊天框上摘掉（顺便收输入法），
     // 再落到第一张手牌上 —— 键盘用户按回车就能出拳，手感比 Tab 三次好得多。
@@ -7916,40 +7697,6 @@ function onClearMemory() {
   appendMessage('notice', '记忆清空了，重新认识一下？');
   relayoutBubble();
   setTag('聊天记忆已清空', 'ok');
-}
-
-function onSaveKey() {
-  if (!keyInput) return;
-  const value = String(keyInput.value || '').trim();
-
-  if (!value) {
-    showKeyStatus('输入框还是空的，先把 key 粘进来再点保存～', 'warn');
-    return;
-  }
-
-  // 只是「像不像」，不做严格校验：key 的格式以后可能变，误报比漏报更烦人
-  if (!/^sk-[A-Za-z0-9_-]{8,}$/.test(value)) {
-    showKeyStatus('这串看起来不太像 key（一般以 sk- 开头），再确认一下？', 'warn');
-    return;
-  }
-
-  if (!writeKey(value)) {
-    showKeyStatus('存不进去=（ 这台机器的 localStorage 好像不可用。', 'error');
-    return;
-  }
-
-  keyInput.value = '';
-  refreshKeyStatus();
-  setPanel('chat');
-  setTag('钥匙存好了。现在可以聊了。', 'ok');
-}
-
-function onClearKey() {
-  const had = Boolean(state.hasModelKey);
-  removeKey();
-  if (keyInput) keyInput.value = '';
-  refreshKeyStatus();
-  showKeyStatus(had ? '钥匙已移除，聊天会提示先填。' : '本来就没存钥匙。', 'warn');
 }
 
 // -----------------------------------------------------------------------------
@@ -10621,14 +10368,6 @@ function bindPhase3Events() {
     });
   }
 
-  if (keySave) {
-    keySave.addEventListener('click', () => onSaveKey());
-  }
-
-  if (keyClear) {
-    keyClear.addEventListener('click', () => onClearKey());
-  }
-
   // 2026-11-17：模型中心（独立窗口），设置页只留一个入口
   if (modelOpen) {
     modelOpen.addEventListener('click', async () => {
@@ -10647,14 +10386,6 @@ function bindPhase3Events() {
       const res = await api.models.openCenter();
       if (res && res.ok === false) setTag('模型窗口打不开：' + (res.error || '未知原因'), 'error');
     });
-  }
-
-  // P0-4：导出 / 导入人格（换台机器时用）
-  if (personaExport) {
-    personaExport.addEventListener('click', () => onExportPersona());
-  }
-  if (personaImport) {
-    personaImport.addEventListener('click', () => onImportPersona());
   }
 
   // Phase 3.12：清空聊天记忆（只清 chat_history，不动 favor）
@@ -10743,15 +10474,6 @@ function bindPhase3Events() {
       if (event.metaKey || event.ctrlKey) {
         event.preventDefault();
         onSend();
-      }
-    });
-  }
-
-  if (keyInput) {
-    keyInput.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        onSaveKey();
       }
     });
   }
