@@ -173,8 +173,28 @@ async function deleteModel() {
 
 function renderList() {
   els.modelList.textContent = '';
+
+  // 新建模型时左栏没有「正在编辑的条目」，列表会一直高亮当前模型，
+  // 看起来像在改它。这里先放一张空白草稿卡，明确「这一张还没创建」。
+  if (!state.editingId) {
+    const draft = el('li', {
+      class: 'model-item is-draft',
+      role: 'option',
+      'aria-selected': 'true',
+    }, [
+      el('div', { class: 'model-thumb model-thumb-draft', text: '+' }),
+      el('div', { class: 'model-text' }, [
+        el('div', { class: 'model-name', text: '新模型' }),
+        el('div', { class: 'model-meta', text: '正在编辑 · 尚未创建' }),
+      ]),
+      el('span', { class: 'model-badge is-draft', text: '编辑中' }),
+    ]);
+    els.modelList.appendChild(draft);
+  }
+
   for (const model of state.models) {
-    const isActive = model.id === state.activeId;
+    const isEditing = model.id === state.editingId;
+    const isCurrent = model.id === state.activeId;
     const thumbSrc = (model.artResolved && model.artResolved.high && model.artResolved.high.pot) || '';
 
     const thumb = el('div', { class: 'model-thumb' }, [
@@ -188,7 +208,7 @@ function renderList() {
     });
 
     const badges = el('div', { class: 'model-badges' }, [
-      isActive
+      isCurrent
         ? el('span', { class: 'model-badge is-ok', text: '当前' })
         : el('button', {
             class: 'btn btn-ghost btn-sm',
@@ -205,9 +225,9 @@ function renderList() {
     ]);
 
     const item = el('li', {
-      class: `model-item${isActive ? ' is-active' : ''}`,
+      class: `model-item${isEditing ? ' is-active' : ''}`,
       role: 'option',
-      'aria-selected': isActive ? 'true' : 'false',
+      'aria-selected': isEditing ? 'true' : 'false',
       on: {
         click: () => selectModel(model.id),
       },
@@ -306,6 +326,7 @@ function clearForm() {
   els.baseUrl.value = '';
   els.key.value = '';
   els.key.placeholder = 'sk-...';
+  els.keyHint.textContent = 'Key 只存在本机加密文件里，不会写进 models.json。';
   els.maxTokens.value = '1600';
   els.temperature.value = '';
   els.balanceUrl.value = '';
@@ -323,6 +344,7 @@ function clearForm() {
   setStatus(els.testStatus, '');
   renderArt();
   updateManage();
+  renderList();
 }
 
 function selectModel(id, options) {
@@ -340,6 +362,7 @@ function selectModel(id, options) {
   if (!options || !options.keepMode) setStatus(els.formStatus, '');
   renderArt();
   updateManage();
+  renderList();
 }
 
 function applyProviderPreset(providerId) {
