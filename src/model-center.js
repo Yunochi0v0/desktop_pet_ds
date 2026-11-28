@@ -244,15 +244,10 @@ function renderList() {
           const next = rows[at + (ev.key === 'ArrowDown' ? 1 : -1)];
           if (next) {
             const nextId = next.dataset.modelId || '';
-            next.focus();
+            // selectModel 会重绘列表，旧节点已不在 DOM 里；记下来，等新节点建好再聚焦。
+            state.pendingFocusId = nextId;
             selectModel(nextId);
-            // selectModel 会重绘列表，旧节点已不在 DOM 里；把焦点还给新节点。
-            if (nextId) {
-              requestAnimationFrame(() => {
-                const again = els.modelList.querySelector(`[data-model-id="${nextId}"]`);
-                if (again) again.focus();
-              });
-            }
+            if (!nextId) state.pendingFocusId = '';
           }
         },
       },
@@ -264,6 +259,13 @@ function renderList() {
 
     item.dataset.modelId = model.id;
     els.modelList.appendChild(item);
+  }
+
+  if (state.pendingFocusId) {
+    const focusId = state.pendingFocusId;
+    state.pendingFocusId = '';
+    const again = els.modelList.querySelector(`[data-model-id="${focusId}"]`);
+    if (again) again.focus();
   }
 
   els.activeName.textContent = (modelById(state.activeId) || {}).name || '—';

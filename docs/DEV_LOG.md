@@ -4919,3 +4919,9 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 工作台登录页左上角仍写 `PROMPT PET`，与实际应用名不一致；改成 `DESKTOP PET`。DSH 被占用时的「⌘Q / 托盘退出」改为平台无关的「菜单或托盘退出，或关掉运行它的终端」。
 - 实测：DeepSeek 真实 Key「测试连接」成功 0.5s；新建模型草稿卡正常；未保存修改切模型会拦截；隐藏暂停的 body class 可正确切换；停止按钮在发送中显示「停止」。
 - `npm test` 396/0；`node --check` hall main / hall renderer / main 通过；`git diff --check` 干净。
+
+## 2026-11-28 · 实机检查（二）：模型列表键盘焦点
+
+- 实机按 ↑/↓ 能切换模型，但 `selectModel()` 重绘列表后旧节点被移除，`requestAnimationFrame` 里再聚焦时焦点已经落回 body。
+- 改成 `state.pendingFocusId`：按键时记下目标 id，`renderList()` 建完新节点后统一聚焦，再清空标记。
+- 实测：DeepSeek 上按 ↓ 后 `document.activeElement` 是 Kimi 的 `li[data-model-id="kimi"]`，表单同步切到 Kimi；`npm test` 396/0。
