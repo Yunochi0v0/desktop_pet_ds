@@ -3577,9 +3577,13 @@ ipcMain.handle('pet-persona:import-model', async (event, modelId) => {
     for (const [key, value] of Object.entries(incoming)) {
       data[`model:${id}:${key}`] = value;
     }
-    const removed = (Array.isArray(current.removed) ? current.removed : []).filter(
-      (key) => !Object.prototype.hasOwnProperty.call(incoming, String(key || '').replace(/^model:[^:]+:/, ''))
-    );
+    // 只清掉「这个模型」自己的墓碑；别的模型删过同名键，不能误伤这次导入。
+    const prefix = `model:${id}:`;
+    const removed = (Array.isArray(current.removed) ? current.removed : []).filter((key) => {
+      const text = String(key || '');
+      if (!text.startsWith(prefix)) return true;
+      return !Object.prototype.hasOwnProperty.call(incoming, text.slice(prefix.length));
+    });
 
     writeStateNow({
       version: STATE_FILE_VERSION,
