@@ -4947,3 +4947,10 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 模型中心删除模型新增「连这个模型的聊天、好感和记忆一起删」勾选，默认不勾；不勾时主进程不再广播 `deletedId`，`model:<id>:*` 保留在本机。勾选时仍走原来的 `stateStore.deleteModelData()`。
 - 删除确认框按勾选状态写出不同后果；删完重置勾选。
 - `npm test` 396/0；`node --check` ui-router / model-center / main / preload 通过；HTML 结构检查 322 个 id 无重复、无标签错位。
+
+## 2026-11-28 · 优化 6/8/10：目标 host、记忆说明、hall IPC 来源校验
+
+- 模型中心「测试连接」旁显示 `目标：<host>`；Base URL 是非本机 `http://` 时在高级区显示明文风险提示（不阻断，只提醒）。
+- 记忆卡说明改成「好感由日常对话的语气累积，清聊天和情节记忆不会把它归零；它没有进度条，只作为她说话时的参考」。
+- 工作台 `hall:*` 的敏感写入口统一加 `isHallSender(event)`：保存 API Key、设置 dsh 路径、装插件、打开工作区文件夹、应用/保存人格、保存钩子、改/还原 DSH 配置、退出应用、团队派发/取消/停止全部。不可信来源返回「不可信的调用来源」。
+- `npm test` 396/0；`node --check` hall main / model-center 通过；`git diff --check` 干净。

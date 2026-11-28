@@ -2398,6 +2398,16 @@ function toggle() {
 // -----------------------------------------------------------------------------
 // IPC
 // -----------------------------------------------------------------------------
+function isHallSender(event) {
+  return Boolean(
+    hallWindow && !hallWindow.isDestroyed() && event && event.sender === hallWindow.webContents
+  );
+}
+
+function rejectUntrusted() {
+  return { ok: false, message: '不可信的调用来源' };
+}
+
 function registerIpc() {
   if (ipcReady) return;
   ipcReady = true;
@@ -2657,6 +2667,7 @@ function registerIpc() {
   }
 
   ipcMain.handle('hall:team-run', async (event, payload) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     if (!hallWindow || hallWindow.isDestroyed() || event.sender !== hallWindow.webContents) {
       return { ok: false, message: '窗口已关闭' };
     }
@@ -2708,14 +2719,18 @@ function registerIpc() {
     return { ok: true, run: runner.state() };
   });
 
-  ipcMain.handle('hall:team-cancel', async () => {
+  ipcMain.handle('hall:team-cancel', async (event) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     const r = teamRunnerInstance().cancel('已取消');
     // 停主会话不会连带停队友：子 Agent 各自是独立的 activation，
     // 得单独从 Remote 面打断。这里两件事一起做，用户点一次就够。
     const stopped = await stopEverything();
     return { ...r, ...stopped };
   });
-  ipcMain.handle('hall:stop-all', () => stopEverything());
+  ipcMain.handle('hall:stop-all', (event) => {
+    if (!isHallSender(event)) return rejectUntrusted();
+    return stopEverything();
+  });
   ipcMain.handle('hall:team-run-state', () => {
     const st = teamRunnerInstance().state();
     return { ok: true, run: st };
@@ -2754,7 +2769,8 @@ function registerIpc() {
     runs: hookRunList(),
   }));
 
-  ipcMain.handle('hall:hooks-save', (_event, payload) => {
+  ipcMain.handle('hall:hooks-save', (event, payload) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     try {
       config.hooks = hooks.normalize(payload && payload.hooks);
       saveConfig();
@@ -2875,7 +2891,8 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle('hall:save-api-key', (_event, key) => {
+  ipcMain.handle('hall:save-api-key', (event, key) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     try {
       const result = credentials.writeApiKey(credentialsPath(), key);
       // 用户主动填了 Key：解除「已退出」状态，允许重新拉起服务
@@ -2970,7 +2987,8 @@ function registerIpc() {
   });
 
   // 工作台里的退出入口：Windows 没有 Mac 托盘，用户找不到应用级退出。
-  ipcMain.handle('hall:quit-app', () => {
+  ipcMain.handle('hall:quit-app', (event) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     setTimeout(() => {
       try {
         appRef.quit();
@@ -3159,7 +3177,8 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('hall:set-dsh-bin', (_event, raw) => {
+  ipcMain.handle('hall:set-dsh-bin', (event, raw) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     const value = String(raw || '').trim();
 
     if (value) {
@@ -3560,7 +3579,8 @@ function registerIpc() {
 
   ipcMain.handle('hall:plugins', () => readDshPluginState());
 
-  ipcMain.handle('hall:plugin-install', (_event, name) => {
+  ipcMain.handle('hall:plugin-install', (event, name) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     const n = String(name || '').trim();
     if (!validPackageName(n)) return { ok: false, message: '包名不合法' };
     return runDshPlugin(['add', n]);
@@ -3581,7 +3601,8 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('hall:dsh-config-set', (_event, patch) => {
+  ipcMain.handle('hall:dsh-config-set', (event, patch) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     try {
       const list = readDshPatchList();
       const key = String((patch && patch.key) || '');
@@ -3628,7 +3649,8 @@ function registerIpc() {
 
   // 手动同步：清掉 TTL 与日志缓存，重新读 DSH 的注册表（归档状态也跟着刷新）
   // 回滚：把 cordis.patch.yml.bak 还原（写错时的逃生门）
-  ipcMain.handle('hall:dsh-config-restore', () => {
+  ipcMain.handle('hall:dsh-config-restore', (event) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     try {
       const file = dshPatchPath();
       if (!fs.existsSync(file + '.bak')) return { ok: false, message: '没有备份可还原' };
@@ -3780,7 +3802,8 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('hall:persona-apply', async (_event, payload) => {
+  ipcMain.handle('hall:persona-apply', async (event, payload) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     try {
       const { level, scope } = payload || {};
       const wsDir = resolveWorkspaceDir();
@@ -3834,7 +3857,8 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('hall:persona-save', (_event, payload) => {
+  ipcMain.handle('hall:persona-save', (event, payload) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     try {
       const text = String((payload && payload.text) || '').trim();
       if (!text) return { ok: false, message: '人格正文不能为空' };
@@ -4231,7 +4255,8 @@ function registerIpc() {
       });
   }
 
-  ipcMain.handle('hall:open-workspace-folder', (_event, payload) => {
+  ipcMain.handle('hall:open-workspace-folder', (event, payload) => {
+    if (!isHallSender(event)) return rejectUntrusted();
     try {
       const target = payload && typeof payload.path === 'string' ? payload.path.trim() : resolveWorkspaceDir();
       if (!target || !fs.existsSync(target)) return { ok: false, message: '这个文件夹已经不在了' };
