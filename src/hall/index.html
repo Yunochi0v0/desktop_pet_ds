@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: petart:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*; font-src 'self' data:;" />
 <title>Desktop Pet // Workbench</title>
 <link rel="stylesheet" href="style.css" />
 <link rel="stylesheet" href="terminal.css" />
@@ -91,9 +92,9 @@
       </div>
 
       <footer class="login-foot-note">
-        <span>LOCAL FIRST · 数据不出本机</span>
+        <span>LOCAL FIRST · 会话记录存在本机</span>
         <span id="term-login-time" hidden></span>
-        <span>v1.0</span>
+        <span id="login-version">v0.3.3</span>
       </footer>
     </div>
   </section>
@@ -353,6 +354,10 @@
         <div class="t76-inline account-row" id="account-row">
           <span class="account-state" id="account-state">账号未连接</span>
           <button class="link-btn danger" id="btn-sign-out" hidden>退出登录</button>
+        </div>
+        <div class="t76-inline">
+          <button class="link-btn" id="btn-quit-app">退出 Desktop Pet</button>
+          <span class="t76-note-inline">关掉整个应用，不只是工作台</span>
         </div>
         <p class="setting-note" id="account-note" hidden>退出会断开与 DSH 的连接并回到登录界面；已保存的 API Key 不受影响。</p>
         <div class="settings-actions">

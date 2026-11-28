@@ -73,6 +73,10 @@ const DSH_PROBE = path.join(__dirname, 'dsh-probe.js');
 const DSH_MAP_FILE = path.join(__dirname, 'dsh-map.js');
 const DSH_MAP_SRC = fs.readFileSync(DSH_MAP_FILE, 'utf8');
 
+// 插件安装/卸载的 pnpm 子进程。退出时要显式收掉，否则它会占着 profile 锁，
+// 用户下次打开工作台看到「插件市场转圈」却找不到原因。
+let pluginChild = null;
+
 // 窗口最小尺寸：720 是 13 寸屏左右分屏的常见宽度，
 // 再往下 DSH 的对话区就不够用了。
 const MIN_HALL_WIDTH = 720;
@@ -2771,6 +2775,7 @@ function registerIpc() {
     unreadNotices: notices.unreadCount(noticesData),
     // 工作台依赖的后端名字与下载页：渲染层不硬编码，比赛版换掉 backend-meta.js 即可
     backend: { name: BACKEND.name, fullName: BACKEND.fullName, downloadUrl: BACKEND.downloadUrl },
+    version: appRef.getVersion(),
   }));
 
   /** 打开后端的官网下载页；失败时退回剪贴板，避免按钮静默失效 */
@@ -2939,6 +2944,18 @@ function registerIpc() {
     } catch (err) {
       return { ok: false, message: err && err.message ? err.message : '删除失败' };
     }
+  });
+
+  // 工作台里的退出入口：Windows 没有 Mac 托盘，用户找不到应用级退出。
+  ipcMain.handle('hall:quit-app', () => {
+    setTimeout(() => {
+      try {
+        appRef.quit();
+      } catch {
+        /* 已经退出 */
+      }
+    }, 60);
+    return { ok: true };
   });
 
   // 退出 DeepSeek 账号：删 grant、停服务、销毁视图，回到登录界面。
@@ -3474,12 +3491,14 @@ function registerIpc() {
         return;
       }
       pluginJob = child;
+      pluginChild = child;
       let out = '';
       let settled = false;
       const finish = (res) => {
         if (settled) return;
         settled = true;
         pluginJob = null;
+        if (pluginChild === child) pluginChild = null;
         resolve(res);
       };
       const timer = setTimeout(() => {
@@ -4847,6 +4866,14 @@ function forceKillDshTree() {
 function dispose() {
   // 先放行 close：dispose 之后窗口的销毁不该再被「回桌宠」拦住
   appQuitting = true;
+  if (pluginChild) {
+    try {
+      pluginChild.kill('SIGKILL');
+    } catch {
+      /* 已经退了 */
+    }
+    pluginChild = null;
+  }
   for (const child of activeHooks) {
     try {
       child.kill('SIGKILL');

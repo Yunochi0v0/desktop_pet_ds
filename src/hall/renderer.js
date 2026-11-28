@@ -441,7 +441,7 @@ function applyDshStatus(payload) {
     phTitle.textContent = '先把 DSH 关掉';
     phDesc.textContent = message
       || 'DeepSeek Harness 正在运行，它和工作台共用同一份配置。'
-        + '请先完全退出 DSH（⌘Q / 托盘退出），再回来点下面的按钮。';
+        + '请先完全退出 DSH（菜单或托盘退出），再回来点下面的按钮。';
     phBtn.textContent = '我已关闭，重试';
     phBtn.dataset.mode = 'recheck';
     phBtn.hidden = false;
@@ -487,6 +487,8 @@ if (window.hallAPI) {
     currentUrl = c.dshUrl || '';
     if (typeof c.autoStart === 'boolean') autoStart = c.autoStart;
     if (c.backend && c.backend.name) backendMeta = c.backend;
+    const versionEl = $('login-version');
+    if (versionEl && c.version) versionEl.textContent = 'v' + c.version;
     // 冷启动先留黑屏给开机动画：DSH 很快就 ready 的话，不要在登录页闪一下。
     setTimeout(() => {
       if (bootPlayed) return;
@@ -864,6 +866,21 @@ if (btnSignOut) {
     setOnboardEyebrow('连接已断开');
     onboardMsg.className = 'onboard-msg ok';
     onboardMsg.textContent = '已退出 DeepSeek 账号，DSH 连接已断开。';
+  });
+}
+
+// 应用级退出：Windows 没有 Mac 的托盘，设置里必须有一个能关掉整个应用的入口。
+const btnQuitApp = $('btn-quit-app');
+if (btnQuitApp) {
+  btnQuitApp.addEventListener('click', () => {
+    if (!window.hallAPI || !window.hallAPI.quitApp) return;
+    if (!window.confirm('退出 Desktop Pet？桌宠和工作台都会关闭。')) return;
+    btnQuitApp.disabled = true;
+    btnQuitApp.textContent = '正在退出…';
+    window.hallAPI.quitApp().catch(() => {
+      btnQuitApp.disabled = false;
+      btnQuitApp.textContent = '退出 Desktop Pet';
+    });
   });
 }
 
@@ -5140,7 +5157,9 @@ localizeShortcuts(document.body);
   }
 
   function ensureSessionHead(title, wsId) {
-    let head = sessionHeadEls.get(title);
+    // 用工作区 id 做 key，标题只用于显示：两个同名工作区不能用同一个标题节点。
+    const key = wsId || title;
+    let head = sessionHeadEls.get(key);
     if (!head) {
       head = document.createElement('div');
       head.className = 'wb-ws';
@@ -5165,7 +5184,7 @@ localizeShortcuts(document.body);
         setTimeout(() => loadSessionIndex(true), 900);
       });
       head.appendChild(add);
-      sessionHeadEls.set(title, head);
+      sessionHeadEls.set(key, head);
     }
     head._title = title;
     head._wsId = wsId || '';
@@ -5247,14 +5266,17 @@ localizeShortcuts(document.body);
     }
 
     // 同一个工作区必须连着排，否则「默认工作区」会在列表里出现好几次。
+    // 分组键用 id：同名工作区不能合并成一组。
+    const wsKeyOf = (x) => x.workspaceId || x.workspace;
     const order = [];
     for (const item of list) {
-      if (item.workspace && !order.includes(item.workspace)) order.push(item.workspace);
+      const ws = wsKeyOf(item);
+      if (ws && !order.includes(ws)) order.push(ws);
     }
-    const activeWs = (list.find((x) => x.active) || {}).workspace;
+    const activeWs = wsKeyOf(list.find((x) => x.active) || {});
     if (activeWs) order.sort((a, b) => (a === activeWs ? -1 : b === activeWs ? 1 : 0));
     list.sort((a, b) => {
-      const d = order.indexOf(a.workspace) - order.indexOf(b.workspace);
+      const d = order.indexOf(wsKeyOf(a)) - order.indexOf(wsKeyOf(b));
       return d !== 0 ? d : (b.at || 0) - (a.at || 0);
     });
 
@@ -5263,8 +5285,9 @@ localizeShortcuts(document.body);
     const desired = [];
     let lastWs = null;
     for (const item of list) {
-      if (item.workspace && item.workspace !== lastWs) {
-        lastWs = item.workspace;
+      const ws = wsKeyOf(item);
+      if (item.workspace && ws !== lastWs) {
+        lastWs = ws;
         desired.push(ensureSessionHead(item.workspace, item.workspaceId));
       }
       desired.push(ensureSessionRow(item));
@@ -5290,8 +5313,9 @@ localizeShortcuts(document.body);
     for (const id of Array.from(sessionRowEls.keys())) {
       if (!list.some((x) => x.id === id)) sessionRowEls.delete(id);
     }
+    const liveHeadKeys = new Set(list.map((x) => x.workspaceId || x.workspace));
     for (const ws of Array.from(sessionHeadEls.keys())) {
-      if (!list.some((x) => x.workspace === ws)) sessionHeadEls.delete(ws);
+      if (!liveHeadKeys.has(ws)) sessionHeadEls.delete(ws);
     }
   }
 

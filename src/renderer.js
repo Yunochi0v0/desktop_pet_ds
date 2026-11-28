@@ -2944,6 +2944,9 @@ function renderAutostartState() {
   if (!info.supported && info.reason === 'dev') {
     text = '开发态不写登录项；打包成 .app（安装版）之后这里才能设置。';
     kindValue = 'warn';
+  } else if (!info.supported && info.reason === 'portable') {
+    text = '便携版每次从临时目录启动，不能开机自启；需要的话请用安装版。';
+    kindValue = 'warn';
   } else if (!info.supported) {
     text = '这台机器上读不到登录项，暂时只能手动打开。';
     kindValue = 'warn';
@@ -5001,7 +5004,6 @@ function noteMemoryProgress() {
  * 迁移走一次「写入主进程加密存储 + 删掉 localStorage」，之后渲染层不再读 Key 明文。
  */
 function migrateLegacyKey() {
-  if (currentModelId !== 'ds') return;
   try {
     if (!hasLocalStorage()) return;
     const value = store.getItem(API_KEY_STORAGE_KEY);
@@ -8088,7 +8090,9 @@ function saveDailyDay() {
 /** 记一笔当天的事。field 只能是 chats / gameWins / gameLosses / gameDraws / todosDone */
 function bumpDaily(field, amount) {
   if (!Daily) return;
-  if (!dailyDay) loadDailyDay();
+  // 定时器可能因为系统睡眠/时钟跳变没赶上；写入前再确认一次日期，
+  // 否则 0 点后的第一句聊天会记到昨天。
+  if (!dailyDay || Daily.dayKey(Date.now()) !== dailyDay.date) loadDailyDay();
   if (!dailyDay) return;
   Daily.bump(dailyDay, field, Date.now(), amount);
   Daily.markFavor(dailyDay, state.favor);
@@ -8099,7 +8103,9 @@ function bumpDaily(field, amount) {
 
 /** 好感变了就同步一次终点值（起点由 markFavor 自己保证只写第一次） */
 function syncDailyFavor() {
-  if (!Daily || !dailyDay) return;
+  if (!Daily) return;
+  if (!dailyDay || Daily.dayKey(Date.now()) !== dailyDay.date) loadDailyDay();
+  if (!dailyDay) return;
   Daily.markFavor(dailyDay, state.favor);
   saveDailyDay();
 }

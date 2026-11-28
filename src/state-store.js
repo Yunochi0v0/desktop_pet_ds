@@ -121,9 +121,15 @@ function createStateStore(options) {
   function trim() {
     const keys = Object.keys(state.data);
     if (keys.length <= MAX_KEYS) return;
-    // 超限时丢最早的键（按插入顺序），正常永远走不到这里
+    // 超限时丢最早的键（按插入顺序），正常永远走不到这里。
+    // 丢掉的键必须写墓碑：否则下一次 getItem 会从 localStorage 把它读回来，
+    // trim 等于没做，还会把内存撑回上限。
     const drop = keys.slice(0, keys.length - MAX_KEYS);
-    for (const key of drop) delete state.data[key];
+    for (const key of drop) {
+      delete state.data[key];
+      if (state.removed.indexOf(key) === -1) state.removed.push(key);
+      mirrorToNative(key, null);
+    }
   }
 
   function payload() {

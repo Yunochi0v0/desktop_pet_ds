@@ -4861,3 +4861,31 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `node --check`：main / preload / renderer / state-store / model-store / model-center / hall main / hall renderer / dsh-map / ui-router 全部通过。
 - `git diff --check`：无空白错误。
 - 本会话起不了 Electron，以下必须 `npm start` 手点：拖 HTML 到桌宠/模型中心不应导航；改 Base URL 后测试连接应要求手填 Key；失焦后回答应继续；停止后立刻重发不应双请求；工作台无会话空态、连接失败按钮、团队停止/派发；删模型后 state.json 不再有该命名空间。
+
+## 2026-11-28 · P2 第一批：跨午夜 / 旧 Key / 状态 tombstone / 退出入口 / 崩溃恢复
+
+**问题**
+- 跨午夜时 `bumpDaily` 只累加，定时器被系统睡眠错过就会把 0 点后的第一句记到昨天。
+- 旧明文 Key 迁移写了 `currentModelId !== 'ds'` 就 return，停在 Kimi/GLM 的用户永远迁不走。
+- state-store 超限 trim 掉键后不写墓碑，下一次 `getItem` 会从 localStorage 把它读回来。
+- 工作台文案写「数据不出本机」但聊天会发往模型供应商；版本号硬编码 `v1.0`；设置里没有应用级退出。
+- 桌宠渲染进程崩溃后窗口还在但页面空白，用户只能强退。
+- Windows 便携版把 `%TEMP%` 解包目录写进登录项；插件安装的 pnpm 子进程在退出时没人收。
+- 同名工作区用标题做 key，会共用标题节点、`+` 可能建错工作区。
+
+**改了什么**
+- 每日累计：`bumpDaily` / `syncDailyFavor` 写入前检查 `Daily.dayKey(Date.now())`，跨天先 `loadDailyDay()`。
+- 旧 Key：`migrateLegacyKey()` 去掉「只在 DS 下执行」的保护；旧键只属于 DS，停在任何模型都应迁。
+- state-store：`trim()` 丢弃键时写 `removed` 墓碑并清 native 镜像。
+- 工作台：登录页脚改「会话记录存在本机」，版本从 `hall:get-config` 注入；设置 01 新增「退出 Desktop Pet」二次确认；连接失败文案不再硬编码 ⌘Q。
+- 桌宠：`render-process-gone` 限 3 次、1 秒后重载；`before-quit` 后不再重载。
+- 便携版：`isPortableBuild()` 让自启返回 `reason:'portable'` 并给出文案；插件子进程提到模块级 `pluginChild`，`dispose()` 里 SIGKILL。
+- 同名工作区：`ensureSessionHead` 用 `workspaceId || title` 做 key，分组/排序/清理同步改。
+- 模型中心：列表 `li role=option` 加 `tabindex=0`，支持 ↑/↓ 移动焦点、Enter/Space 选择。
+- 工作台加 CSP：只允许本地脚本/样式、`petart:` 图片、本机 127.0.0.1 连接。
+
+**怎么验的**
+- `npm test`：396/0（新增 trim 墓碑测试）。
+- `node --check`：renderer / state-store / model-center / hall main / hall renderer / hall preload / main 全部通过。
+- `git diff --check`：无空白错误。
+- 本会话起不了 Electron；待手点：停在 Kimi 时旧 Key 是否迁移、新建/切换/↑↓ 模型、设置里退出、同名工作区、CSP 下工作台是否正常加载。

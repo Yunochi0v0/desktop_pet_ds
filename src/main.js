@@ -1535,6 +1535,25 @@ function createWindow() {
   lockLocalWindow(mainWindow);
   mainWindow.loadFile(INDEX_HTML);
 
+  // 渲染进程崩溃时窗口本身还在：透明、置顶、可穿透，但页面已经空白。
+  // 没有托盘/Dock 入口的用户会以为桌宠消失了，只能强退。这里限次自动重载。
+  let petCrashReloads = 0;
+  mainWindow.webContents.on('did-finish-load', () => {
+    petCrashReloads = 0;
+  });
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (app.isQuitting || (details && details.reason === 'clean-exit')) return;
+    if (petCrashReloads >= 3) {
+      console.error('[PromptPet] 渲染进程连续崩溃，停止自动重载：' + (details && details.reason));
+      return;
+    }
+    petCrashReloads += 1;
+    console.warn('[PromptPet] 渲染进程退出（' + (details && details.reason) + '），1 秒后重载');
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.reload();
+    }, 1000);
+  });
+
   // 页面加载失败时，把真实原因打到终端 —— 排错时最有用的一行
   mainWindow.webContents.on(
     'did-fail-load',
@@ -2147,9 +2166,18 @@ ipcMain.handle('pet:get-pet-size', (event) => {
 // 本身注册成登录项，路径指向 node_modules，卸载项目后就是一个坏掉的启动项。
 // 所以这里明确返回 supported:false，界面置灰并说明「装成 .app 之后才能设」。
 // -----------------------------------------------------------------------------
+function isPortableBuild() {
+  // electron-builder portable 每次启动会把 exe 解包到新的 %TEMP% 目录，
+  // 把 process.execPath 注册成登录项，退出后目标就没了。
+  return IS_WIN && Boolean(process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR);
+}
+
 function readAutostartState() {
   if (!app.isPackaged) {
     return { supported: false, enabled: false, reason: 'dev' };
+  }
+  if (isPortableBuild()) {
+    return { supported: false, enabled: false, reason: 'portable' };
   }
   try {
     const s = app.getLoginItemSettings();
@@ -2167,6 +2195,7 @@ ipcMain.handle('pet:autostart-state', (event) => {
 ipcMain.handle('pet:autostart-set', (event, on) => {
   if (!isTrustedSender(event)) return { supported: false, enabled: false, reason: 'untrusted' };
   if (!app.isPackaged) return { supported: false, enabled: false, reason: 'dev' };
+  if (isPortableBuild()) return { supported: false, enabled: false, reason: 'portable' };
   try {
     // openAsHidden：macOS 上让应用登录后先静默，不抢当前窗口焦点。
     // 新系统里这一项可能被忽略，但传了不会报错。

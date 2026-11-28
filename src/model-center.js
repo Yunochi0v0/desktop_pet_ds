@@ -227,9 +227,34 @@ function renderList() {
     const item = el('li', {
       class: `model-item${isEditing ? ' is-active' : ''}`,
       role: 'option',
+      tabindex: '0',
       'aria-selected': isEditing ? 'true' : 'false',
       on: {
         click: () => selectModel(model.id),
+        keydown: (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            selectModel(model.id);
+            return;
+          }
+          if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+          ev.preventDefault();
+          const rows = Array.from(els.modelList.querySelectorAll('.model-item:not(.is-draft)'));
+          const at = rows.indexOf(item);
+          const next = rows[at + (ev.key === 'ArrowDown' ? 1 : -1)];
+          if (next) {
+            const nextId = next.dataset.modelId || '';
+            next.focus();
+            selectModel(nextId);
+            // selectModel 会重绘列表，旧节点已不在 DOM 里；把焦点还给新节点。
+            if (nextId) {
+              requestAnimationFrame(() => {
+                const again = els.modelList.querySelector(`[data-model-id="${nextId}"]`);
+                if (again) again.focus();
+              });
+            }
+          }
+        },
       },
     }, [
       thumb,
@@ -237,6 +262,7 @@ function renderList() {
       badges,
     ]);
 
+    item.dataset.modelId = model.id;
     els.modelList.appendChild(item);
   }
 

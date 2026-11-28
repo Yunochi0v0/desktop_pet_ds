@@ -209,3 +209,19 @@ test('deletePrefix 只清指定模型的命名空间，并留墓碑', () => {
   assert.ok(!Object.prototype.hasOwnProperty.call(last.data, 'model:ds:favor'));
   assert.ok(last.removed.indexOf('model:ds:favor') !== -1, '删掉的键要留墓碑');
 });
+
+test('超限 trim 掉的键会写墓碑，不会从 localStorage 复活', () => {
+  const data = {};
+  for (let i = 0; i < MAX_KEYS + 1; i += 1) data['k' + i] = 'v' + i;
+  const native = makeNative({ k0: 'native-stale' });
+  const store = makeStore({
+    load: () => ({ data, removed: [] }),
+    native,
+    save: () => {}
+  });
+
+  // 触发一次 markDirty → trim，最早的 k0 被丢掉。
+  store.setItem('fresh', '1');
+  assert.strictEqual(store.getItem('k0'), null, 'trim 掉的键不能被 native 读回来');
+  assert.strictEqual(native.dump().k0, undefined, 'native 镜像也要清掉');
+});

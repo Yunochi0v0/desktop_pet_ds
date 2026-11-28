@@ -89,6 +89,11 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return ipcRenderer.invoke('hall:sign-out');
   },
 
+  /** 退出整个 Desktop Pet（工作台 + 桌宠），不是只退出登录 */
+  quitApp() {
+    return ipcRenderer.invoke('hall:quit-app');
+  },
+
   onLoginStatus(listener) {
     const fn = (_event, payload) => listener(payload);
     ipcRenderer.on('hall:login-status', fn);
