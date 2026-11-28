@@ -4889,3 +4889,10 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `node --check`：renderer / state-store / model-center / hall main / hall renderer / hall preload / main 全部通过。
 - `git diff --check`：无空白错误。
 - 本会话起不了 Electron；待手点：停在 Kimi 时旧 Key 是否迁移、新建/切换/↑↓ 模型、设置里退出、同名工作区、CSP 下工作台是否正常加载。
+
+## 2026-11-28 · P2：隐藏时暂停常驻动画与睡眠巡检
+
+- 桌宠窗口被隐藏/最小化后，`document.hidden` 为真：停掉 1 秒一次的睡眠巡检，并给 `body` 加 `is-asleep`，CSS 暂停所有装饰动画。
+- 重新可见时恢复巡检并立刻补一次 `checkSleepDeadline()`，不会因为隐藏期间「该睡没睡」而错乱。
+- 桌宠正常显示在桌面上时 `document.hidden` 为 false，行为不变。
+- `npm test` 396/0；`node --check src/renderer.js` 通过；本会话起不了 Electron，未手点。

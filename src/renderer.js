@@ -5947,6 +5947,23 @@ function stopSleepWatch() {
   state.sleepTimer = 0;
 }
 
+// 窗口被隐藏/最小化时没有看的必要：停掉 1s 巡检和 CSS 动画，
+// 回来再恢复。桌宠窗口本身在桌面上时 document.hidden 是 false，行为不变。
+function syncVisibilityPause() {
+  const hidden = Boolean(document.hidden);
+  document.body.classList.toggle('is-asleep', hidden);
+  if (hidden) stopSleepWatch();
+  else {
+    startSleepWatch();
+    checkSleepDeadline();
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', syncVisibilityPause);
+}
+
+
 // -----------------------------------------------------------------------------
 // Phase 3.18：番茄钟（渲染侧）
 //

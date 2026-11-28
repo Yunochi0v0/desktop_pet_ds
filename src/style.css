@@ -4068,3 +4068,11 @@ body[data-mood="excited"] .pet-core::before {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+
+/* 窗口被隐藏/最小化时停掉所有装饰动画；恢复可见后由 JS 移除类。
+   只暂停 animation，不影响 transition 和布局。 */
+body.is-asleep *,
+body.is-asleep *::before,
+body.is-asleep *::after {
+  animation-play-state: paused !important;
+}
