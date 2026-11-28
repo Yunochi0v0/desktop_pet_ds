@@ -4491,13 +4491,16 @@ localizeShortcuts(document.body);
     });
   });
 
-  async function cmd(name, arg) {
+  async function cmd(name, arg, options) {
+    const quiet = Boolean(options && options.quiet);
     try {
       const res = await window.hallAPI.mapCmd(name, arg);
-      if (res && !res.ok && res.message) console.warn('[工作台] ' + name + ' 失败：' + res.message);
+      if (!quiet && res && !res.ok && res.message) {
+        console.warn('[工作台] ' + name + ' 失败：' + res.message);
+      }
       return res;
     } catch (err) {
-      console.warn('[工作台] 命令失败：' + err.message);
+      if (!quiet) console.warn('[工作台] 命令失败：' + err.message);
       return null;
     }
   }
@@ -4715,7 +4718,8 @@ localizeShortcuts(document.body);
   }
 
   async function refreshModel() {
-    const res = await cmd('modelState');
+    // DSH 还没起来时这里必然失败，属于预期；调用方自己决定要不要提示，别刷控制台。
+    const res = await cmd('modelState', undefined, { quiet: true });
     if (res && res.ok && res.current) {
       paintModel(res.current);
       return true;

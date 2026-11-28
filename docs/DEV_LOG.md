@@ -4925,3 +4925,10 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 实机按 ↑/↓ 能切换模型，但 `selectModel()` 重绘列表后旧节点被移除，`requestAnimationFrame` 里再聚焦时焦点已经落回 body。
 - 改成 `state.pendingFocusId`：按键时记下目标 id，`renderList()` 建完新节点后统一聚焦，再清空标记。
 - 实测：DeepSeek 上按 ↓ 后 `document.activeElement` 是 Kimi 的 `li[data-model-id="kimi"]`，表单同步切到 Kimi；`npm test` 396/0。
+
+## 2026-11-28 · 实机检查（三）：工作台控制台噪声
+
+- 用 CDP 抓 `Log.entryAdded` + `Runtime.exceptionThrown` 重载工作台，发现 DSH 没连上时 `modelState` 每轮都打一条 `[工作台] modelState 失败：DSH 还没连上`，几秒内十几条，把真正的错误淹掉。
+- `refreshModel()` 改为对该预期失败静默（`cmd(..., { quiet: true })`）；`bootModel` 仍按原来的 2 秒重试，最终失败才打一条总结。
+- 重载后三个页面（桌宠 / 模型中心 / 工作台）控制台均无 warning / exception。
+- `npm test` 396/0；`node --check src/hall/renderer.js` 通过。
