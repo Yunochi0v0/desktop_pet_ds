@@ -579,6 +579,7 @@ const BAD_KEY_MESSAGE = '这把钥匙（API key）用不了。';
 // 快捷键文案按平台显示；规则在 src/shared/platform-keys.js，和单测共用
 const PET_PLATFORM = (window.petAPI && window.petAPI.platform) || '';
 const IS_MAC = PET_PLATFORM ? PET_PLATFORM === 'darwin' : /mac/i.test(navigator.platform);
+const IS_WIN = PET_PLATFORM === 'win32';
 const PlatformKeys = window.PlatformKeys || {
   toPlatformKeys: (text) => String(text),
   localizeShortcuts: () => {},
@@ -8843,6 +8844,13 @@ function showWalletMessage(text) {
 function onPetContextMenu(event) {
   event.preventDefault();
   event.stopPropagation();
+
+  // Windows 的托盘图标常被折叠进溢出区，用户找不到退出入口。
+  // 右键球体直接弹与托盘一致的应用菜单；macOS 保持原来的「开关气泡」。
+  if (IS_WIN && api && typeof api.showPetMenu === 'function') {
+    api.showPetMenu().catch(() => {});
+    return;
+  }
 
   if (state.bubbleOpen) {
     closeBubble();

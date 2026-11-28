@@ -377,6 +377,15 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /**
+   * Windows：在桌宠球上弹出与托盘一致的应用菜单（显示/隐藏、大厅、换屏、小结、退出）。
+   * macOS 不调用，右键仍由渲染层开关气泡。
+   * @returns {Promise<boolean>}
+   */
+  showPetMenu() {
+    return ipcRenderer.invoke('pet:show-menu');
+  },
+
+  /**
    * [AI-GEN] Phase 3.26：获取「日期 + 实时天气」。
    * 网络请求在主进程完成，渲染进程只拿到归一化后的数据：
    *   { ok, date, dateISO, weekday, location, weather: { temperature, windSpeed, condition, kind, ... } }

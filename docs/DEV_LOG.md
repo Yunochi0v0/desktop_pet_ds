@@ -4821,3 +4821,19 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `node --check`：renderer / hall main / hall renderer / ui-router / dsh-version 通过。
 - `git diff --check`：无空白错误。
 - 未实机点工作台 MORE（本会话起不了 Electron）；建议 `npm start` 后点一次 MORE、诊断页、桌宠「其他 → 今天」。
+
+## 2026-11-28 · Windows 桌宠右键菜单
+
+**问题**
+- Windows 没有 macOS 菜单栏，托盘图标又常被折叠进系统托盘溢出区；用户找不到退出入口。
+
+**改了什么**
+- 托盘菜单抽成 `buildAppMenuTemplate()`，托盘与 Windows 桌宠右键共用同一套动作：
+  显示/隐藏桌宠、打开工作台大厅、移到鼠标所在显示器、今天的小结、退出程序。
+- 新增 `pet:show-menu` IPC 与 preload `showPetMenu()`；Windows 上右键桌宠球直接弹菜单。
+- macOS 分支不改：右键仍然开关气泡。
+
+**怎么验的**
+- `node --check`：main / preload / renderer 通过。
+- `npm test`：393/0。
+- 本会话起不了 Windows Electron，需在 Windows 上右键桌宠确认菜单能弹出、退出能真正结束进程。

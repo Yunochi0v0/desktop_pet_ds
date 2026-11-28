@@ -1654,6 +1654,27 @@ function togglePetWindow() {
   console.log('[PromptPet] 托盘：已显示桌宠');
 }
 
+// 托盘菜单与 Windows 桌宠右键菜单共用同一套动作，避免两边功能漂移。
+function buildAppMenuTemplate() {
+  return [
+    { label: '显示/隐藏桌宠', click: () => togglePetWindow() },
+    { label: '打开工作台大厅', click: () => hall.open() },
+    // P0-3：多显示器拖到屏幕边缘会自己跟过去；这个入口是给
+    // 「触控板拖不到边」「副屏在上下方且被菜单栏挡住」的人兜底的。
+    { label: '移到鼠标所在显示器', click: () => movePetToCursorDisplay() },
+    // 每日小结：托盘/右键里永远留一个「随时能看」的入口。
+    { label: '今天的小结', click: () => requestDailySummary() },
+    { type: 'separator' },
+    {
+      label: '退出程序',
+      click: () => {
+        app.isQuitting = true;
+        app.quit();
+      },
+    },
+  ];
+}
+
 function createTray() {
   if (tray) return tray;
 
@@ -1680,26 +1701,7 @@ function createTray() {
   if (IS_WIN) {
     tray.on('click', () => togglePetWindow());
   }
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: '显示/隐藏桌宠', click: () => togglePetWindow() },
-      { label: '打开工作台大厅', click: () => hall.open() },
-      // P0-3：多显示器拖到屏幕边缘会自己跟过去；这个入口是给
-      // 「触控板拖不到边」「副屏在上下方且被菜单栏挡住」的人兜底的。
-      { label: '移到鼠标所在显示器', click: () => movePetToCursorDisplay() },
-      // 每日小结：托盘里永远留一个「随时能看」的入口。
-      // 晚上她也会自己提一次，但主动想看的时候不该只能等到那时。
-      { label: '今天的小结', click: () => requestDailySummary() },
-      { type: 'separator' },
-      {
-        label: '退出程序',
-        click: () => {
-          app.isQuitting = true;
-          app.quit();
-        },
-      },
-    ])
-  );
+  tray.setContextMenu(Menu.buildFromTemplate(buildAppMenuTemplate()));
 
   console.log('[PromptPet] 托盘已就绪（右键：显示/隐藏桌宠、退出程序）');
   return tray;
@@ -2013,6 +2015,19 @@ ipcMain.on('pet:set-ignore-mouse-events', (event, ignore) => {
 ipcMain.on('pet:open-hall', (event) => {
   if (!isTrustedSender(event)) return;
   hall.open();
+});
+
+// -----------------------------------------------------------------------------
+// Windows：桌宠球右键菜单
+//   Windows 没有 macOS 菜单栏，托盘图标又常被折叠进系统托盘溢出区，
+//   用户找不到退出入口。这里把托盘菜单原样挂到桌宠右键上。
+//   macOS 不弹这个菜单：右键仍然开关气泡，保持原状。
+// -----------------------------------------------------------------------------
+ipcMain.handle('pet:show-menu', (event) => {
+  if (!isTrustedSender(event)) return false;
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  Menu.buildFromTemplate(buildAppMenuTemplate()).popup({ window: mainWindow });
+  return true;
 });
 
 // -----------------------------------------------------------------------------
