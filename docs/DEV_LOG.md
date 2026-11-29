@@ -5426,3 +5426,9 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 
 - 原因：`buildSchedule` 里先用了 `prefs`（周末过滤）后声明，触发 `ReferenceError: Cannot access 'prefs' before initialization`，整个排程中断。
 - 修法：把 `const prefs = readPlanPrefs()` 提到日期循环之前。复测：点「让她自己排」能出确认卡（14 段），控制台无异常。
+
+## 2026-11-29 · 计划不再漏进四象限
+
+- 原因：`source: plan` 只存在内存里，md 不存 source；重启后全部变回 manual，四象限就出现了。
+- 修法：`PlanService` 增加 `.plan-todos.json` 记录哪些 id 是计划生成的；`load()` 给它们补回 `source: plan`；保存时同步维护。渲染层另按 `pet_plan_todo_ids` 兜底标记。
+- 同时把计划任务从「今天哪几件」、放置追问、过期提醒里排除。`npm test` 489/0。

@@ -18,10 +18,15 @@ const store = require('./plan-store');
 // 完成时间不写进 md（会弄脏用户能编辑的正文），单独存一份小账本。
 // 图表、日记、周报都靠它知道「哪天勾掉的」。
 const DONE_FILE = '.done-at.json';
+const PLAN_TODOS_FILE = '.plan-todos.json';
 const DONE_TTL_MS = 120 * 24 * 60 * 60 * 1000;
 
 // 删掉的计划条目不直接消失：先写进 归档/计划/删除记录/，留 30 天能找回来。
 const DELETED_KEEP_DAYS = 30;
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) { return fallback; }
+}
 
 function toStore(todo) {
   const t = store.normalizeTodo({
@@ -138,6 +143,8 @@ class PlanService {
     this.file = week.file;
     this.done = null;
     this.base = this.applyDone(week.items);
+    this.planIds = this.readPlanIds();
+    for (const it of this.base) if (this.planIds.has(it.id)) it.source = 'plan';
     this.cleanupDeleted();
 
     // 上周没做完的：只读出来给界面问一句，不自动挪、也不改上周文件。
@@ -214,6 +221,20 @@ class PlanService {
 
     this.applyDone(merged.items);
     this.base = merged.items;
+    try {
+      const dir = path.dirname(this.file);
+      const keep = new Set();
+      const localById2 = new Map(local.map((it) => [it.id, it]));
+      for (const it of merged.items) {
+        const mine = localById2.get(it.id);
+        const wasPlan = (mine && mine.source === 'plan') || (this.planIds && this.planIds.has(it.id));
+        if (wasPlan && wanted.has(it.id)) keep.add(it.id);
+      }
+      this.planIds = keep;
+      const tmp = path.join(dir, PLAN_TODOS_FILE + '.tmp');
+      fs.writeFileSync(tmp, JSON.stringify([...keep]), 'utf8');
+      fs.renameSync(tmp, path.join(dir, PLAN_TODOS_FILE));
+    } catch (err) {}
     return {
       ok: true,
       file: this.file,
@@ -221,6 +242,12 @@ class PlanService {
       items: merged.items.map(toRenderer),
       conflicts: merged.conflicts,
     };
+  }
+
+  readPlanIds() {
+    if (!this.file) return new Set();
+    const raw = readJson(path.join(path.dirname(this.file), PLAN_TODOS_FILE), []);
+    return new Set(Array.isArray(raw) ? raw.map(String) : []);
   }
 
   /** 删除记录文件：归档/计划/删除记录/YYYY-MM-DD.md */

@@ -3935,6 +3935,7 @@ function staleTodos() {
   const cutoff = Date.now() - STALE_DAYS * 86400000;
   return state.todos.filter(
     (todo) =>
+      todo.source !== 'plan' &&
       !todo.completed &&
       todo.dueAt &&
       todo.dueAt < cutoff &&
@@ -4073,7 +4074,11 @@ function initTodo() {
       state.carry = Array.isArray(res.carry) ? res.carry : [];
       showCarryBanner();
       if (Array.isArray(res.items) && res.items.length) {
-        state.todos = res.items.map(normalizeTodo).filter(Boolean);
+        const planIds = readPlanTodoIds();
+        state.todos = res.items.map(normalizeTodo).filter(Boolean).map((t) => {
+          if (planIds.has(String(t.id))) t.source = 'plan';
+          return t;
+        });
         renderTodos();
         persistTodos(); // 顺手把 localStorage 对齐到文件
         showStaleBanner();
@@ -5596,7 +5601,7 @@ function tryScheduleEdit(text) {
 
   const move = raw.match(/^把(.+?)(?:挪|改|移|放)到(.+)$/);
   if (move) {
-    const q = move[1].replace(/[「」"'“”]/g, '').replace(/的安排|安排|那个|这条/g, '').trim();
+    const q = move[1].replace(/[「」"'“”]/g, '').replace(/周[一二三四五六日天]的?/g, '').replace(/的安排|安排|那个|这条/g, '').trim();
     let hit = null;
     for (const d of schedule.days) for (const b of d.blocks) if (q && String(b.task).includes(q)) { hit = { d, b }; break; }
     if (!hit) return null;
@@ -11993,7 +11998,7 @@ function findTodoByWords(words) {
     .replace(/那个|这条|那条|任务|待办/g, '')
     .trim();
   if (!needle) return null;
-  const pending = state.todos.filter((t) => !t.completed);
+  const pending = state.todos.filter((t) => !t.completed && t.source !== 'plan');
   const exact = pending.find((t) => t.text === needle);
   if (exact) return exact;
   return pending.find((t) => t.text.includes(needle) || needle.includes(t.text)) || null;
@@ -12008,7 +12013,7 @@ function tryTodoIntent(text) {
   if (!raw) return null;
 
   if (TODO_ASK_RE.test(raw) && !TODO_MOVE_RE.test(raw)) {
-    const pending = state.todos.filter((t) => !t.completed);
+    const pending = state.todos.filter((t) => !t.completed && t.source !== 'plan');
     if (!pending.length) return '今天没有待办，清空了。';
     const lines = todoListLine(pending);
     return '今天还有 ' + pending.length + ' 件：\n' + lines;
