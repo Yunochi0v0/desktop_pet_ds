@@ -852,6 +852,10 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('mail:sync');
   },
 
+  shotRead() {
+    return ipcRenderer.invoke('shot:read');
+  },
+
   mailDigest(payload) {
     return ipcRenderer.invoke('mail:digest', payload || {});
   },

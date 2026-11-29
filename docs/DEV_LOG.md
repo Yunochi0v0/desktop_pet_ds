@@ -5187,3 +5187,24 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   重复交给草稿去重（标题 / 已有待办）。
 - 这 2 封都被模型正确判成「无需他本人动作」，草稿 0 条——不是失败，是跳过。
 - 测试数据（mail.json 元信息、草稿、临时环境文件）已清掉。
+
+## 2026-11-29 · 截图 → 待办（P3）
+
+- 「今天」页加「从截图读」：读系统剪贴板里的图，调用本机 `mac-ocr`（Apple Vision，离线），
+  认完立刻删临时文件；剪贴板原图不动。
+- Electron 45 的主进程 `clipboard` 换成了 Promise 接口，且**没有 `readImage`**：
+  要先 `await clipboard.has('image/png')`，再 `await clipboard.read('image/png')` 拿到
+  `ClipboardItem[]`，`item.getType('image/png')` 是 Blob，`arrayBuffer()` 才转成 Buffer。
+  这一步踩了两次空（`readImage is not a function`）。
+- 隐私：识别文本里出现「密码 / 验证码 / password / captcha / otp」就整张跳过，
+  不送模型、不落盘，提示「我不看也不记」；文字少于 4 个非空白字符当没认出。
+- 提炼：模型从 OCR 文字里挑「要你做 / 有截止」的事，草稿带 `kind:'shot'`，
+  进「今天」页顶部「从截图来」，收下才写成 `source:'shot'` 的待办。
+- 修「12月3日」被模型猜成 2024 年：草稿截止若落在过去，往后滚年直到未来（最多两年）；
+  prompt 里补当前日期。
+- 实测：造一张「请于 12 月 3 日前把实习证明交到教务处」→ 认出 38 字 → 1 条草稿
+  「交实习证明到教务处」`@2026-12-03 23:59`；收下后写进周文件、来源 `shot`；
+  验证码截图被正确拒绝。
+- `mac-ocr` 未加进依赖（用户自己 `npm i -g mac-ocr`，没有就提示）；打包版以后可以把
+  universal binary 放进 resources。
+- `npm test` **468/0**（新增 shot-text 3 项）。

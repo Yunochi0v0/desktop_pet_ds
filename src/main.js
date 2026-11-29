@@ -48,7 +48,7 @@ const {
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os'); // [AI-GEN] Phase 4：家目录
-const { spawn } = require('node:child_process'); // [AI-GEN] Phase 4：打开 Mac 应用
+const { spawn, spawnSync } = require('node:child_process'); // [AI-GEN] Phase 4：打开 Mac 应用
 // [HALL] 工作台大厅：独立窗口 + DSH WebContentsView + 状态机。
 //        放在独立模块里，避免把 1800 行的桌宠主进程继续撑大。
 const hall = require('./hall/main');
@@ -71,6 +71,7 @@ const {
 const { PlanService } = require('./plan-service');
 const expressParams = require('./express-params');
 const mailService = require('./mail-service');
+const shotText = require('./shot-text');
 const weeklyStore = require('./weekly-store');
 const archiveStore = require('./archive-store');
 const memoryStore = require('./memory-store');
@@ -2577,6 +2578,93 @@ ipcMain.handle('mail:digest', (event, payload) => {
     return { ok: true, count: res.count };
   } catch (err) {
     return { ok: false, message: '写不进邮件记录' };
+  }
+});
+
+// —— 截图 → 待办：只读剪贴板图片，调用本机 mac-ocr，认完立刻删临时文件 ——
+function findMacOcr() {
+  const candidates = [
+    process.env.MAC_OCR_PATH,
+    '/opt/homebrew/bin/mac-ocr',
+    '/usr/local/bin/mac-ocr',
+    path.join(os.homedir(), '.npm-global', 'bin', 'mac-ocr'),
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch (err) {
+      /* 继续找 */
+    }
+  }
+  try {
+    const found = spawnSync('which', ['mac-ocr'], { encoding: 'utf8' });
+    const file = String(found.stdout || '').trim();
+    if (file) return file;
+  } catch (err) {
+    /* 没有就没有 */
+  }
+  return '';
+}
+
+ipcMain.handle('shot:read', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'io', message: '不允许' };
+  // Electron 45 起主进程 clipboard 改成 Promise 接口，而且不再有 readImage：
+  // 只能先问 has('image/png')，再 read('image/png') 拿 Buffer，自己包成 NativeImage。
+  let hasImage = false;
+  try {
+    hasImage = Boolean(await clipboard.has('image/png'));
+  } catch (err) {
+    hasImage = false;
+  }
+  if (!hasImage) {
+    return { ok: false, code: 'empty', message: '剪贴板里没有图片，先截一张图' };
+  }
+  let image = null;
+  try {
+    const items = await clipboard.read('image/png');
+    const item = Array.isArray(items) ? items[0] : items;
+    if (item && typeof item.getType === 'function') {
+      const blob = await item.getType('image/png');
+      let buf = null;
+      if (Buffer.isBuffer(blob)) buf = blob;
+      else if (blob instanceof Uint8Array) buf = Buffer.from(blob);
+      else if (blob && typeof blob.arrayBuffer === 'function') buf = Buffer.from(await blob.arrayBuffer());
+      if (buf && buf.length) image = nativeImage.createFromBuffer(buf);
+    }
+  } catch (err) {
+    image = null;
+  }
+  if (!image || image.isEmpty()) {
+    return { ok: false, code: 'empty', message: '剪贴板里没有图片，先截一张图' };
+  }
+  const bin = findMacOcr();
+  if (!bin) {
+    return { ok: false, code: 'no-ocr', message: '没装 mac-ocr，先在终端运行 npm i -g mac-ocr' };
+  }
+  const tmp = path.join(os.tmpdir(), 'pet-shot-' + Date.now() + '.png');
+  try {
+    fs.writeFileSync(tmp, image.toPNG());
+  } catch (err) {
+    return { ok: false, code: 'io', message: '读不到剪贴板图片' };
+  }
+  try {
+    const out = spawnSync(bin, [tmp], { encoding: 'utf8', timeout: 25000, maxBuffer: 5 * 1024 * 1024 });
+    if (out.status !== 0) return { ok: false, code: 'ocr', message: '这张图没认出字' };
+    const text = shotText.clean(out.stdout);
+    if (shotText.tooShort(text)) return { ok: false, code: 'empty-text', message: '这张图里没有能读的字' };
+    if (shotText.isSensitive(text)) {
+      return { ok: false, code: 'sensitive', message: '这张图里有密码或验证码，我不看也不记' };
+    }
+    return { ok: true, text: text };
+  } catch (err) {
+    return { ok: false, code: 'ocr', message: '这张图没认出字' };
+  } finally {
+    try {
+      fs.unlinkSync(tmp);
+    } catch (err) {
+      /* 临时文件删不掉不影响结果 */
+    }
   }
 });
 

@@ -271,6 +271,8 @@ const mailSyncBtn = document.getElementById('mail-sync');
 const mailDisconnectBtn = document.getElementById('mail-disconnect');
 const mailOpenQQ = document.getElementById('mail-open-qq');
 const mailDraftsBox = document.getElementById('mail-drafts');
+const shotBtn = document.getElementById('todo-shot');
+const shotNote = document.getElementById('shot-note');
 const expressCurrent = document.getElementById('express-current');
 const expressSummary = document.getElementById('express-summary');
 const expressReset = document.getElementById('express-reset');
@@ -2232,6 +2234,7 @@ async function init() {
   }
 
   if (mailTestBtn) mailTestBtn.addEventListener('click', onMailTest);
+  if (shotBtn) shotBtn.addEventListener('click', onReadShot);
   if (mailSaveBtn) mailSaveBtn.addEventListener('click', onMailSave);
   if (mailSyncBtn) mailSyncBtn.addEventListener('click', onMailSync);
   if (mailDisconnectBtn) mailDisconnectBtn.addEventListener('click', onMailDisconnect);
@@ -5541,7 +5544,9 @@ function renderMailDrafts() {
 
   const head = document.createElement('div');
   head.className = 'mail-drafts-head';
-  head.textContent = '从邮件来（' + drafts.length + '）';
+  const kinds = new Set(drafts.map((d) => (d.kind === 'shot' ? 'shot' : 'mail')));
+  const name = kinds.size === 1 ? (kinds.has('shot') ? '从截图来' : '从邮件来') : '待你确认';
+  head.textContent = name + '（' + drafts.length + '）';
   mailDraftsBox.appendChild(head);
 
   drafts.forEach((d) => {
@@ -5554,6 +5559,7 @@ function renderMailDrafts() {
     title.textContent = d.title;
     const meta = document.createElement('small');
     const bits = [];
+    if (d.kind === 'shot') bits.push('截图');
     if (d.from) bits.push(d.from);
     const dueText = draftDueText(d);
     if (dueText) bits.push(dueText);
@@ -5595,7 +5601,7 @@ function acceptMailDraft(id) {
     dueAt: Number(d.dueAt) || 0,
     dueHasTime: Boolean(d.dueAt),
     priority: TODO_PRIORITY_DEFAULT,
-    source: 'mail',
+    source: d.kind === 'shot' ? 'shot' : 'mail',
     sourceRef: String(d.from || '').slice(0, 60),
     planId: '',
   });
@@ -5609,7 +5615,7 @@ function dismissMailDraft(id) {
 }
 
 /** 把模型给的 {drafts:[…]} 变成本地草稿，过滤重复、限 5 条。 */
-function mergeMailDrafts(raw, messages) {
+function mergeMailDrafts(raw, messages, kind) {
   const list = Array.isArray(raw) ? raw : [];
   const existing = readMailDrafts();
   const seen = new Set(existing.map((d) => String(d.title || '').toLowerCase()));
@@ -5629,12 +5635,18 @@ function mergeMailDrafts(raw, messages) {
     const due = String(item.due || '').trim();
     const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$/.exec(due);
     if (m) {
-      const dt = new Date(m[1] + 'T' + (m[2] || '23:59') + ':00');
+      let dt = new Date(m[1] + 'T' + (m[2] || '23:59') + ':00');
+      // 截图/邮件里常写「12月3日」不带年份，模型可能猜成过去的年份；
+      // 落到过去就往后滚年，直到在未来（最多滚两年，防脏数据）。
+      for (let i = 0; i < 2 && Number.isFinite(dt.getTime()) && dt.getTime() < Date.now() - 86400000; i += 1) {
+        dt = new Date(dt.getFullYear() + 1, dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes());
+      }
       if (Number.isFinite(dt.getTime())) dueAt = dt.getTime();
     }
     const src = messages && messages.length ? messages[0] : null;
     added.push({
       id: 'm' + now.toString(36) + Math.random().toString(36).slice(2, 5),
+      kind: kind === 'shot' ? 'shot' : 'mail',
       title: title,
       dueAt: dueAt,
       from: String(item.from || (src && src.from) || '').slice(0, 60),
@@ -5647,6 +5659,73 @@ function mergeMailDrafts(raw, messages) {
   return added;
 }
 
+function setShotNote(text) {
+  if (!shotNote) return;
+  shotNote.hidden = !text;
+  shotNote.textContent = text || '';
+  if (setShotNote.timer) clearTimeout(setShotNote.timer);
+  if (text) {
+    setShotNote.timer = setTimeout(() => {
+      shotNote.hidden = true;
+    }, 4200);
+  }
+}
+
+/** 截图里的文字 → 模型挑任务 → 草稿（kind: 'shot'）。 */
+async function triageShot(text) {
+  if (!text || !api || !api.ai || typeof api.ai.complete !== 'function') return 0;
+  const system = [
+    '下面是一张截图里认出来的文字（可能有菜单、按钮、聊天记录这类噪音）。',
+    '只挑「需要他本人做点什么」或「有明确截止」的事，输出 JSON 对象：',
+    '{"drafts":[{"title":"不超过20字","due":"YYYY-MM-DD HH:mm 或空","from":"来源（可选）","why":"一句话"}]}',
+    '规则：广告、设置项、按钮文字、导航一律跳过；没有明确动作的不写；最多 5 条；不要解释。',
+    '当前日期是 ' + new Date().toLocaleDateString('sv-SE') + '（年份以此为准）。',
+  ].join('\n');
+  let content = '';
+  try {
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: String(text).slice(0, 6000) },
+        ],
+        stream: false,
+        max_tokens: 500,
+        temperature: 0.2,
+      },
+    });
+    if (!res || res.ok !== true) return 0;
+    content = String(res.content || '');
+  } catch (err) {
+    return 0;
+  }
+  const data = extractJsonObject(content);
+  if (!data || !Array.isArray(data.drafts)) return 0;
+  const added = mergeMailDrafts(data.drafts, [], 'shot');
+  return added.length;
+}
+
+async function onReadShot() {
+  if (!api || typeof api.shotRead !== 'function') return;
+  if (shotBtn) { shotBtn.disabled = true; shotBtn.textContent = '识别中…'; }
+  setShotNote('');
+  try {
+    const res = await api.shotRead();
+    if (!res || !res.ok) {
+      setShotNote((res && res.message) || '这张图没读出东西');
+      return;
+    }
+    setShotNote('读到了，正在挑要做的…');
+    const n = await triageShot(res.text);
+    setShotNote(n ? '找到 ' + n + ' 条，收下才进待办' : '没找到需要你做的事');
+  } catch (err) {
+    setShotNote('识别失败，稍后再试');
+  } finally {
+    if (shotBtn) { shotBtn.disabled = false; shotBtn.textContent = '从截图读'; }
+  }
+}
+
 async function triageMail(messages) {
   if (!Array.isArray(messages) || !messages.length) return [];
   if (!api || !api.ai || typeof api.ai.complete !== 'function') return [];
@@ -5657,6 +5736,7 @@ async function triageMail(messages) {
     '{"drafts":[{"title":"不超过20字","due":"YYYY-MM-DD HH:mm 或空","from":"谁","why":"一句话"}]}',
     '规则：广告、订阅、通知、验证码、账单提醒一律跳过；没有明确要做的事也跳过；',
     '最多 5 条；不确定就不写；不要解释、不要 Markdown。',
+    '当前日期是 ' + new Date().toLocaleDateString('sv-SE') + '（年份以此为准）。',
   ].join('\n');
 
   const body = messages
@@ -5687,7 +5767,7 @@ async function triageMail(messages) {
 
   const data = extractJsonObject(content);
   if (!data || !Array.isArray(data.drafts)) return [];
-  return mergeMailDrafts(data.drafts, messages);
+  return mergeMailDrafts(data.drafts, messages, 'mail');
 }
 
 /** 同步 + 提炼；auto=true 时安静跑，不弹错误。 */
@@ -5702,8 +5782,9 @@ async function syncMailAndDraft(auto) {
     renderMailStatus(res.status);
     renderMailDrafts();
     const added = await triageMail(res.messages || []);
-    if (added.length && api.mailDigest) {
-      api.mailDigest({ items: added.map((d) => ({ title: d.title, from: d.from })) }).catch(() => {});
+    const mailAdded = added.filter((d) => d.kind !== 'shot');
+    if (mailAdded.length && api.mailDigest) {
+      api.mailDigest({ items: mailAdded.map((d) => ({ title: d.title, from: d.from })) }).catch(() => {});
     }
     return { ok: true, count: res.count || 0, added: added.length };
   } catch (err) {

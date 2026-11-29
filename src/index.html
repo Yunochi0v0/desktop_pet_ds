@@ -540,6 +540,7 @@
                   <li>在新页面里往下找「POP3/IMAP/SMTP/Exchange/CardDAV/CalDAV 服务」，点「开启」；</li>
                   <li>按提示扫码或验证密保；</li>
                   <li>页面会显示一串 16 位授权码，只显示一次，复制回来填。</li>
+                  <li>如果授权码发过给别人，回这个页面关掉 IMAP 再重新开启，会生成新的，旧的立刻失效。</li>
                 </ol>
                 <p class="settings-note">找不到的话，在设置页顶部搜索框里搜「IMAP」。</p>
                 <p class="settings-note">授权码不是登录密码，只能收信；泄露了回这个页面关闭服务就立刻失效。</p>
@@ -825,6 +826,11 @@
                 />
                 <button id="todo-add" class="todo-add" type="submit">添加</button>
               </form>
+
+              <div class="todo-tools">
+                <button id="todo-shot" class="todo-shot" type="button" title="读剪贴板里的截图，挑出要做的">从截图读</button>
+                <span id="shot-note" class="shot-note" hidden></span>
+              </div>
 
               <div class="today-charts">
                 <section class="mini-chart">
