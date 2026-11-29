@@ -1955,6 +1955,7 @@ const state = {
   todoRect: { x: 0, y: 0, w: 0, h: 0 }, // 面板视口矩形（命中检测用）
   todoCheerSrc: '', // 待办完成时临时强制显示的欢呼图
   todoCheerUntil: 0, // 上述强制显示的截止时间戳
+  planCheerGuard: 0, // 计划块勾选在本窗触发的欢呼，避免 IPC 广播再叠一次
 
   // —— Phase 3.25：待办页顶部旁白 ——
   // 台词显示在 #bubble 内部（#todo-say），到点自动收起；定时器句柄存这里。
@@ -2323,9 +2324,11 @@ async function init() {
     });
   }
   if (api && typeof api.onSchedule === 'function') {
-    api.onSchedule(() => {
+    api.onSchedule((payload) => {
       const schedule = readSchedule();
       if (schedule) syncTodosFromSchedule(schedule);
+      // 待办大窗勾了一段：主窗没有可点的 checkbox，只能靠广播补欢呼。
+      if (payload && payload.celebrate) celebratePlanBlock();
       renderTodayPlan();
       renderTodayCharts();
       renderTodos();
@@ -3784,6 +3787,16 @@ function showTodoCheer(src, ms) {
   state.todoCheerSrc = String(src || '');
   state.todoCheerUntil = nowMs() + span;
   showCheer(span);
+  // 立刻重画：调用方此时通常刚 updateBaseState 过，不再画一次就会停在旧图，
+  // 要等下一个无关状态变化才看到欢呼。
+  updateBaseState();
+}
+
+/** 每日计划完成一段：和勾掉四象限任务一样，让桌宠欢呼一会儿。 */
+function celebratePlanBlock() {
+  if (state.planCheerGuard && nowMs() < state.planCheerGuard) return;
+  state.planCheerGuard = nowMs() + 1600;
+  showTodoCheer(modelArtFor('high', 'cheer'), TODO_CHEER_MS);
 }
 
 /**
@@ -9570,10 +9583,9 @@ function setPanel(name) {
     bubbleTabWeather.setAttribute('aria-selected', isWeather ? 'true' : 'false');
   }
 
-  // 齿轮只属于聊天页 / 设置页：牌桌有 [X]，待办 / 天气页有页签和 [X]；
-  // 再并排一个齿轮会让人以为它也能「关掉」当前页。
-  if (bubbleGear)
-    bubbleGear.hidden = state.panel === 'game' || state.panel === 'summary' || isTodo || isWeather;
+  // 齿轮是全局设置入口：聊天 / 待办 / 天气都保留。
+  // 牌桌有 [X]，小结是固定版式的纸，这两个页面仍然隐藏。
+  if (bubbleGear) bubbleGear.hidden = state.panel === 'game' || state.panel === 'summary';
   // 放大按钮在所有非牌局页面都保留：待办 / 天气 / 设置同样可能需要更大空间。
   // 小结例外：它自己有一张固定版式的纸，放大只会把留白拉长。
   if (bubbleExpand) bubbleExpand.hidden = state.panel === 'game' || state.panel === 'summary';
@@ -12883,6 +12895,7 @@ function renderTodayPlan() {
         box.className = 'plan-check';
         box.checked = !!b.done;
         box.addEventListener('change', () => {
+          const wasDone = Boolean(b.done);
           b.done = box.checked;
           b.doneAt = b.done ? Date.now() : 0;
           recordPlanEvent(b.task, day.date, b.done);
@@ -12890,6 +12903,7 @@ function renderTodayPlan() {
           commitSchedule(schedule);
           renderTodayCharts();
           renderTodos();
+          if (b.done && !wasDone) celebratePlanBlock();
         });
         row.appendChild(box);
       }

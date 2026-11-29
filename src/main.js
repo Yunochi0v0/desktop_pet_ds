@@ -3261,6 +3261,8 @@ ipcMain.handle('plan:write-schedule', (event, weekKey, text) => {
     const dir = planStore.planPaths(planStore.planRoot()).plans;
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, '安排-' + key + '.md');
+    const countDone = (raw) => (String(raw).match(/^\s*-\s*\[[xX]\]/gm) || []).length;
+    const doneBefore = fs.existsSync(file) ? countDone(fs.readFileSync(file, 'utf8')) : 0;
     if (fs.existsSync(file)) {
       const archDir = path.join(dir, '归档', '安排');
       fs.mkdirSync(archDir, { recursive: true });
@@ -3272,8 +3274,9 @@ ipcMain.handle('plan:write-schedule', (event, weekKey, text) => {
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, body, 'utf8');
     fs.renameSync(tmp, file);
-    if (planWindow && !planWindow.isDestroyed()) planWindow.webContents.send('plan:schedule-changed');
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plan:schedule-changed');
+    const payload = countDone(body) > doneBefore ? { celebrate: true } : {};
+    if (planWindow && !planWindow.isDestroyed()) planWindow.webContents.send('plan:schedule-changed', payload);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plan:schedule-changed', payload);
     return { ok: true, file: file };
   } catch (err) {
     return { ok: false, code: 'io' };

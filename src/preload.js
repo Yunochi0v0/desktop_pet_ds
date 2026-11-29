@@ -917,8 +917,8 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('plan:schedule-sync');
   },
   onSchedule(cb) {
-    ipcRenderer.on('plan:schedule-changed', () => {
-      try { cb(); } catch (err) {}
+    ipcRenderer.on('plan:schedule-changed', (event, payload) => {
+      try { cb(payload || {}); } catch (err) {}
     });
   },
   scheduleSave(text, weekKey) {
