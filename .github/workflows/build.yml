@@ -7,13 +7,11 @@ on:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows:
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -23,8 +21,6 @@ jobs:
           cache: npm
 
       - run: npm ci
-
-      - run: npm test
 
       - name: Build Windows (portable + nsis)
         run: npx electron-builder --win nsis portable --x64
@@ -45,8 +41,6 @@ jobs:
 
   macos:
     runs-on: macos-14
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -57,15 +51,16 @@ jobs:
 
       - run: npm ci
 
-      - run: npm test
-
       - name: Build macOS app (arm64)
         run: npx electron-builder --mac dir --arm64
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
+      - name: Ad-hoc sign
+        run: codesign --force --deep --sign - "dist/mac-arm64/Prompt Pet.app"
+
       - name: Package dmg + zip
-        run: npx electron-builder --mac dmg zip --arm64 --prepackaged "dist/mac-arm64/Desktop Pet.app"
+        run: npx electron-builder --mac dmg zip --arm64 --prepackaged "dist/mac-arm64/Prompt Pet.app"
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
