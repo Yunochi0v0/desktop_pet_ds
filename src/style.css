@@ -5007,3 +5007,80 @@ body.is-asleep *::after {
   font-size: 10.5px;
   color: #d08a2c;
 }
+
+/* 日期选择：单独一行，默认今天 */
+.todo-date-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+
+.todo-date-row .todo-date {
+  flex: 0 0 auto;
+  width: 122px;
+  height: 28px;
+  padding: 0 5px;
+  border: 1px solid rgba(120, 150, 210, 0.24);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #26324a;
+  font: inherit;
+  font-size: 11px;
+}
+
+.mail-sync-note {
+  margin: 4px 0 2px;
+  font-size: 11px;
+  color: #4d6bfe;
+}
+
+.mail-seen {
+  margin-top: 6px;
+  border-top: 1px dashed rgba(120, 150, 210, 0.2);
+  padding-top: 6px;
+}
+
+.mail-seen-head {
+  font-size: 10.5px;
+  color: #8b98b0;
+  margin-bottom: 3px;
+}
+
+.mail-seen-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 10.5px;
+  padding: 1px 0;
+}
+
+.mail-seen-subj {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #26324a;
+}
+
+.mail-seen-from {
+  flex: 0 0 auto;
+  max-width: 70px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #a0abbd;
+}
+
+.mail-seen-tag {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: #9aa5b8;
+}
+
+.mail-seen-tag.is-action {
+  color: #d0742c;
+  font-weight: 600;
+}

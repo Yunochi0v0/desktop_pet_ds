@@ -522,6 +522,8 @@
             <div id="mail-connected" hidden>
               <p id="mail-address" class="mail-address"></p>
               <p id="mail-last" class="settings-note"></p>
+              <p id="mail-sync-note" class="mail-sync-note" hidden></p>
+              <div id="mail-seen" class="mail-seen" hidden></div>
               <div class="settings-row settings-row--buttons">
                 <button id="mail-sync" class="settings-btn" type="button">立即同步</button>
                 <button id="mail-disconnect" class="settings-danger" type="button">断开连接</button>
@@ -818,6 +820,18 @@
               </div>
               <div id="today-stats" class="today-stats" aria-label="今天的数字"></div>
 
+              <div class="todo-date-row">
+                <input
+                  id="todo-due-date"
+                  class="todo-date"
+                  type="date"
+                  aria-label="日期"
+                />
+                <label class="todo-nodue">
+                  <input id="todo-no-due" type="checkbox" />
+                  没有截止时间
+                </label>
+              </div>
               <form id="todo-form" class="todo-form" autocomplete="off">
                 <input
                   id="todo-input"
@@ -832,10 +846,6 @@
                 <button id="todo-add" class="todo-add" type="submit">添加</button>
               </form>
               <div class="todo-nodue-row">
-                <label class="todo-nodue">
-                  <input id="todo-no-due" type="checkbox" />
-                  没有截止时间
-                </label>
                 <span id="todo-hint" class="todo-hint" hidden></span>
               </div>
 

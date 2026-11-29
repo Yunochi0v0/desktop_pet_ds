@@ -127,7 +127,8 @@ function fmtDue(item) {
 
 function isLate(item) {
   if (!item.dueAt || item.completed) return false;
-  return item.dueAt < Date.now();
+  const deadline = item.dueHasTime ? item.dueAt : item.dueAt + 86399999;
+  return deadline < Date.now();
 }
 
 function compare(a, b) {
@@ -448,6 +449,13 @@ function renderHead() {
 
 // ---------------------------------------------------------------- 操作
 
+function initQuickDate() {
+  const el = document.getElementById('quick-date');
+  if (!el || el.value) return;
+  const d = new Date();
+  el.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 let hintTimer = 0;
 function setHint(text) {
   const el = document.getElementById('quick-hint');
@@ -462,7 +470,10 @@ function addItem(text, priority, requireDue) {
   const parsed = window.TodoParse ? window.TodoParse.parse(text) : null;
   const clean = String((parsed && parsed.text) || text).trim();
   if (!clean) return;
-  const dueAt = parsed && parsed.dueAt ? parsed.dueAt : 0;
+  let dueAt = parsed && parsed.dueAt ? parsed.dueAt : 0;
+  const dateInput = document.getElementById('quick-date');
+  const picked = dateInput && dateInput.value ? new Date(dateInput.value + 'T23:59') : null;
+  if (!dueAt && picked && !Number.isNaN(picked.getTime())) dueAt = picked.getTime();
   const noDue = document.getElementById('quick-no-due');
   if (requireDue && !dueAt && !(noDue && noDue.checked)) {
     setHint('写上时间再存，比如「明天下午三点」；实在没有就勾「无截止」。');
@@ -948,6 +959,7 @@ function bind() {
   }
 }
 
+initQuickDate();
 bind();
 load().then(() => {
   loadSummary();

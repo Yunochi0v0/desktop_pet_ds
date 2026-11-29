@@ -328,6 +328,9 @@ const todoSay = document.getElementById('todo-say');
 const todoForm = document.getElementById('todo-form');
 const todoInput = document.getElementById('todo-input');
 const todoNoDue = document.getElementById('todo-no-due');
+const todoDueDate = document.getElementById('todo-due-date');
+const mailSyncNote = document.getElementById('mail-sync-note');
+const mailSeen = document.getElementById('mail-seen');
 const todoHint = document.getElementById('todo-hint');
 const todoAdd = document.getElementById('todo-add');
 const todoClose = document.getElementById('todo-close');
@@ -3435,7 +3438,8 @@ function createTodoItem(todo) {
       : new Date(todo.dueAt).toLocaleDateString();
     due.textContent = label;
     due.title = '改截止时间';
-    if (!todo.completed && todo.dueAt < Date.now()) due.classList.add('is-late');
+    const deadline = todo.dueHasTime ? todo.dueAt : todo.dueAt + 86399999;
+    if (!todo.completed && deadline < Date.now()) due.classList.add('is-late');
     due.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -3573,8 +3577,14 @@ function addTodo(source, opts) {
   // 「明天下午三点交报告」「周五前回邮件」：把时间从话里拆出来。
   const parsed = window.TodoParse ? window.TodoParse.parse(value) : null;
   const text = String((parsed && parsed.text) || value).trim().slice(0, TODO_MAX_LEN) || value;
-  const dueAt = parsed && parsed.dueAt ? parsed.dueAt : 0;
-  const dueHasTime = Boolean(parsed && parsed.dueHasTime);
+  let dueAt = parsed && parsed.dueAt ? parsed.dueAt : 0;
+  let dueHasTime = Boolean(parsed && parsed.dueHasTime);
+  // 文本框前面那个日期：话里没写日期就用它（默认今天），时间仍可写在话里
+  const picked = todoDueDate && todoDueDate.value ? new Date(todoDueDate.value + 'T23:59') : null;
+  if (!dueAt && picked && !Number.isNaN(picked.getTime())) {
+    dueAt = picked.getTime();
+    dueHasTime = false;
+  }
   const priority = parsed && parsed.priority != null ? parsed.priority : TODO_PRIORITY_DEFAULT;
   const noDue = Boolean(opts && opts.noDue) || Boolean(todoNoDue && todoNoDue.checked);
 
@@ -3614,7 +3624,8 @@ function addTodo(source, opts) {
 
   const lines = TODO_LINES.add;
   const line = lines[Math.floor(Math.random() * lines.length)] || lines[0];
-  showTodoDialog(line);
+  if (state.todoOpen) showTodoHint(line);
+  else showTodoDialog(line);
   return true;
 }
 
@@ -3968,7 +3979,14 @@ function keepCarryInLastWeek() {
   if (todoCarry) todoCarry.hidden = true;
 }
 
+function initTodoDate() {
+  if (!todoDueDate || todoDueDate.value) return;
+  const d = new Date();
+  todoDueDate.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
 function initTodo() {
+  initTodoDate();
   state.todos = readTodos();
   state.todoDeleted = [];
   bindTodoEvents();
@@ -5617,6 +5635,47 @@ function showMailError(text) {
   mailError.textContent = text || '';
 }
 
+const MAIL_SEEN_KEY = 'pet_mail_seen';
+
+function readMailSeen() {
+  try {
+    const list = JSON.parse(store.getItem(MAIL_SEEN_KEY) || '[]');
+    return Array.isArray(list) ? list.slice(0, 6) : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveMailSeen(list) {
+  try { store.setItem(MAIL_SEEN_KEY, JSON.stringify((list || []).slice(0, 6))); } catch (err) { /* 忽略 */ }
+}
+
+function renderMailSeen() {
+  if (!mailSeen) return;
+  const list = readMailSeen();
+  mailSeen.textContent = '';
+  if (!list.length) { mailSeen.hidden = true; return; }
+  mailSeen.hidden = false;
+  const head = document.createElement('div');
+  head.className = 'mail-seen-head';
+  head.textContent = '上一次看到的邮件';
+  mailSeen.appendChild(head);
+  list.forEach((m) => {
+    const row = document.createElement('div');
+    row.className = 'mail-seen-row';
+    const subj = document.createElement('span');
+    subj.className = 'mail-seen-subj';
+    subj.textContent = m.subject || '（无标题）';
+    const tag = document.createElement('span');
+    tag.className = 'mail-seen-tag' + (m.actionable ? ' is-action' : '');
+    tag.textContent = m.actionable ? '要你做' : '不用动';
+    row.title = (m.from ? m.from + ' · ' : '') + (m.subject || '');
+    row.appendChild(subj);
+    row.appendChild(tag);
+    mailSeen.appendChild(row);
+  });
+}
+
 function renderMailStatus(status) {
   const st = status || { connected: false };
   const connected = Boolean(st.connected);
@@ -5624,6 +5683,7 @@ function renderMailStatus(status) {
   if (mailForm) mailForm.hidden = connected;
   if (mailConnected) mailConnected.hidden = !connected;
   if (connected) {
+    renderMailSeen();
     if (mailAddress) {
       mailAddress.textContent = st.addressMasked
         ? st.addressMasked + (st.providerLabel ? ' · ' + st.providerLabel : '')
@@ -6036,11 +6096,26 @@ async function syncMailAndDraft(auto) {
     }
     renderMailStatus(res.status);
     renderMailDrafts();
-    const added = await triageMail(res.messages || []);
+    const messages = res.messages || [];
+    const added = await triageMail(messages);
     const mailAdded = added.filter((d) => d.kind !== 'shot');
     // 「先别记」时连邮件记录也不写；草稿仍然可用，只是不落记忆。
     if (!state.memoryPause && mailAdded.length && api.mailDigest) {
       api.mailDigest({ items: mailAdded.map((d) => ({ title: d.title, from: d.from })) }).catch(() => {});
+    }
+    const drafts = added.filter((d) => d.kind !== 'shot');
+    const seen = messages.slice(0, 6).map((m) => ({
+      from: String(m.from || '').slice(0, 40),
+      subject: String(m.subject || '').slice(0, 60),
+      actionable: drafts.some((d) => d.from && m.from && String(d.from) === String(m.from)),
+    }));
+    if (seen.length) saveMailSeen(seen);
+    renderMailSeen();
+    if (mailSyncNote) {
+      mailSyncNote.hidden = false;
+      mailSyncNote.textContent = messages.length
+        ? '这次读到 ' + messages.length + ' 封，' + (drafts.length ? drafts.length + ' 条要你做，已放进「待办」页顶部。' : '都不需要你做。')
+        : '收件箱最近没有新邮件。';
     }
     return { ok: true, count: res.count || 0, added: added.length };
   } catch (err) {
@@ -6067,7 +6142,7 @@ async function onMailSync() {
   const res = await syncMailAndDraft(false);
   if (mailSyncBtn) { mailSyncBtn.disabled = false; mailSyncBtn.textContent = '立即同步'; }
   if (res && res.ok) {
-    setPanel('todo');
+    setPanel('settings');
   }
 }
 

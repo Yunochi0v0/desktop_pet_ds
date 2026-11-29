@@ -926,3 +926,16 @@ textarea {
 .add-row {
   flex-wrap: wrap;
 }
+
+.add-row .quick-date {
+  flex: 0 0 auto;
+  width: 118px;
+  height: 34px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+}
