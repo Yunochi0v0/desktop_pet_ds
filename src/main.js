@@ -2583,6 +2583,59 @@ function planDirFor(kind) {
 
 const PLAN_REL_RE = /^[^/\\]+(?:\/[^/\\]+)?\.md$/;
 
+const WEEKLY_OBS_START = '<!-- pet:obs:start -->';
+const WEEKLY_OBS_END = '<!-- pet:obs:end -->';
+
+ipcMain.handle('weekly:pending', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  try {
+    const root = planStore.planRoot();
+    const now = Date.now();
+    const prevKey = planStore.isoWeekKey(new Date(now - 7 * 86400000));
+    const file = path.join(root, '日记', prevKey + '-周报.md');
+    let text = '';
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      return { ok: false, code: 'missing' };
+    }
+    if (text.includes(WEEKLY_OBS_START)) return { ok: false, code: 'done' };
+
+    const start = planStore.weekStart(prevKey);
+    const digests = [];
+    for (let i = 0; i < 7; i += 1) {
+      const d = new Date(start.getTime() + i * 86400000);
+      const pad = (n) => (n < 10 ? '0' + n : String(n));
+      const day = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+      const r = memoryStore.readDigest(day, { root: root });
+      if (r && r.text) digests.push({ day: day, text: r.text });
+    }
+    return { ok: true, week: prevKey, file: file, report: text, digests: digests };
+  } catch (err) {
+    return { ok: false, code: 'io' };
+  }
+});
+
+ipcMain.handle('weekly:observe', (event, week, text) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (typeof week !== 'string' || !/^\d{4}-W\d{2}$/.test(week)) return { ok: false, code: 'week' };
+  const body = String(text == null ? '' : text).trim().slice(0, 500);
+  if (!body) return { ok: false, code: 'text' };
+  try {
+    const root = planStore.planRoot();
+    const file = path.join(root, '日记', week + '-周报.md');
+    const old = fs.readFileSync(file, 'utf8');
+    if (old.includes(WEEKLY_OBS_START)) return { ok: false, code: 'done' };
+    const block = WEEKLY_OBS_START + '\n' + body + '\n' + WEEKLY_OBS_END + '\n';
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, old.replace(/\n*$/, '\n') + '\n' + block, 'utf8');
+    fs.renameSync(tmp, file);
+    return { ok: true, file: file };
+  } catch (err) {
+    return { ok: false, code: 'io' };
+  }
+});
+
 ipcMain.handle('memory:day', (event, day) => {
   if (!isTrustedSender(event)) return { ok: false };
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };

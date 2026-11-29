@@ -2176,6 +2176,11 @@ async function init() {
       speakEvent('absence', { scene: '主人隔了很久才回来，你终于又见到他' }).catch(() => {});
     }, 6000);
   }
+  // 周报观察：等开机动画和模型连接稳定后再发，失败静默
+  setTimeout(() => {
+    maybeWriteWeeklyObservation().catch(() => {});
+  }, 5000);
+
   renderMemoryList();
   updateMemoryStatus();
   try {
@@ -5342,6 +5347,55 @@ async function distillMemory() {
     return false;
   } finally {
     state.distilling = false;
+  }
+}
+
+/**
+ * 周报的「观察」：每周第一次打开时，如果上周周报只有数字，就让模型补 3—5 行。
+ * 只转述数字和已经压过的日摘要，不引用原话；失败就当没有，不影响任何功能。
+ */
+async function maybeWriteWeeklyObservation() {
+  if (!api || typeof api.weeklyPending !== 'function') return false;
+  if (typeof api.ai !== 'object' || typeof api.ai.complete !== 'function') return false;
+
+  let pending = null;
+  try {
+    pending = await api.weeklyPending();
+  } catch (err) {
+    return false;
+  }
+  if (!pending || !pending.ok) return false;
+
+  const report = String(pending.report || '').replace(/<!--[\s\S]*?-->/g, '').trim();
+  const digests = Array.isArray(pending.digests) ? pending.digests : [];
+  const digestText = digests.map((d) => d.day + '：' + d.text).join('\n');
+
+  const system = [
+    '你是桌宠的记忆整理器。根据上周周报的数字和每天的对话摘要，补 3—4 行观察。',
+    '规则：用「你」称呼他；只归纳，不逐条复述摘要，不引用原话；每行一句，不超过 40 字；',
+    '不重复周报里已经写过的数字；不确定就不写；直接输出 3—4 行文本，不要标题、不要 Markdown、不要解释。',
+  ].join('\n');
+
+  try {
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: '周报：\n' + report + '\n\n每天的摘要：\n' + (digestText || '（这周没留摘要）') },
+        ],
+        stream: false,
+        max_tokens: 240,
+        temperature: 0.4,
+      },
+    });
+    if (!res || res.ok !== true) return false;
+    const text = String(res.content || '').replace(/```[\s\S]*?```/g, '').trim().slice(0, 500);
+    if (!text) return false;
+    const saved = await api.weeklyObserve(pending.week, text);
+    return Boolean(saved && saved.ok);
+  } catch (err) {
+    return false;
   }
 }
 

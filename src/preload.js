@@ -832,6 +832,14 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /** 在 Finder / 资源管理器里定位计划文件夹 */
+  weeklyPending() {
+    return ipcRenderer.invoke('weekly:pending');
+  },
+
+  weeklyObserve(week, text) {
+    return ipcRenderer.invoke('weekly:observe', String(week == null ? '' : week), String(text == null ? '' : text));
+  },
+
   memoryDay(day) {
     return ipcRenderer.invoke('memory:day', String(day == null ? '' : day));
   },
