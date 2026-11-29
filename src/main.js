@@ -3158,8 +3158,10 @@ ipcMain.handle('plan:write-schedule', (event, weekKey, text) => {
     if (fs.existsSync(file)) {
       const archDir = path.join(dir, '归档', '安排');
       fs.mkdirSync(archDir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      fs.copyFileSync(file, path.join(archDir, '安排-' + key + '-' + stamp + '.md'));
+      // 一天最多留一份备份：勾选/改字会频繁保存，不再每次都复制。
+      const day = new Date().toLocaleDateString('sv-SE');
+      const backup = path.join(archDir, '安排-' + key + '-' + day + '.md');
+      if (!fs.existsSync(backup)) fs.copyFileSync(file, backup);
     }
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, body, 'utf8');

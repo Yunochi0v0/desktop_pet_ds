@@ -12297,7 +12297,12 @@ function scheduleFromMarkdown(text, weekKey) {
     if (raw.startsWith('> ')) { summary = raw.slice(2).trim(); return; }
     const dh = raw.match(/^## (\d{2})-(\d{2})/);
     if (dh) {
-      day = { date: year + '-' + dh[1] + '-' + dh[2], blocks: [] };
+      // 跨年那周：W01 可能含去年 12 月，W53 可能含明年 1 月；按离今天最近的那一年算。
+      let y = Number(year) || new Date().getFullYear();
+      const probe = new Date(y + '-' + dh[1] + '-' + dh[2] + 'T12:00:00');
+      if (probe.getMonth() === 11 && new Date().getMonth() === 0) y -= 1;
+      else if (probe.getMonth() === 0 && new Date().getMonth() === 11) y += 1;
+      day = { date: y + '-' + dh[1] + '-' + dh[2], blocks: [] };
       days.push(day);
       return;
     }
