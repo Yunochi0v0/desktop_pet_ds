@@ -5218,3 +5218,12 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `findMacOcr()` 查找顺序：`MAC_OCR_PATH` → 打包后的 `process.resourcesPath/mac-ocr`
   → 开发时的 `vendor/mac-ocr/mac-ocr` → Homebrew / npm 全局。dev 与打包版都不再要求用户装。
 - 实测：用 vendored 二进制识别「请在周五前把报告发给张老师」，`shot:read` 返回 13 字。
+
+### 打包实测（同日）
+- `npm run pack` 出的 `dist/mac-arm64/Desktop Pet.app` 里确认有
+  `Contents/Resources/mac-ocr`（universal，可执行）。
+- 用 `env -u ELECTRON_RUN_AS_NODE "…/Desktop Pet" --remote-debugging-port=9334` 起打包版
+  （本机环境默认 `ELECTRON_RUN_AS_NODE=1`，不 unset 会当 node 跑并报 "bad option"），
+  CDP 调 `api.shotRead()` 识别「12月6日前把报销单交给财务」→ 原样返回，说明找不到全局
+  `mac-ocr` 时走的是包里的二进制。
+- 撤销授权码实测：关掉 IMAP 后用旧码跑 `mailTest` / `mailSync` → `auth` 中文提示、不崩。
