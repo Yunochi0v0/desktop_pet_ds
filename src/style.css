@@ -4568,3 +4568,44 @@ body.is-asleep *::after {
   border-top-color: rgba(120, 150, 210, 0.16);
   color: #8b98b0;
 }
+
+/* 待办行里的截止时间：点一下就地改 */
+.todo-due {
+  flex: 0 0 auto;
+  max-width: 96px;
+  padding: 1px 6px;
+  overflow: hidden;
+  border: 1px solid rgba(120, 150, 210, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #5d6f8c;
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.todo-due:hover {
+  border-color: rgba(77, 107, 254, 0.35);
+  color: #3f5bd6;
+}
+
+.todo-due.is-late {
+  border-color: rgba(224, 112, 95, 0.35);
+  background: rgba(224, 112, 95, 0.08);
+  color: #d0574a;
+}
+
+.todo-due-edit {
+  flex: 0 0 auto;
+  width: 138px;
+  padding: 1px 4px;
+  border: 1px solid rgba(77, 107, 254, 0.4);
+  border-radius: 6px;
+  background: #ffffff;
+  color: #26324a;
+  font-family: inherit;
+  font-size: 10px;
+}

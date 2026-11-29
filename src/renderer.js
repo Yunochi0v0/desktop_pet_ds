@@ -3211,6 +3211,55 @@ function makeTodoId() {
 }
 
 /** 生成一条任务 DOM。⚠️ 任务文字只用 textContent，绝不拼 innerHTML */
+/** Date → <input type="datetime-local"> 要的本地时间串 */
+function toLocalInputValue(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+    + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+}
+
+/** 就地改截止时间：把截止小标签换成 datetime-local，回车/失焦保存，Esc 取消 */
+function editTodoDue(anchor, todo) {
+  if (!anchor || !anchor.parentElement) return;
+  if (anchor.parentElement.querySelector('.todo-due-edit')) return;
+  const input = document.createElement('input');
+  input.type = 'datetime-local';
+  input.className = 'todo-due-edit';
+  const base = todo.dueAt ? new Date(todo.dueAt) : (() => {
+    const d = new Date();
+    d.setHours(18, 0, 0, 0);
+    return d;
+  })();
+  input.value = toLocalInputValue(base);
+
+  let settled = false;
+  const commit = () => {
+    if (settled) return;
+    settled = true;
+    const v = input.value;
+    const ts = v ? new Date(v).getTime() : 0;
+    todo.dueAt = Number.isFinite(ts) ? ts : 0;
+    todo.dueHasTime = Boolean(v);
+    persistTodos();
+    renderTodos();
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+    } else if (event.key === 'Escape') {
+      settled = true;
+      renderTodos();
+    }
+  });
+  input.addEventListener('blur', commit);
+  anchor.replaceWith(input);
+  input.focus();
+  if (typeof input.showPicker === 'function') {
+    try { input.showPicker(); } catch (err) { /* 有的平台不支持，忽略 */ }
+  }
+}
+
 function createTodoItem(todo) {
   const item = document.createElement('li');
   item.className = 'todo-item' + (todo.completed ? ' todo-item--done' : '')
@@ -3246,6 +3295,25 @@ function createTodoItem(todo) {
     toggleTodo(todo.id);
   });
 
+  let dueSlot = null;
+  if (todo.dueAt) {
+    const due = document.createElement('button');
+    due.type = 'button';
+    due.className = 'todo-due';
+    const label = window.TodoParse
+      ? window.TodoParse.formatDue(todo.dueAt, todo.dueHasTime)
+      : new Date(todo.dueAt).toLocaleDateString();
+    due.textContent = label;
+    due.title = '改截止时间';
+    if (!todo.completed && todo.dueAt < Date.now()) due.classList.add('is-late');
+    due.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      editTodoDue(due, todo);
+    });
+    dueSlot = due;
+  }
+
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'todo-del';
@@ -3260,6 +3328,7 @@ function createTodoItem(todo) {
 
   item.appendChild(check);
   item.appendChild(text);
+  if (dueSlot) item.appendChild(dueSlot);
   item.appendChild(del);
   return item;
 }
@@ -3362,15 +3431,22 @@ function addTodo(source) {
   const value = String(source == null ? '' : source).trim().slice(0, TODO_MAX_LEN);
   if (!value) return false;
 
+  // 「明天下午三点交报告」「周五前回邮件」：把时间从话里拆出来。
+  const parsed = window.TodoParse ? window.TodoParse.parse(value) : null;
+  const text = String((parsed && parsed.text) || value).trim().slice(0, TODO_MAX_LEN) || value;
+  const dueAt = parsed && parsed.dueAt ? parsed.dueAt : 0;
+  const dueHasTime = Boolean(parsed && parsed.dueHasTime);
+  const priority = parsed && parsed.priority != null ? parsed.priority : TODO_PRIORITY_DEFAULT;
+
   state.todos.push({
     id: makeTodoId(),
-    text: value,
+    text: text,
     completed: false,
     createdAt: Date.now(),
     completedAt: 0,
-    dueAt: 0,
-    dueHasTime: false,
-    priority: TODO_PRIORITY_DEFAULT,
+    dueAt: dueAt,
+    dueHasTime: dueHasTime,
+    priority: priority,
     source: 'manual',
     sourceRef: '',
     planId: '',

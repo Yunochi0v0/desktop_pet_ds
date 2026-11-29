@@ -287,9 +287,15 @@ function renderTask(item) {
 
   const dueText = fmtDue(item);
   if (dueText) {
-    const due = document.createElement('span');
+    const due = document.createElement('button');
+    due.type = 'button';
     due.className = 'due' + (isLate(item) ? ' is-late' : '');
     due.textContent = dueText;
+    due.title = '改截止时间';
+    due.addEventListener('click', (event) => {
+      event.stopPropagation();
+      editDue(due, item);
+    });
     li.appendChild(due);
   }
 
@@ -416,17 +422,65 @@ function renderHead() {
 // ---------------------------------------------------------------- 操作
 
 function addItem(text, priority) {
+  const parsed = window.TodoParse ? window.TodoParse.parse(text) : null;
+  const clean = String((parsed && parsed.text) || text).trim();
+  if (!clean) return;
   const item = normalize({
     id: newId(),
-    text: text,
+    text: clean,
     completed: false,
     createdAt: Date.now(),
-    priority: priority,
+    dueAt: parsed && parsed.dueAt ? parsed.dueAt : 0,
+    dueHasTime: Boolean(parsed && parsed.dueHasTime),
+    priority: priority == null ? (parsed && parsed.priority != null ? parsed.priority : 1) : priority,
     source: 'manual',
   });
   state.items.push(item);
   render();
   save();
+}
+
+/** 点截止时间就地改：回车保存、Esc 取消、清空表示没有截止 */
+function editDue(anchor, item) {
+  if (!anchor || !anchor.parentElement) return;
+  if (anchor.parentElement.querySelector('.due-edit')) return;
+  const input = document.createElement('input');
+  input.type = 'datetime-local';
+  input.className = 'due-edit';
+  const base = item.dueAt ? new Date(item.dueAt) : (() => {
+    const d = new Date();
+    d.setHours(18, 0, 0, 0);
+    return d;
+  })();
+  const pad = (n) => String(n).padStart(2, '0');
+  input.value = base.getFullYear() + '-' + pad(base.getMonth() + 1) + '-' + pad(base.getDate())
+    + 'T' + pad(base.getHours()) + ':' + pad(base.getMinutes());
+
+  let settled = false;
+  const commit = () => {
+    if (settled) return;
+    settled = true;
+    const ts = input.value ? new Date(input.value).getTime() : 0;
+    item.dueAt = Number.isFinite(ts) ? ts : 0;
+    item.dueHasTime = Boolean(input.value);
+    render();
+    save();
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+    } else if (event.key === 'Escape') {
+      settled = true;
+      render();
+    }
+  });
+  input.addEventListener('blur', commit);
+  anchor.replaceWith(input);
+  input.focus();
+  if (typeof input.showPicker === 'function') {
+    try { input.showPicker(); } catch (err) { /* 忽略 */ }
+  }
 }
 
 function toggle(id) {
@@ -609,7 +663,7 @@ function bind() {
   el.add.addEventListener('click', () => {
     const text = el.quick.value.trim();
     if (!text) return;
-    addItem(text, 1);
+    addItem(text, null);
     el.quick.value = '';
     el.quick.focus();
   });

@@ -824,3 +824,29 @@ textarea {
 .donut-seg.q3 { stroke: var(--q3); }
 
 .chart-base { stroke: rgba(120, 150, 210, 0.22); stroke-width: 1; }
+
+/* 截止时间改成按钮后，去掉按钮默认样式；点开是 datetime-local */
+.task .due {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.task .due:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.due-edit {
+  flex: 0 0 auto;
+  width: 132px;
+  padding: 1px 4px;
+  border: 1px solid rgba(77, 107, 254, 0.4);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 10.5px;
+}
