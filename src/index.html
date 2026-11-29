@@ -513,6 +513,67 @@
             </button>
           </section>
 
+          <!-- ---------- 邮箱（P2-a）：连用户自己的邮箱，只读 ---------- -->
+          <section class="settings-card" aria-labelledby="settings-mail-title">
+            <div class="settings-card-head">
+              <h3 id="settings-mail-title" class="settings-card-title">邮箱</h3>
+              <span class="settings-card-meta"><span id="mail-state">未连接</span></span>
+            </div>
+
+            <p class="settings-note">连的是你自己的邮箱。她只读你允许的最近邮件，用来提醒「谁找你、要你做什么」；不删信、不标已读，随时可以断开。</p>
+
+            <div id="mail-connected" hidden>
+              <p id="mail-address" class="mail-address"></p>
+              <p id="mail-last" class="settings-note"></p>
+              <div class="settings-row settings-row--buttons">
+                <button id="mail-sync" class="settings-btn" type="button">立即同步</button>
+                <button id="mail-disconnect" class="settings-danger" type="button">断开连接</button>
+              </div>
+            </div>
+
+            <div id="mail-form">
+              <details class="mail-guide">
+                <summary>怎么拿 16 位授权码</summary>
+                <ol class="mail-guide-steps">
+                  <li>浏览器登录 mail.qq.com；</li>
+                  <li>设置 → 账号与安全（旧版叫「账户」）；</li>
+                  <li>找到「POP3/IMAP/SMTP…服务」，开启 IMAP/SMTP；</li>
+                  <li>按提示扫码或验证密保；</li>
+                  <li>页面会显示一串 16 位授权码，只显示一次。</li>
+                </ol>
+                <p class="settings-note">授权码不是登录密码，只能收信；泄露了回这个页面关闭服务就立刻失效。</p>
+                <button id="mail-open-qq" class="settings-link" type="button">打开 QQ 邮箱设置</button>
+              </details>
+
+              <label class="setting-row">
+                <span><b>邮箱地址</b><small>你的QQ号@qq.com</small></span>
+                <input id="mail-user" class="settings-input" type="email" autocomplete="username" placeholder="12345@qq.com" />
+              </label>
+
+              <label class="setting-row">
+                <span><b>授权码</b><small>16 位，不是登录密码</small></span>
+                <input id="mail-pass" class="settings-input" type="password" autocomplete="off" placeholder="16 位授权码" />
+              </label>
+
+              <label class="setting-row">
+                <span><b>读取范围</b><small>默认只读收件箱</small></span>
+                <select id="mail-days" class="bubble-select settings-control" aria-label="读取范围">
+                  <option value="3">最近 3 天</option>
+                  <option value="7" selected>最近 7 天</option>
+                  <option value="14">最近 14 天</option>
+                  <option value="30">最近 30 天</option>
+                </select>
+              </label>
+
+              <p id="mail-error" class="mail-error" hidden></p>
+
+              <div class="settings-row settings-row--buttons">
+                <button id="mail-test" class="settings-btn" type="button">测试连接</button>
+                <button id="mail-save" class="settings-btn" type="button">连接</button>
+              </div>
+            </div>
+          </section>
+
           <!-- ---------- 区块三：声音与提醒（Phase 3.21） ---------- -->
           <section class="settings-card" aria-labelledby="settings-voice-title">
             <div class="settings-card-head">

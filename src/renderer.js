@@ -254,6 +254,21 @@ const memoryProfile = document.getElementById('memory-profile');
 const memoryList = document.getElementById('memory-list');
 const memoryAuto = document.getElementById('memory-auto');
 const memoryPauseBox = document.getElementById('memory-pause');
+// 邮箱（P2-a）
+const mailState = document.getElementById('mail-state');
+const mailForm = document.getElementById('mail-form');
+const mailConnected = document.getElementById('mail-connected');
+const mailAddress = document.getElementById('mail-address');
+const mailLast = document.getElementById('mail-last');
+const mailUser = document.getElementById('mail-user');
+const mailPass = document.getElementById('mail-pass');
+const mailDays = document.getElementById('mail-days');
+const mailError = document.getElementById('mail-error');
+const mailTestBtn = document.getElementById('mail-test');
+const mailSaveBtn = document.getElementById('mail-save');
+const mailSyncBtn = document.getElementById('mail-sync');
+const mailDisconnectBtn = document.getElementById('mail-disconnect');
+const mailOpenQQ = document.getElementById('mail-open-qq');
 const expressCurrent = document.getElementById('express-current');
 const expressSummary = document.getElementById('express-summary');
 const expressReset = document.getElementById('express-reset');
@@ -2209,6 +2224,15 @@ async function init() {
       setMemoryPause(Boolean(memoryPauseBox.checked));
     });
   }
+
+  if (mailTestBtn) mailTestBtn.addEventListener('click', onMailTest);
+  if (mailSaveBtn) mailSaveBtn.addEventListener('click', onMailSave);
+  if (mailSyncBtn) mailSyncBtn.addEventListener('click', onMailSync);
+  if (mailDisconnectBtn) mailDisconnectBtn.addEventListener('click', onMailDisconnect);
+  if (mailOpenQQ && api && typeof api.openUrl === 'function') {
+    mailOpenQQ.addEventListener('click', () => api.openUrl('https://mail.qq.com'));
+  }
+  loadMailStatus();
 
   if (expressReset) {
     expressReset.addEventListener('click', async () => {
@@ -5381,6 +5405,115 @@ async function distillMemory() {
     return false;
   } finally {
     state.distilling = false;
+  }
+}
+
+// —— 邮箱（P2-a）：连接、测试、同步、断开。凭据由主进程存，这里只发命令。 ——
+
+function showMailError(text) {
+  if (!mailError) return;
+  mailError.hidden = !text;
+  mailError.textContent = text || '';
+}
+
+function renderMailStatus(status) {
+  const st = status || { connected: false };
+  const connected = Boolean(st.connected);
+  if (mailState) mailState.textContent = connected ? '已连接' : '未连接';
+  if (mailForm) mailForm.hidden = connected;
+  if (mailConnected) mailConnected.hidden = !connected;
+  if (connected) {
+    if (mailAddress) mailAddress.textContent = st.addressMasked || '';
+    if (mailLast) {
+      if (st.lastSyncAt) {
+        const when = new Date(st.lastSyncAt).toLocaleString('zh-CN', { hour12: false });
+        mailLast.textContent = '上次同步：' + when + ' · 读到 ' + (st.lastCount || 0) + ' 封 · 只读最近 ' + (st.days || 7) + ' 天';
+      } else {
+        mailLast.textContent = '还没同步过 · 只读最近 ' + (st.days || 7) + ' 天';
+      }
+    }
+  }
+}
+
+async function loadMailStatus() {
+  if (!api || typeof api.mailStatus !== 'function') return;
+  try {
+    renderMailStatus(await api.mailStatus());
+  } catch (err) {
+    renderMailStatus({ connected: false });
+  }
+}
+
+function mailConfigFromForm() {
+  return {
+    user: String((mailUser && mailUser.value) || '').trim(),
+    pass: String((mailPass && mailPass.value) || '').replace(/\s+/g, ''),
+    days: Number((mailDays && mailDays.value) || 7),
+  };
+}
+
+async function onMailTest() {
+  if (!api || typeof api.mailTest !== 'function') return;
+  showMailError('');
+  if (mailTestBtn) { mailTestBtn.disabled = true; mailTestBtn.textContent = '连接中…'; }
+  try {
+    const res = await api.mailTest(mailConfigFromForm());
+    if (res && res.ok) {
+      showMailError('✓ ' + (res.message || '连上了'));
+    } else {
+      showMailError((res && res.message) || '连不上，检查地址和授权码');
+    }
+  } catch (err) {
+    showMailError('连不上，稍后再试');
+  } finally {
+    if (mailTestBtn) { mailTestBtn.disabled = false; mailTestBtn.textContent = '测试连接'; }
+  }
+}
+
+async function onMailSave() {
+  if (!api || typeof api.mailConnect !== 'function') return;
+  showMailError('');
+  if (mailSaveBtn) { mailSaveBtn.disabled = true; mailSaveBtn.textContent = '连接中…'; }
+  try {
+    const res = await api.mailConnect(mailConfigFromForm());
+    if (res && res.ok) {
+      if (mailPass) mailPass.value = '';
+      renderMailStatus(res.status);
+    } else {
+      showMailError((res && res.message) || '连接失败');
+    }
+  } catch (err) {
+    showMailError('连接失败，稍后再试');
+  } finally {
+    if (mailSaveBtn) { mailSaveBtn.disabled = false; mailSaveBtn.textContent = '连接'; }
+  }
+}
+
+async function onMailSync() {
+  if (!api || typeof api.mailSync !== 'function') return;
+  if (mailSyncBtn) { mailSyncBtn.disabled = true; mailSyncBtn.textContent = '同步中…'; }
+  try {
+    const res = await api.mailSync();
+    if (res && res.ok) {
+      renderMailStatus(res.status);
+    } else {
+      showMailError((res && res.message) || '同步失败');
+    }
+  } catch (err) {
+    showMailError('同步失败，稍后再试');
+  } finally {
+    if (mailSyncBtn) { mailSyncBtn.disabled = false; mailSyncBtn.textContent = '立即同步'; }
+  }
+}
+
+async function onMailDisconnect() {
+  if (!api || typeof api.mailDisconnect !== 'function') return;
+  if (typeof window.confirm === 'function' && !window.confirm('断开后本地不再保存授权码，邮箱本身不受影响。要断开吗？')) return;
+  try {
+    const res = await api.mailDisconnect();
+    if (res && res.ok) renderMailStatus(res.status);
+  } catch (err) {
+    /* 断开失败就保持现状 */
   }
 }
 

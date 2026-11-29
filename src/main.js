@@ -70,6 +70,7 @@ const {
 } = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
 const { PlanService } = require('./plan-service');
 const expressParams = require('./express-params');
+const mailService = require('./mail-service');
 const weeklyStore = require('./weekly-store');
 const archiveStore = require('./archive-store');
 const memoryStore = require('./memory-store');
@@ -2449,6 +2450,111 @@ function writeExpress(patch) {
   fs.renameSync(tmp, file);
   return next;
 }
+
+// —— 邮箱（只读，QQ 首发）—— 凭据进 secret.bin 的 mail:qq 条目，元信息进 userData/mail.json
+const MAIL_SECRET_KEY = 'mail:qq';
+
+function mailMetaFile() {
+  return path.join(app.getPath('userData'), 'mail.json');
+}
+
+function readMailMeta() {
+  try {
+    return JSON.parse(fs.readFileSync(mailMetaFile(), 'utf8')) || {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function writeMailMeta(meta) {
+  const file = mailMetaFile();
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(meta || {}, null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function readMailConfig() {
+  // 开发/测试时可以用环境变量，避免把授权码写进任何文件
+  if (!app.isPackaged && process.env.QQ_IMAP_USER && process.env.QQ_IMAP_PASS) {
+    return { user: process.env.QQ_IMAP_USER, pass: process.env.QQ_IMAP_PASS, days: readMailMeta().days || 7 };
+  }
+  const raw = readSecretEntries()[MAIL_SECRET_KEY];
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.user || !parsed.pass) return null;
+    return { user: parsed.user, pass: parsed.pass, days: readMailMeta().days || 7 };
+  } catch (err) {
+    return null;
+  }
+}
+
+function mailStatus() {
+  const cfg = readMailConfig();
+  const meta = readMailMeta();
+  if (!cfg) return { connected: false, addressMasked: '', days: meta.days || 7 };
+  return {
+    connected: true,
+    addressMasked: mailService.maskAddress(cfg.user),
+    days: cfg.days || 7,
+    lastSyncAt: meta.lastSyncAt || 0,
+    lastCount: meta.lastCount || 0,
+  };
+}
+
+ipcMain.handle('mail:status', (event) => {
+  if (!isTrustedSender(event)) return { connected: false };
+  return mailStatus();
+});
+
+ipcMain.handle('mail:test', async (event, cfg) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'io', message: '不允许' };
+  return mailService.testConnection(cfg);
+});
+
+ipcMain.handle('mail:connect', async (event, cfg) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'io', message: '不允许' };
+  const test = await mailService.testConnection(cfg);
+  if (!test.ok) return test;
+  const v = mailService.validateConfig(cfg);
+  if (!v.ok) return { ok: false, code: v.code, message: mailService.textFor(v.code) };
+  const entries = readSecretEntries();
+  entries[MAIL_SECRET_KEY] = JSON.stringify({ user: v.config.user, pass: v.config.pass });
+  if (!writeSecretEntries(entries)) return { ok: false, code: 'io', message: mailService.textFor('io') };
+  writeMailMeta({ days: v.config.days, connectedAt: Date.now() });
+  return { ok: true, total: test.total, status: mailStatus() };
+});
+
+ipcMain.handle('mail:disconnect', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  const entries = readSecretEntries();
+  delete entries[MAIL_SECRET_KEY];
+  writeSecretEntries(entries);
+  try {
+    writeMailMeta({});
+  } catch (err) {
+    /* 元信息删不掉不影响断开 */
+  }
+  return { ok: true, status: mailStatus() };
+});
+
+ipcMain.handle('mail:sync', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'io', message: '不允许' };
+  const cfg = readMailConfig();
+  if (!cfg) return { ok: false, code: 'auth', message: '还没有连接邮箱' };
+  const res = await mailService.fetchRecent(cfg, { limit: 12 });
+  if (!res.ok) return res;
+  const meta = readMailMeta();
+  meta.lastSyncAt = Date.now();
+  meta.lastCount = res.messages.length;
+  meta.days = cfg.days;
+  try {
+    writeMailMeta(meta);
+  } catch (err) {
+    /* 元信息写不下不影响这次同步 */
+  }
+  return { ok: true, count: res.messages.length, messages: res.messages, status: mailStatus() };
+});
 
 ipcMain.handle('express:get', (event) => {
   if (!isTrustedSender(event)) return expressParams.normalize(null);

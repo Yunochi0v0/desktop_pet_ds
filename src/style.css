@@ -4747,3 +4747,109 @@ body.is-asleep *::after {
   flex: 0 0 auto;
   font-size: 10.5px;
 }
+
+/* 邮箱（P2-a）：地址、教程、错误行 */
+.mail-address {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: #26324a;
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-guide {
+  margin: 2px 0 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(120, 150, 210, 0.22);
+  border-radius: 10px;
+  background: rgba(120, 150, 210, 0.06);
+}
+
+.mail-guide summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: #3f5bd6;
+  list-style: none;
+}
+
+.mail-guide summary::-webkit-details-marker {
+  display: none;
+}
+
+.mail-guide summary::before {
+  content: '＋ ';
+}
+
+.mail-guide[open] summary::before {
+  content: '－ ';
+}
+
+.mail-guide-steps {
+  margin: 6px 0 4px;
+  padding-left: 16px;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: #4c5b76;
+}
+
+.mail-error {
+  margin: 4px 0 8px;
+  font-size: 10.5px;
+  color: #c2554a;
+}
+
+.settings-input {
+  flex: 0 0 46%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid rgba(120, 150, 210, 0.3);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #26324a;
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.settings-input:focus {
+  outline: none;
+  border-color: rgba(77, 107, 254, 0.5);
+}
+
+.express-current[hidden] {
+  display: none;
+}
+
+/* 邮箱表单：标签在上、控件在下（气泡只有 300px 宽，横排会挤） */
+#mail-form .setting-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  margin: 0 0 9px;
+}
+
+#mail-form .setting-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11.5px;
+  color: #26324a;
+}
+
+#mail-form .setting-row small {
+  color: #7b8aa6;
+  font-size: 10px;
+  font-weight: 400;
+}
+
+#mail-form .settings-input {
+  flex: none;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+}
+
+#mail-form .settings-row--buttons {
+  flex-direction: row;
+  gap: 6px;
+}

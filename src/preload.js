@@ -832,6 +832,26 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /** 在 Finder / 资源管理器里定位计划文件夹 */
+  mailStatus() {
+    return ipcRenderer.invoke('mail:status');
+  },
+
+  mailTest(cfg) {
+    return ipcRenderer.invoke('mail:test', cfg || {});
+  },
+
+  mailConnect(cfg) {
+    return ipcRenderer.invoke('mail:connect', cfg || {});
+  },
+
+  mailDisconnect() {
+    return ipcRenderer.invoke('mail:disconnect');
+  },
+
+  mailSync() {
+    return ipcRenderer.invoke('mail:sync');
+  },
+
   expressGet() {
     return ipcRenderer.invoke('express:get');
   },
