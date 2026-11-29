@@ -85,3 +85,19 @@ test('save：文件里的手写行没有 id 也能读回来', () => {
   assert.equal(res.items[0].text, '手写的任务');
   assert.match(res.items[0].id, /^[0-9a-f]{6}$/);
 });
+
+test('save：别处手写、没带标记的行，原样保留不被补 !1', () => {
+  const { svc } = make('2026-11-29T10:00:00');
+  svc.load();
+  svc.save([{ id: 1, text: '一' }], []);
+
+  const file = svc.current().file;
+  fs.appendFileSync(file, '\n## 手写区\n- [ ] 手写的一行 ^manual1\n');
+
+  const res = svc.save([{ id: 1, text: '一', completed: true }], []);
+  assert.equal(res.ok, true);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /- \[ \] 手写的一行 \^manual1/);
+  assert.doesNotMatch(text, /手写的一行 !1/);
+  assert.match(text, /- \[x\] 一/);
+});

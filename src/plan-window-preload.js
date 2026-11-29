@@ -10,4 +10,5 @@ contextBridge.exposeInMainWorld('planAPI', {
   reveal: () => ipcRenderer.invoke('plan:reveal'),
   files: (kind) => ipcRenderer.invoke('plan:files', kind),
   read: (kind, name) => ipcRenderer.invoke('plan:read', kind, name),
+  onChanged: (cb) => ipcRenderer.on('plan:changed', (_event, items) => cb(items)),
 });

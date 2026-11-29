@@ -45,8 +45,8 @@ async function save() {
   const res = await api.save(week.items, []);
   if (res && res.ok) {
     week.items = res.items;
-    setStatus(res.conflicts && res.conflicts.length ? '已合并（有冲突）' : '已保存');
     renderWeek();
+    setStatus(res.conflicts && res.conflicts.length ? '已合并（有冲突）' : '已保存');
   } else {
     setStatus('保存失败');
   }
@@ -175,6 +175,13 @@ async function boot() {
     b.addEventListener('click', () => show(b.dataset.tab));
   }
   document.getElementById('reveal').addEventListener('click', () => api.reveal());
+  if (typeof api.onChanged === 'function') {
+    api.onChanged((items) => {
+      if (!Array.isArray(items)) return;
+      week.items = items;
+      if (tab === 'week' && !docCache) renderWeek();
+    });
+  }
   renderWeek();
 }
 

@@ -2410,6 +2410,18 @@ function writeTodoReminderMap(map) {
   }
 }
 
+/** 计划变了：把最新列表推给桌宠和「我的计划」窗口，两边不用手动刷新 */
+function broadcastPlan(items) {
+  for (const w of [mainWindow, planWindow]) {
+    if (!w || w.isDestroyed() || w.webContents.isDestroyed()) continue;
+    try {
+      w.webContents.send('plan:changed', items);
+    } catch (err) {
+      /* 窗口正在关，忽略 */
+    }
+  }
+}
+
 function syncTodoReminders(items) {
   if (!Array.isArray(items)) return;
   const r = initReminders();
@@ -2459,7 +2471,10 @@ ipcMain.handle('plan:save', (event, todos, deletes) => {
   if (!isTrustedSender(event)) return { ok: false, code: 'untrusted' };
   try {
     const res = getPlanService().save(todos, deletes);
-    if (res && res.ok) syncTodoReminders(res.items);
+    if (res && res.ok) {
+      syncTodoReminders(res.items);
+      broadcastPlan(res.items);
+    }
     return res;
   } catch (err) {
     console.warn('[PromptPet] 计划写入失败：' + err.message);

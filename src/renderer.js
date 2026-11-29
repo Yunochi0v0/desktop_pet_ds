@@ -3576,6 +3576,15 @@ function initTodo() {
   bindTodoEvents();
   renderTodos();
 
+  // 「我的计划」窗口改了东西：只刷新显示，不再回写（避免两边互相触发）
+  if (api && typeof api.onPlanChanged === 'function') {
+    api.onPlanChanged((items) => {
+      if (!Array.isArray(items)) return;
+      state.todos = items.map(normalizeTodo).filter(Boolean);
+      renderTodos();
+    });
+  }
+
   // 文件是唯一事实来源：能读到就以文件为准，读不到再把本地缓存迁过去
   if (!api || typeof api.planLoad !== 'function') return;
   api.planLoad()

@@ -95,7 +95,18 @@ class PlanService {
       if (!wanted.has(key)) gone.push(key);
     }
 
-    const nextText = store.applyChanges(diskText, { upserts: merged.items, deletes: gone });
+    // 只回写「渲染层真正改过的」和「渲染层新建的」行：
+    // 别处手写/别的窗口加进文件的条目原样留着，不被重新排版（否则会被补上 !1）。
+    const baseById = new Map(this.base.map((it) => [it.id, it]));
+    const localById = new Map(local.map((it) => [it.id, it]));
+    const upserts = merged.items.filter((it) => {
+      const mine = localById.get(it.id);
+      if (!mine) return false;
+      const before = baseById.get(it.id);
+      return !before || !store.sameItem(before, mine);
+    });
+
+    const nextText = store.applyChanges(diskText, { upserts: upserts, deletes: gone });
     const wrote = store.writePlan(this.file, nextText, diskSha);
     if (!wrote.ok) return { ok: false, code: wrote.code || 'io', file: this.file };
 

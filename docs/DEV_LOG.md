@@ -4970,3 +4970,15 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 渲染层：`normalizeTodo` 补 `dueAt/dueHasTime/priority/source/...`，id 统一成字符串；`persistTodos` 除 localStorage 外串行写本周文件；`deleteTodo` 记删除队列；待办头部加「我的计划」入口；未完成按 象限→截止→创建时间 排序，左侧色点标轻重缓急。
 - 新增 `src/journal-store.js`：小结写 `日记/YYYY-MM-DD.md` 的自动块（保留块外文字），14 天挪进 `归档/日记/`，再 30 天真删；`openDailySummary()` 时落一份。
 - 验证：`npm test` **429/0**（新增 plan-store 21、plan-service 6、journal-store 6）；`node --check` main / renderer / preload / plan-window 通过。**未跑 `npm start`**：本会话沙箱禁止 Electron 写 `~/Library/Application Support`，桌面点选与窗口验收待下一次手工。
+
+### 2026-11-29 真机验收（CDP 连真实 Electron）
+
+- 起 `electron . --remote-debugging-port=9333`，从桌宠窗口与「我的计划」窗口两边点：
+  - 老待办 `{id,text,completed}` 自动迁进本周 md（`stat=1/1`），id 原样保留；
+  - 新建待办 → 文件出现 `@截止 !0 ^id`，气泡行带 `todo-item--p0`，`todo-reminders.json` 出现映射；
+  - 计划窗口四格数量正确，点色点 0→1、勾选框 → 文件 `!1` / `[x]` 与 `stat` 同步；
+  - 归档 / 日记 / 关于我三个页签分别列出周文件、日记、空态文案；
+  - 勾完待办，提醒映射自动清空（撤销生效）；
+  - 看小结时写 `日记/YYYY-MM-DD.md` 自动块，块外文字保留。
+- 当场修掉两个问题：① 别处手写的任务行在保存时被补上 `!1`（`plan-service.save` 现在只回写渲染层改过/新建的行）；② 一个窗口改完，另一个窗口不刷新（主进程 `broadcastPlan` + 两边 `plan:changed` 订阅）。
+- 回归：`npm test` **430/0**；测试产生的待办、日记与提醒映射已清掉，用户原有「你好」与本周文件恢复原样。

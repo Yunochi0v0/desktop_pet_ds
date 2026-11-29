@@ -841,6 +841,19 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('plan:open');
   },
 
+  /** 另一个窗口改了计划：监听最新列表 */
+  onPlanChanged(cb) {
+    const fn = (_event, items) => {
+      try {
+        cb(items);
+      } catch (err) {
+        /* 渲染层自己的错，不影响事件链 */
+      }
+    };
+    ipcRenderer.on('plan:changed', fn);
+    return () => ipcRenderer.removeListener('plan:changed', fn);
+  },
+
   /** 把当天小结写进日记文件（自动块，不碰用户写的内容） */
   journalWrite(summary) {
     return ipcRenderer.invoke('journal:write', summary);
