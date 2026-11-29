@@ -2235,6 +2235,8 @@ async function init() {
 
   if (mailTestBtn) mailTestBtn.addEventListener('click', onMailTest);
   if (shotBtn) shotBtn.addEventListener('click', onReadShot);
+  // 截图识字用 macOS 的 Vision（mac-ocr 是 Mach-O），Windows 上没有，先不露按钮。
+  if (shotBtn && api.platform !== 'darwin') shotBtn.hidden = true;
   if (mailSaveBtn) mailSaveBtn.addEventListener('click', onMailSave);
   if (mailSyncBtn) mailSyncBtn.addEventListener('click', onMailSync);
   if (mailDisconnectBtn) mailDisconnectBtn.addEventListener('click', onMailDisconnect);

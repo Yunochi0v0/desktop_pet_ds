@@ -5227,3 +5227,15 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   CDP 调 `api.shotRead()` 识别「12月6日前把报销单交给财务」→ 原样返回，说明找不到全局
   `mac-ocr` 时走的是包里的二进制。
 - 撤销授权码实测：关掉 IMAP 后用旧码跑 `mailTest` / `mailSync` → `auth` 中文提示、不崩。
+
+## 2026-11-29 · 「今天」改名「待办」、记忆开关字号、Windows 包
+
+- 用户指出「先别记」一行比「自动整理记忆」大一号：第二个开关漏了 `memory-auto-row` 类，
+  `b` 落到浏览器默认 16px 粗体。补类并加 `line-height`，两行现在同为 13px/600 + 11.5px 说明。
+- 按用户要求把页面名「今天」改成「待办」：页签、面板标题、窗口标题与 `<h1>`、
+  底部入口「打开待办 →」、区域 aria-label；「今天的数字」改「今日数字」。
+  日记里的「今天想记点什么」等语义文案保持不动。
+- Windows 交叉打包：`npm run pack:win` 产出 `dist/win-unpacked/Desktop Pet.exe`（x64），
+  `resources` 里只有 `app.asar + docs`，没有 mac-ocr（`mac.extraResources` 只对 mac 生效）。
+- 截图识字依赖 macOS Vision，Windows 上不露「从截图读」按钮（`api.platform !== 'darwin'` 时隐藏）。
+- `npm test` 468/0。
