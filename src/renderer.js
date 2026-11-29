@@ -10539,6 +10539,74 @@ async function handleLocalIntent(text) {
 // -----------------------------------------------------------------------------
 // 发送流程
 // -----------------------------------------------------------------------------
+/**
+ * 待办的口语指令：只在聊天里拦截很窄的几种说法，其余照常走模型。
+ * 返回一句回复；不是待办指令就返回 null。
+ */
+const TODO_ASK_RE = /(今天|今日)\s*(还|又)?\s*(有|剩)?\s*(哪几件|哪些|什么要?做|要做什么|待办)/;
+const TODO_MOVE_RE = /^把(.+?)(?:挪|改|放|移|推)到(.+)$/;
+const TODO_DELETE_RE = /^(?:删掉|删了|去掉|移除)(.+)$/;
+const TODO_DONE_RE = /^(?:完成|勾掉|做完了?)(.+)$/;
+
+function findTodoByWords(words) {
+  const needle = String(words || '')
+    .replace(/[「」“”"'《》\s]/g, '')
+    .replace(/那个|这条|那条|任务|待办/g, '')
+    .trim();
+  if (!needle) return null;
+  const pending = state.todos.filter((t) => !t.completed);
+  const exact = pending.find((t) => t.text === needle);
+  if (exact) return exact;
+  return pending.find((t) => t.text.includes(needle) || needle.includes(t.text)) || null;
+}
+
+function todoListLine(list) {
+  return list.slice(0, 6).map((t, i) => (i + 1) + '. ' + t.text + (t.dueAt ? '（' + TodoParse.formatDue(t.dueAt, t.dueHasTime) + '）' : '')).join('\n');
+}
+
+function tryTodoIntent(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+
+  if (TODO_ASK_RE.test(raw) && !TODO_MOVE_RE.test(raw)) {
+    const pending = state.todos.filter((t) => !t.completed);
+    if (!pending.length) return '今天没有待办，清空了。';
+    const lines = todoListLine(pending);
+    return '今天还有 ' + pending.length + ' 件：\n' + lines;
+  }
+
+  const move = TODO_MOVE_RE.exec(raw);
+  if (move) {
+    const item = findTodoByWords(move[1]);
+    if (!item) return '没找到「' + move[1].trim() + '」，你再说一次名字？';
+    const parsed = TodoParse.parse(move[2].trim(), Date.now());
+    if (!parsed.dueAt) return '「' + move[2].trim() + '」是哪天？我没听清。';
+    item.dueAt = parsed.dueAt;
+    item.dueHasTime = parsed.dueHasTime;
+    persistTodos();
+    renderTodos();
+    return '挪好了：' + item.text + ' → ' + TodoParse.formatDue(item.dueAt, item.dueHasTime) + '。';
+  }
+
+  const del = TODO_DELETE_RE.exec(raw);
+  if (del) {
+    const item = findTodoByWords(del[1]);
+    if (!item) return '没找到要删的那条。';
+    deleteTodo(item.id);
+    return '删了：' + item.text + '。';
+  }
+
+  const done = TODO_DONE_RE.exec(raw);
+  if (done) {
+    const item = findTodoByWords(done[1]);
+    if (!item) return '没找到这条待办。';
+    toggleTodo(item.id);
+    return '勾掉了：' + item.text + '。';
+  }
+
+  return null;
+}
+
 async function onSend() {
   if (!bubbleInput) return;
 
@@ -10576,6 +10644,16 @@ async function onSend() {
     state.sending = false;
     updateSendState();
   };
+
+  // 待办口语指令：问今天几件 / 挪期 / 删 / 勾掉。命中就不进模型，避免污染聊天记忆。
+  const todoReply = tryTodoIntent(text);
+  if (todoReply) {
+    appendMessage('assistant', todoReply);
+    if (readSpeechOn()) speakText(plainForSpeech(todoReply));
+    releaseSendLock();
+    setTag(idleTag());
+    return;
+  }
 
   // [AI-GEN] Phase 5.1：延时提醒优先于聊天。
   //   ① 同样在「有没有 API key」之前：设提醒不该先要 key；
