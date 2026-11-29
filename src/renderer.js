@@ -2571,8 +2571,7 @@ function applyBubbleExpanded(expanded, options) {
   bubble.dataset.expanded = on ? 'true' : 'false';
   if (on) {
     bubble.style.setProperty('--bubble-w', BUBBLE_EXPANDED_W);
-    // 放大只放宽，不钉死高度：内容少的时候不留一大片空白
-    bubble.style.removeProperty('--bubble-h');
+    bubble.style.setProperty('--bubble-h', BUBBLE_EXPANDED_H);
     bubble.style.setProperty('--bubble-max-h', BUBBLE_EXPANDED_H);
   } else {
     // 删掉内联变量 = 退回 CSS 里的默认宽度和 --bubble-max-h
