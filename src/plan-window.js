@@ -580,6 +580,17 @@ async function loadFiles(kind) {
       el.fileList.appendChild(li);
       return;
     }
+    if (kind === 'memory') {
+      const clear = document.createElement('li');
+      clear.className = 'clear-all';
+      clear.textContent = '清空全部对话摘要';
+      clear.addEventListener('click', async () => {
+        const res = await api.digestClear();
+        if (res && res.ok) loadFiles('memory');
+      });
+      el.fileList.appendChild(clear);
+    }
+
     items.forEach((file) => {
       const li = document.createElement('li');
       const name = document.createElement('span');
@@ -589,6 +600,19 @@ async function loadFiles(kind) {
       when.textContent = new Date(file.mtime).toLocaleDateString('zh-CN');
       li.appendChild(name);
       li.appendChild(when);
+      if (kind === 'memory') {
+        const del = document.createElement('span');
+        del.className = 'del';
+        del.textContent = '✕';
+        del.title = '忘掉这一天的摘要';
+        del.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          const day = file.name.replace(/^.*\//, '').replace(/\.md$/, '');
+          const res = await api.digestDelete(day);
+          if (res && res.ok) loadFiles('memory');
+        });
+        li.appendChild(del);
+      }
       li.addEventListener('click', () => showFile(kind, file.name));
       el.fileList.appendChild(li);
     });
@@ -607,7 +631,8 @@ async function showFile(kind, name) {
     if (!res || !res.ok) return;
     el.fileList.hidden = true;
     el.fileBody.hidden = false;
-    el.fileBody.textContent = res.text;
+    // 元信息注释（pet:plan / pet:digest…）不给用户看，只留正文
+    el.fileBody.textContent = String(res.text || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\n{3,}/g, '\n\n').trim();
   } catch (err) {
     /* 读不到就保持列表 */
   }

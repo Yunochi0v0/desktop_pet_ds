@@ -70,7 +70,9 @@ const {
 } = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
 const { PlanService } = require('./plan-service');
 const weeklyStore = require('./weekly-store');
-const archiveStore = require('./archive-store'); // P0：计划文件（待办唯一事实来源）
+const archiveStore = require('./archive-store');
+const memoryStore = require('./memory-store');
+const planStore = require('./plan-store'); // P0：计划文件（待办唯一事实来源）
 const journalStore = require('./journal-store'); // P0：日记落盘与 14 天清理
 
 // -----------------------------------------------------------------------------
@@ -2580,6 +2582,41 @@ function planDirFor(kind) {
 }
 
 const PLAN_REL_RE = /^[^/\\]+(?:\/[^/\\]+)?\.md$/;
+
+ipcMain.handle('memory:day', (event, day) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };
+  return memoryStore.readDigest(day, { root: planStore.planRoot() });
+});
+
+ipcMain.handle('memory:digest', (event, day, text) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };
+  if (typeof text !== 'string') return { ok: false, code: 'text' };
+  return memoryStore.writeDigest(day, text, { root: planStore.planRoot() });
+});
+
+ipcMain.handle('memory:digest-delete', (event, day) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };
+  return memoryStore.deleteDigest(day, { root: planStore.planRoot() });
+});
+
+ipcMain.handle('memory:digest-clear', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  return memoryStore.clearDigests({ root: planStore.planRoot() });
+});
+
+ipcMain.handle('memory:profile-get', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  return memoryStore.readProfile({ root: planStore.planRoot() });
+});
+
+ipcMain.handle('memory:profile-set', (event, text) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (typeof text !== 'string') return { ok: false, code: 'text' };
+  return memoryStore.writeProfile(text, { root: planStore.planRoot() });
+});
 
 ipcMain.handle('plan:files', (event, kind) => {
   if (!isTrustedSender(event)) return { ok: false, items: [] };

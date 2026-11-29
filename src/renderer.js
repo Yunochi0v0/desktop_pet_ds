@@ -2157,6 +2157,18 @@ async function init() {
   state.episodes = readEpisodes();
   state.profile = readProfile();
   state.lastSeenAt = readLastSeen();
+
+  // 记忆文件优先：记忆/关于我.md 是人能直接改的那一份，localStorage 只是缓存
+  if (api && typeof api.memoryProfileGet === 'function') {
+    api.memoryProfileGet()
+      .then((res) => {
+        if (res && res.ok && res.text) {
+          state.profile = String(res.text).slice(0, 300);
+          writeProfile(state.profile);
+        }
+      })
+      .catch(() => {});
+  }
   // 隔了很久才回来 = 一次行为事件，不是文字消息。
   // 延迟几秒，避开开机动画和模型连接的窗口期；没 key / 没网会静默跳过。
   if (state.lastSeenAt > 0 && Date.now() - state.lastSeenAt >= ABSENCE_MS) {
@@ -5232,6 +5244,12 @@ function mergeEpisodes(list) {
  *   ② 任何失败都静默：没 key、断网、模型返回垃圾，都不该让聊天报错；
  *   ③ 只读 state.history，不写 chat_history —— 压缩失败不会让对话记录变少。
  */
+function todayDigestKey(now) {
+  const d = now ? new Date(now) : new Date();
+  const pad = (n) => (n < 10 ? '0' + n : String(n));
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+}
+
 async function distillMemory() {
   if (state.distilling) return false;
   // 记忆整理也走主进程：它用的是「当前模型」的 Key，不能是某个全局 Key
@@ -5242,6 +5260,17 @@ async function distillMemory() {
 
   state.distilling = true;
   try {
+    const day = todayDigestKey();
+    let todayDigest = '';
+    if (api && typeof api.memoryDay === 'function') {
+      try {
+        const prev = await api.memoryDay(day);
+        if (prev && prev.ok) todayDigest = String(prev.text || '');
+      } catch (err) {
+        todayDigest = '';
+      }
+    }
+
     const transcript = recent
       .map((entry) => `${entry.role === 'user' ? '用户' : '你'}：${entry.content}`)
       .join('\n');
@@ -5249,12 +5278,13 @@ async function distillMemory() {
     const system = [
       '你是桌宠的记忆整理器。把下面这段对话压成最多 3 条「她视角」的记忆。',
       '只输出一个 JSON 对象，不要解释、不要 Markdown：',
-      '{"episodes":[{"topic":"不超过8字","text":"她视角的一句话事实","importance":0.0-1.0}],"profile":"关于用户的稳定画像，最多60字，没有新信息就留空"}',
+      '{"episodes":[{"topic":"不超过8字","text":"她视角的一句话事实","importance":0.0-1.0}],"profile":"关于用户的稳定画像，最多60字，没有新信息就留空","digest":"今天到目前为止的对话摘要，100—200字"}',
       '规则：',
       '1. text 用她的口吻和判断写，例如「同一个 bug 问到第三次了，他还没看日志」，不要摘抄原话；',
       '2. 只记具体发生过的事、持续的项目、明确的偏好或雷点；',
       '3. 寒暄、一次性的情绪、没有信息量的对话不要记；',
-      '4. profile 是长期稳定的认识，不要写这一段里的临时情绪。',
+      '4. profile 是长期稳定的认识，不要写这一段里的临时情绪；',
+      '5. digest 要把「今天已有的摘要」和这段对话合起来写成 100—200 字的当天摘要：只留结论、约定、情绪线索，不引用原话，不写寒暄；没有新内容就原样保留已有摘要。',
     ].join('\n');
 
     const res = await api.ai.complete({
@@ -5262,7 +5292,10 @@ async function distillMemory() {
       body: {
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: transcript },
+          {
+            role: 'user',
+            content: (todayDigest ? '今天已有的摘要：\n' + todayDigest + '\n\n最近这段对话：\n' : '') + transcript,
+          },
         ],
         stream: false,
         // 内部任务要更小的额度：主进程会取 min(模型上限, 这里)
@@ -5285,6 +5318,22 @@ async function distillMemory() {
     if (profile) {
       state.profile = profile.slice(0, 300);
       writeProfile(state.profile);
+      if (api && typeof api.memoryProfileSet === 'function') {
+        try {
+          await api.memoryProfileSet(state.profile);
+        } catch (err) {
+          /* 文件写失败时 localStorage 里还有一份 */
+        }
+      }
+    }
+
+    const digest = typeof parsed.digest === 'string' ? parsed.digest.trim() : '';
+    if (digest && api && typeof api.memoryDigest === 'function') {
+      try {
+        await api.memoryDigest(day, digest);
+      } catch (err) {
+        /* 摘要写失败不影响这一轮记忆 */
+      }
     }
 
     state.episodePending = 0;

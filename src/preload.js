@@ -832,6 +832,30 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /** 在 Finder / 资源管理器里定位计划文件夹 */
+  memoryDay(day) {
+    return ipcRenderer.invoke('memory:day', String(day == null ? '' : day));
+  },
+
+  memoryDigestDelete(day) {
+    return ipcRenderer.invoke('memory:digest-delete', String(day == null ? '' : day));
+  },
+
+  memoryDigestClear() {
+    return ipcRenderer.invoke('memory:digest-clear');
+  },
+
+  memoryProfileGet() {
+    return ipcRenderer.invoke('memory:profile-get');
+  },
+
+  memoryProfileSet(text) {
+    return ipcRenderer.invoke('memory:profile-set', String(text == null ? '' : text));
+  },
+
+  memoryDigest(day, text) {
+    return ipcRenderer.invoke('memory:digest', String(day == null ? '' : day), String(text == null ? '' : text));
+  },
+
   planReveal() {
     return ipcRenderer.invoke('plan:reveal');
   },
