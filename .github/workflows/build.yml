@@ -59,10 +59,13 @@ jobs:
 
       - run: npm test
 
-      - name: Build macOS app (arm64, zip)
-        run: npx electron-builder --mac zip --arm64 --publish never
+      - name: Build macOS app (arm64)
+        run: npx electron-builder --mac dir --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Zip app with ditto
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/mac-arm64/Desktop Pet.app" "dist/Desktop-Pet-arm64.zip"
 
       - uses: actions/upload-artifact@v4
         with:
