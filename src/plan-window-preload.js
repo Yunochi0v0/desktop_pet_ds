@@ -15,5 +15,7 @@ contextBridge.exposeInMainWorld('planAPI', {
   note: (text) => ipcRenderer.invoke('journal:note', text),
   onChanged: (cb) => ipcRenderer.on('plan:changed', (_event, items) => cb(items)),
   digestDelete: (day) => ipcRenderer.invoke('memory:digest-delete', day),
+  profileGet: () => ipcRenderer.invoke('memory:profile-get'),
+  profileSet: (text) => ipcRenderer.invoke('memory:profile-set', text),
   digestClear: () => ipcRenderer.invoke('memory:digest-clear'),
 });

@@ -632,7 +632,28 @@ async function showFile(kind, name) {
     el.fileList.hidden = true;
     el.fileBody.hidden = false;
     // 元信息注释（pet:plan / pet:digest…）不给用户看，只留正文
-    el.fileBody.textContent = String(res.text || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    const clean = String(res.text || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    el.fileBody.textContent = clean;
+
+    // 「关于我」是唯一一份鼓励人直接改的记忆：就地给一个编辑框
+    if (kind === 'memory' && /关于我\.md$/.test(name)) {
+      const box = document.createElement('textarea');
+      box.className = 'file-edit';
+      box.value = clean;
+      box.placeholder = '她还记得关于你的哪些事？可以直接改。';
+      const save = document.createElement('button');
+      save.className = 'file-save';
+      save.type = 'button';
+      save.textContent = '保存';
+      save.addEventListener('click', async () => {
+        const res2 = await api.profileSet(box.value);
+        save.textContent = res2 && res2.ok ? '已保存' : '保存失败';
+        setTimeout(() => { save.textContent = '保存'; }, 1500);
+      });
+      el.fileBody.textContent = '';
+      el.fileBody.appendChild(box);
+      el.fileBody.appendChild(save);
+    }
   } catch (err) {
     /* 读不到就保持列表 */
   }
