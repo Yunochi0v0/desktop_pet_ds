@@ -5239,3 +5239,8 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   `resources` 里只有 `app.asar + docs`，没有 mac-ocr（`mac.extraResources` 只对 mac 生效）。
 - 截图识字依赖 macOS Vision，Windows 上不露「从截图读」按钮（`api.platform !== 'darwin'` 时隐藏）。
 - `npm test` 468/0。
+
+- `npm run dist:win` 也跑通（mac 上交叉打 Windows，不需要 wine）：
+  `dist/Desktop-Pet-0.3.3-setup-x64.exe`（约 176MB）与
+  `dist/Desktop-Pet-0.3.3-portable-x64.exe`（约 164MB），未签名，首次运行会被 SmartScreen 拦。
+- 未在真 Windows 上启动过这两个包；只确认了文件产出与 `win-unpacked` 结构。
