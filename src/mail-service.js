@@ -128,7 +128,9 @@ async function fetchRecent(cfg, options) {
       const out = [];
       const lock = await client.getMailboxLock('INBOX');
       try {
-        const uids = await client.search({ since: since, seen: false }, { uid: true });
+        // 读最近 N 天，不只看未读：多数人的收件箱读过了，只筛未读会永远是 0。
+        // 重复由草稿去重（标题 / 已有待办）兜住，不用 seen 过滤。
+        const uids = await client.search({ since: since }, { uid: true });
         const take = (Array.isArray(uids) ? uids : []).slice(-limit);
         for (const uid of take) {
           const msg = await client.fetchOne(uid, { envelope: true, source: true, internalDate: true }, { uid: true });
