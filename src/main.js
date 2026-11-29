@@ -69,7 +69,8 @@ const {
   formatClock,
 } = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
 const { PlanService } = require('./plan-service');
-const weeklyStore = require('./weekly-store'); // P0：计划文件（待办唯一事实来源）
+const weeklyStore = require('./weekly-store');
+const archiveStore = require('./archive-store'); // P0：计划文件（待办唯一事实来源）
 const journalStore = require('./journal-store'); // P0：日记落盘与 14 天清理
 
 // -----------------------------------------------------------------------------
@@ -2464,9 +2465,12 @@ ipcMain.handle('plan:load', (event) => {
     // 每周第一次打开：给上一周补一份周报（本地模板，不调模型）
     if (res.ok) {
       try {
-        weeklyStore.maybeWrite({ root: res.dir, now: Date.now() });
+        const now = Date.now();
+        weeklyStore.maybeWrite({ root: res.dir, now: now });
+        archiveStore.maybeArchive({ root: res.dir, now: now });
+        archiveStore.cleanupArchive({ root: res.dir, now: now });
       } catch (err) {
-        console.warn('[PromptPet] 周报写入失败：' + err.message);
+        console.warn('[PromptPet] 周报/归档失败：' + err.message);
       }
     }
     return res;
@@ -2575,20 +2579,28 @@ function planDirFor(kind) {
   return paths.plans;
 }
 
-const PLAN_FILE_RE = /^[^/\\]+?\.md$/;
+const PLAN_REL_RE = /^[^/\\]+(?:\/[^/\\]+)?\.md$/;
 
 ipcMain.handle('plan:files', (event, kind) => {
   if (!isTrustedSender(event)) return { ok: false, items: [] };
   try {
     const dir = planDirFor(kind);
-    const items = fs
-      .readdirSync(dir)
-      .filter((name) => PLAN_FILE_RE.test(name))
-      .map((name) => {
-        const st = fs.statSync(path.join(dir, name));
-        return { name: name, mtime: st.mtimeMs };
-      })
-      .sort((a, b) => b.mtime - a.mtime);
+    const items = [];
+    // 归档会按月份分子目录（归档/计划/YYYY-MM/），这里递归一遍，最多两层。
+    const walk = (base, rel) => {
+      fs.readdirSync(base).forEach((name) => {
+        const full = path.join(base, name);
+        const st = fs.statSync(full);
+        if (st.isDirectory()) {
+          if (!rel) walk(full, name);
+          return;
+        }
+        if (!/\.md$/.test(name)) return;
+        items.push({ name: rel ? rel + '/' + name : name, mtime: st.mtimeMs });
+      });
+    };
+    walk(dir, '');
+    items.sort((a, b) => b.mtime - a.mtime);
     return { ok: true, dir: dir, items: items };
   } catch (err) {
     console.warn('[PromptPet] 计划目录读取失败：' + err.message);
@@ -2598,11 +2610,14 @@ ipcMain.handle('plan:files', (event, kind) => {
 
 ipcMain.handle('plan:read', (event, kind, name) => {
   if (!isTrustedSender(event)) return { ok: false };
-  if (typeof name !== 'string' || !PLAN_FILE_RE.test(name)) return { ok: false, code: 'name' };
+  if (typeof name !== 'string' || !PLAN_REL_RE.test(name)) return { ok: false, code: 'name' };
   try {
     const dir = planDirFor(kind);
     const file = path.join(dir, name);
-    if (path.dirname(path.resolve(file)) !== path.resolve(dir)) return { ok: false, code: 'path' };
+    const resolved = path.resolve(file);
+    if (resolved !== path.resolve(dir) && !resolved.startsWith(path.resolve(dir) + path.sep)) {
+      return { ok: false, code: 'path' };
+    }
     if (!fs.existsSync(file)) return { ok: false, code: 'missing' };
     return { ok: true, text: fs.readFileSync(file, 'utf8'), file: file };
   } catch (err) {
