@@ -277,6 +277,7 @@ const planBody = document.getElementById('plan-body');
 const planPicker = document.getElementById('plan-picker');
 const planMake = document.getElementById('plan-make');
 const planAuto = document.getElementById('plan-auto');
+const planFold = document.getElementById('plan-fold');
 const planRange = document.getElementById('plan-range');
 const mailBtn = document.getElementById('todo-mail');
 const shotBtn = document.getElementById('todo-shot');
@@ -2311,6 +2312,13 @@ async function init() {
 
   if (planMake) planMake.addEventListener('click', startPlanPicker);
   if (planAuto) planAuto.addEventListener('click', startAutoPlan);
+  if (planFold) {
+    planFold.addEventListener('click', () => {
+      const next = !isPlanFolded();
+      try { store.setItem('pet_plan_fold', next ? '1' : '0'); } catch (err) {}
+      renderTodayPlan();
+    });
+  }
   if (api && typeof api.onSchedule === 'function') {
     api.onSchedule(() => { renderTodayPlan(); });
   }
@@ -2563,7 +2571,8 @@ function applyBubbleExpanded(expanded, options) {
   bubble.dataset.expanded = on ? 'true' : 'false';
   if (on) {
     bubble.style.setProperty('--bubble-w', BUBBLE_EXPANDED_W);
-    bubble.style.setProperty('--bubble-h', BUBBLE_EXPANDED_H);
+    // 放大只放宽，不钉死高度：内容少的时候不留一大片空白
+    bubble.style.removeProperty('--bubble-h');
     bubble.style.setProperty('--bubble-max-h', BUBBLE_EXPANDED_H);
   } else {
     // 删掉内联变量 = 退回 CSS 里的默认宽度和 --bubble-max-h
@@ -6093,7 +6102,30 @@ function renderMailDrafts() {
     yes.type = 'button';
     yes.className = 'mail-draft-yes';
     yes.textContent = '收下';
-    yes.addEventListener('click', () => acceptMailDraft(d.id));
+    yes.addEventListener('click', () => {
+      if (actions.dataset.choosing === '1') return;
+      actions.dataset.choosing = '1';
+      actions.textContent = '';
+      row.classList.add('mail-draft--choosing');
+      const ask = document.createElement('span');
+      ask.className = 'mail-ask';
+      ask.textContent = '放哪一格？';
+      actions.appendChild(ask);
+      TODO_QUADRANTS.forEach((name, idx) => {
+        const q = document.createElement('button');
+        q.type = 'button';
+        q.className = 'mail-quad mail-quad--p' + idx;
+        q.textContent = name;
+        q.addEventListener('click', () => acceptMailDraft(d.id, false, idx));
+        actions.appendChild(q);
+      });
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'mail-draft-no';
+      back.textContent = '返回';
+      back.addEventListener('click', renderMailDrafts);
+      actions.appendChild(back);
+    });
     const pet = document.createElement('button');
     pet.type = 'button';
     pet.className = 'mail-draft-pet';
@@ -6115,7 +6147,7 @@ function renderMailDrafts() {
   });
 }
 
-function acceptMailDraft(id, byPet) {
+function acceptMailDraft(id, byPet, quadrant) {
   const drafts = readMailDrafts();
   const d = drafts.find((x) => x.id === id);
   if (!d) return;
@@ -6127,7 +6159,9 @@ function acceptMailDraft(id, byPet) {
     completedAt: 0,
     dueAt: Number(d.dueAt) || 0,
     dueHasTime: Boolean(d.dueAt),
-    priority: byPet && Number.isInteger(Number(d.priority)) ? Number(d.priority) : TODO_PRIORITY_DEFAULT,
+    priority: Number.isInteger(quadrant)
+      ? quadrant
+      : (byPet && Number.isInteger(Number(d.priority)) ? Number(d.priority) : TODO_PRIORITY_DEFAULT),
     source: d.kind === 'shot' ? 'shot' : 'mail',
     sourceRef: String(d.from || '').slice(0, 60),
     planId: '',
@@ -12449,10 +12483,43 @@ function planRangeText(schedule) {
   return first + ' — ' + last;
 }
 
+/** 计划文件/缓存被误删时，用「待办里带时间的计划项」把时间表拼回来。 */
+function recoverScheduleFromTodos() {
+  const items = state.todos
+    .filter((t) => t.source === 'plan' && !t.completed && t.dueAt > Date.now() - 86400000)
+    .sort((a, b) => a.dueAt - b.dueAt)
+    .slice(0, 20);
+  if (!items.length) return null;
+  const days = new Map();
+  items.forEach((t) => {
+    const d = new Date(t.dueAt);
+    const date = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    if (!days.has(date)) days.set(date, []);
+    const start = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    const endD = new Date(d.getTime() + 60 * 60000);
+    const end = String(endD.getHours()).padStart(2, '0') + ':' + String(endD.getMinutes()).padStart(2, '0');
+    days.get(date).push({ start: start, end: end, task: t.text, act: '' });
+  });
+  return {
+    goal: '',
+    summary: '从待办里把时间表拼回来了。',
+    days: [...days.entries()].map(([date, blocks]) => ({ date: date, blocks: blocks })),
+  };
+}
+
+function isPlanFolded() {
+  try { return store.getItem('pet_plan_fold') === '1'; } catch (err) { return false; }
+}
+
 function renderTodayPlan() {
   if (!planBody) return;
   const schedule = readSchedule();
   if (planRange) planRange.textContent = planRangeText(schedule);
+  if (planFold) {
+    const folded = isPlanFolded();
+    planFold.textContent = folded ? '展开' : '收起';
+    planFold.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  }
   planBody.textContent = '';
   const fixed = readMailEvents().filter((e) => e.at >= Date.now() - 86400000).slice(0, 4);
   if (fixed.length) {
@@ -12471,10 +12538,23 @@ function renderTodayPlan() {
     planBody.appendChild(box);
   }
   if (!schedule) {
+    const recovered = recoverScheduleFromTodos();
+    if (recovered) {
+      saveSchedule(recovered);
+      renderTodayPlan();
+      return;
+    }
     const empty = document.createElement('p');
     empty.className = 'plan-empty';
     empty.textContent = '还没排。点「选着排」，勾几件要排的待办。';
     planBody.appendChild(empty);
+    return;
+  }
+  if (isPlanFolded()) {
+    const sum = document.createElement('p');
+    sum.className = 'plan-empty';
+    sum.textContent = '计划已收起，点「展开」看时间表。';
+    planBody.appendChild(sum);
     return;
   }
   const long = readLongPlan();

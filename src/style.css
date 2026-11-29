@@ -5279,3 +5279,15 @@ body.is-asleep *::after {
 
 .todo-tools { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
 .todo-mail { color: #3f5bd6; background: rgba(77,107,254,.10); border-color: rgba(77,107,254,.28); font-weight: 600; }
+
+.plan-fold { border: 0; background: transparent; color: #7b8ba8; font-size: 10.5px; padding: 2px 4px; cursor: pointer; }
+.mail-ask { font-size: 10.5px; color: #7b8ba8; margin-right: 2px; }
+.mail-quad { border: 1px solid rgba(120,150,210,.28); background: rgba(255,255,255,.7); color: #3f5bd6; font-size: 10px; padding: 3px 6px; border-radius: 999px; cursor: pointer; }
+.mail-quad--p0 { color: #d05a4d; border-color: rgba(226,112,95,.35); }
+.mail-quad--p1 { color: #4e7fd0; border-color: rgba(111,159,232,.4); }
+.mail-quad--p2 { color: #c08a3e; border-color: rgba(223,163,92,.4); }
+.mail-quad--p3 { color: #6f7a8d; }
+
+.mail-draft--choosing { flex-direction: column; align-items: stretch; gap: 6px; }
+.mail-draft--choosing .mail-draft-actions { flex-wrap: wrap; justify-content: flex-start; }
+.mail-draft-copy { min-width: 0; }
