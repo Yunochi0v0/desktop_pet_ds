@@ -4343,3 +4343,228 @@ body.is-asleep *::after {
 
 
 .chart-base { stroke: rgba(120, 150, 210, 0.22); stroke-width: 1; }
+
+/* =============================================================================
+   2026-11-29：天气页改成浅色雾蓝皮肤
+   用户反馈：待办 / 今天都已经浅色了，天气页还停在老的深色玻璃。
+   做法：外壳与内容全部换浅色，天气类型只留一层很淡的色温（不再用整片饱和天空），
+   动态层（太阳 / 云 / 雨）保留，但压淡、降低存在感，避免盖过文字。
+   ============================================================================= */
+#bubble.bubble--weather .bubble-inner {
+  color: #26324a;
+  border-color: rgba(120, 150, 210, 0.18);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.97) 0%, rgba(233, 241, 252, 0.96) 100%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  filter: drop-shadow(0 18px 42px rgba(60, 80, 130, 0.16))
+    drop-shadow(0 2px 6px rgba(23, 33, 72, 0.07));
+}
+
+#bubble.bubble--weather .bubble-inner::after {
+  background: #e9f1fc;
+}
+
+#bubble.bubble--weather .bubble-title {
+  color: #26324a;
+}
+
+#bubble.bubble--weather .bubble-dot {
+  background: #4d6bfe;
+  box-shadow: 0 0 8px rgba(77, 107, 254, 0.42);
+}
+
+#bubble.bubble--weather .bubble-tabs {
+  background: rgba(255, 255, 255, 0.62);
+}
+
+#bubble.bubble--weather .bubble-tab.is-active {
+  background: rgba(255, 255, 255, 0.95);
+  color: #3f5bd6;
+  box-shadow: 0 1px 4px rgba(60, 80, 130, 0.12);
+}
+
+/* 天气页本体：浅色底，文字转深色 */
+.weather-page {
+  color: #26324a;
+  background: linear-gradient(168deg, #f4f8ff 0%, #e7f0fb 100%);
+  border: 1px solid rgba(120, 150, 210, 0.14);
+}
+
+.weather-page[data-kind="sunny"] {
+  background: linear-gradient(168deg, #f5f9ff 0%, #eaf3ff 52%, #fdf4e2 100%);
+}
+.weather-page[data-kind="cloudy"] {
+  background: linear-gradient(168deg, #f4f7fc 0%, #e6edf8 100%);
+}
+.weather-page[data-kind="rain"] {
+  background: linear-gradient(168deg, #eef4fc 0%, #dfe9f6 100%);
+}
+.weather-page[data-kind="storm"] {
+  background: linear-gradient(168deg, #eef1f8 0%, #dde3ef 100%);
+}
+.weather-page[data-kind="snow"] {
+  background: linear-gradient(168deg, #f8fbff 0%, #e8f0fb 100%);
+}
+.weather-page[data-kind="fog"] {
+  background: linear-gradient(168deg, #f3f6fa 0%, #e4eaf3 100%);
+}
+.weather-page[data-kind="error"],
+.weather-page[data-kind="loading"] {
+  background: linear-gradient(168deg, #f4f7fd 0%, #e6edf8 100%);
+}
+
+/* 动态层压淡：保留天气的“动”，但不再和文字抢 */
+.weather-scene {
+  opacity: 0.55;
+}
+
+.weather-icon {
+  filter: drop-shadow(0 3px 6px rgba(60, 80, 130, 0.18));
+}
+
+/* 地区按钮 / 操作按钮 */
+.weather-loc {
+  border-color: rgba(77, 107, 254, 0.18);
+  background: rgba(77, 107, 254, 0.07);
+  color: #3f5bd6;
+}
+
+.weather-loc:hover {
+  background: rgba(77, 107, 254, 0.13);
+  border-color: rgba(77, 107, 254, 0.3);
+}
+
+.weather-loc:focus-visible {
+  outline: 2px solid rgba(77, 107, 254, 0.45);
+}
+
+.weather-loc-dot {
+  background: #4d6bfe;
+  box-shadow: 0 0 6px rgba(77, 107, 254, 0.55);
+}
+
+.weather-btn {
+  border-color: rgba(120, 150, 210, 0.2);
+  background: rgba(255, 255, 255, 0.78);
+  color: #3f5bd6;
+}
+
+.weather-btn:hover {
+  background: #ffffff;
+  border-color: rgba(77, 107, 254, 0.3);
+}
+
+.weather-btn--go {
+  background: #4d6bfe;
+  border-color: #4d6bfe;
+  color: #ffffff;
+}
+
+.weather-btn--go:hover {
+  background: #3f5bd6;
+}
+
+/* 切换地区浮层 */
+.weather-loc-panel {
+  background: rgba(248, 251, 255, 0.98);
+  border: 1px solid rgba(120, 150, 210, 0.16);
+}
+
+.weather-loc-title {
+  color: #26324a;
+}
+
+.weather-loc-input {
+  border-color: rgba(120, 150, 210, 0.24);
+  background: #ffffff;
+  color: #26324a;
+}
+
+.weather-loc-input::placeholder {
+  color: #9aa7bd;
+}
+
+.weather-loc-input:focus {
+  border-color: rgba(77, 107, 254, 0.55);
+  background: #ffffff;
+}
+
+.weather-loc-status {
+  color: #7b8aa6;
+}
+
+.weather-loc-status.is-busy {
+  color: #4d6bfe;
+}
+
+.weather-loc-option {
+  border-color: rgba(120, 150, 210, 0.16);
+  background: #ffffff;
+  color: #26324a;
+}
+
+.weather-loc-option:hover {
+  background: #f2f6fd;
+  border-color: rgba(77, 107, 254, 0.3);
+}
+
+.weather-loc-item.is-current .weather-loc-option {
+  border-color: rgba(77, 107, 254, 0.45);
+  background: rgba(77, 107, 254, 0.08);
+}
+
+.weather-loc-option-sub {
+  color: #8b98b0;
+}
+
+.weather-loc-quick {
+  border-top-color: rgba(120, 150, 210, 0.14);
+}
+
+.weather-loc-quick-label {
+  color: #9aa7bd;
+}
+
+.weather-loc-chip {
+  border-color: rgba(77, 107, 254, 0.18);
+  background: rgba(77, 107, 254, 0.06);
+  color: #3f5bd6;
+}
+
+.weather-loc-chip:hover {
+  background: rgba(77, 107, 254, 0.13);
+}
+
+/* 读数与文案 */
+.weather-temp {
+  color: #1f3a63;
+}
+
+.weather-meta {
+  color: #6f819c;
+}
+
+.weather-cond,
+.weather-place {
+  background: rgba(77, 107, 254, 0.1);
+  color: #3f5bd6;
+}
+
+.weather-date {
+  color: #5d6f8c;
+}
+
+.weather-body {
+  color: #26324a;
+}
+
+.weather-say {
+  border-color: rgba(77, 107, 254, 0.16);
+  background: rgba(77, 107, 254, 0.07);
+  color: #3f5bd6;
+}
+
+.weather-foot {
+  border-top-color: rgba(120, 150, 210, 0.16);
+  color: #8b98b0;
+}
