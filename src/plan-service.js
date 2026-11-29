@@ -135,6 +135,27 @@ class PlanService {
     this.file = week.file;
     this.done = null;
     this.base = this.applyDone(week.items);
+
+    // 上周没做完的：只读出来给界面问一句，不自动挪、也不改上周文件。
+    const carry = [];
+    try {
+      const prevKey = store.isoWeekKey(new Date(this.now() - 7 * 24 * 3600 * 1000));
+      const prevFile = path.join(week.paths.plans, prevKey + '.md');
+      const prev = store.readPlan(prevFile);
+      if (!prev.missing) {
+        prev.items.filter((it) => !it.done).slice(0, 20).forEach((it) => {
+          carry.push({
+            text: it.text,
+            priority: it.priority == null ? store.PRIORITY_DEFAULT : it.priority,
+            dueAt: it.dueAt || 0,
+            dueHasTime: Boolean(it.dueHasTime),
+          });
+        });
+      }
+    } catch (err) {
+      /* 上周文件读不到就不提这一句 */
+    }
+
     return {
       ok: true,
       weekKey: week.key,
@@ -142,6 +163,7 @@ class PlanService {
       dir: week.paths.root,
       created: week.created,
       items: this.base.map(toRenderer),
+      carry: carry,
     };
   }
 

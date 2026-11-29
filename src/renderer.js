@@ -318,6 +318,10 @@ const todayNote = document.getElementById('today-note');
 const noteState = document.getElementById('note-state');
 const todoCount = document.getElementById('todo-count');
 const todoPending = document.getElementById('todo-pending');
+const todoCarry = document.getElementById('today-carry');
+const carryText = document.getElementById('carry-text');
+const carryMove = document.getElementById('carry-move');
+const carryKeep = document.getElementById('carry-keep');
 const todoDone = document.getElementById('todo-done');
 const todoPendingCount = document.getElementById('todo-pending-count');
 const todoDoneCount = document.getElementById('todo-done-count');
@@ -3678,6 +3682,65 @@ function bindTodoEvents() {
  * 启动时恢复待办。
  * 待办页本身保持收起：数据要持久化，但「开着待办页」不是用户数据。
  */
+/** 跨周提醒：上周没做完的，问一句要不要挪过来（不自动挪） */
+function showCarryBanner() {
+  if (!todoCarry) return;
+  const week = state.planWeekKey || '';
+  let seen = false;
+  try {
+    seen = Boolean(week) && localStorage.getItem('pet_carry_seen') === week;
+  } catch (err) {
+    seen = false;
+  }
+  const carry = Array.isArray(state.carry) ? state.carry : [];
+  if (!week || seen || !carry.length) {
+    todoCarry.hidden = true;
+    return;
+  }
+  if (carryText) carryText.textContent = '上周还有 ' + carry.length + ' 件没做完，要挪到本周吗？';
+  todoCarry.hidden = false;
+}
+
+function markCarrySeen() {
+  if (!state.planWeekKey) return;
+  try {
+    localStorage.setItem('pet_carry_seen', state.planWeekKey);
+  } catch (err) {
+    /* 存不进去就下次再问 */
+  }
+}
+
+function moveCarryToThisWeek() {
+  const carry = Array.isArray(state.carry) ? state.carry : [];
+  const now = Date.now();
+  carry.forEach((item) => {
+    state.todos.push({
+      id: makeTodoId(),
+      text: String(item.text || '').slice(0, TODO_MAX_LEN),
+      completed: false,
+      createdAt: now,
+      completedAt: 0,
+      dueAt: item.dueAt || 0,
+      dueHasTime: Boolean(item.dueHasTime),
+      priority: item.priority == null ? TODO_PRIORITY_DEFAULT : item.priority,
+      source: 'carry',
+      sourceRef: '',
+      planId: '',
+    });
+  });
+  state.carry = [];
+  markCarrySeen();
+  if (todoCarry) todoCarry.hidden = true;
+  persistTodos();
+  renderTodos();
+}
+
+function keepCarryInLastWeek() {
+  state.carry = [];
+  markCarrySeen();
+  if (todoCarry) todoCarry.hidden = true;
+}
+
 function initTodo() {
   state.todos = readTodos();
   state.todoDeleted = [];
@@ -3693,11 +3756,17 @@ function initTodo() {
     });
   }
 
+  if (carryMove) carryMove.addEventListener('click', moveCarryToThisWeek);
+  if (carryKeep) carryKeep.addEventListener('click', keepCarryInLastWeek);
+
   // 文件是唯一事实来源：能读到就以文件为准，读不到再把本地缓存迁过去
   if (!api || typeof api.planLoad !== 'function') return;
   api.planLoad()
     .then((res) => {
       if (!res || !res.ok) return;
+      state.planWeekKey = res.weekKey || '';
+      state.carry = Array.isArray(res.carry) ? res.carry : [];
+      showCarryBanner();
       if (Array.isArray(res.items) && res.items.length) {
         state.todos = res.items.map(normalizeTodo).filter(Boolean);
         renderTodos();

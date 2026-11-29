@@ -122,3 +122,20 @@ test('完成时间：重开服务后还能读回来（图表要用）', () => {
   assert.strictEqual(a.completedAt, at);
   assert.strictEqual(b.completedAt, 0);
 });
+
+test('load：上周没做完的会带出来（只读，不改上周文件）', () => {
+  const { svc, root, now } = make('2026-11-29T10:00:00');
+  svc.load(); // 先建出目录
+  const store = require('../src/plan-store');
+  const prevKey = store.isoWeekKey(new Date(now - 7 * 86400000));
+  const plansDir = path.join(root, '计划');
+  const prevFile = path.join(plansDir, prevKey + '.md');
+  fs.writeFileSync(prevFile, store.newPlanText(prevKey, now) + '\n- [ ] 上周的事 !2 ^old1\n', 'utf8');
+
+  const again = new PlanService({ root: root, now: () => now });
+  const res = again.load();
+  assert.equal(res.carry.length, 1);
+  assert.equal(res.carry[0].text, '上周的事');
+  assert.equal(res.carry[0].priority, 2);
+  assert.ok(fs.readFileSync(prevFile, 'utf8').includes('^old1'));
+});
