@@ -453,11 +453,24 @@
 
             <div id="express-suggest" class="express-suggest" hidden></div>
 
+            <div id="express-current" class="express-current" hidden>
+              <span id="express-summary"></span>
+              <button id="express-reset" class="settings-link" type="button">恢复默认</button>
+            </div>
+
             <label class="setting-row memory-auto-row">
               <input type="checkbox" id="memory-auto" checked />
               <span>
                 <b>自动整理记忆</b>
                 <small>每 6 轮对话额外调用一次模型，把这段压成情节记忆；关掉只保留原始聊天。</small>
+              </span>
+            </label>
+
+            <label class="setting-row">
+              <input type="checkbox" id="memory-pause" />
+              <span>
+                <b>先别记</b>
+                <small>暂停写对话摘要和情节记忆；聊天照常，但不会偷偷记。说「可以记了」或关掉这个开关就恢复。</small>
               </span>
             </label>
 

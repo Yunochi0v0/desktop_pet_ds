@@ -253,6 +253,10 @@ const memoryPanel = document.getElementById('memory-panel');
 const memoryProfile = document.getElementById('memory-profile');
 const memoryList = document.getElementById('memory-list');
 const memoryAuto = document.getElementById('memory-auto');
+const memoryPauseBox = document.getElementById('memory-pause');
+const expressCurrent = document.getElementById('express-current');
+const expressSummary = document.getElementById('express-summary');
+const expressReset = document.getElementById('express-reset');
 
 // Phase 3.21 新增：语音播报 / 剪贴板吐槽 两个下拉框 + 状态行
 const speechSelect = document.getElementById('speech-select');
@@ -1762,6 +1766,7 @@ const state = {
   // 表达参数：只影响「怎么说」，不影响人格；四个旋钮的默认值在 express-params.js
   express: (typeof ExpressParams === 'object' ? ExpressParams.normalize(null) : null),
   expressPending: [], // 还没确认的观察（聊天里说「话短点」这类）
+  memoryPause: false, // 「先别记」：暂停摘要/情节记忆，不影响聊天
   moreOpen: false, // Phase 3.36：「其他」抽屉是否展开（纯显示层，不进 panel）
   bubblePos: { x: 0, y: 0 }, // 气泡左上角坐标
   bubbleSize: { w: BUBBLE_FALLBACK.w, h: BUBBLE_FALLBACK.h }, // 气泡实测尺寸
@@ -2193,6 +2198,28 @@ async function init() {
   } catch (err) {
     state.memoryAuto = true;
   }
+  try {
+    state.memoryPause = store.getItem('pet_memory_pause') === '1';
+  } catch (err) {
+    state.memoryPause = false;
+  }
+  if (memoryPauseBox) {
+    memoryPauseBox.checked = state.memoryPause;
+    memoryPauseBox.addEventListener('change', () => {
+      setMemoryPause(Boolean(memoryPauseBox.checked));
+    });
+  }
+
+  if (expressReset) {
+    expressReset.addEventListener('click', async () => {
+      if (!api || typeof api.expressSet !== 'function') return;
+      const d = ExpressParams.DEFAULTS;
+      const res = await api.expressSet({ proactive: d.proactive, length: d.length, quietFrom: d.quietFrom, quietTo: d.quietTo, address: d.address });
+      if (res && res.ok) state.express = ExpressParams.normalize(res.express);
+      renderExpressSuggest();
+    });
+  }
+
   if (memoryAuto) {
     memoryAuto.checked = state.memoryAuto;
     memoryAuto.addEventListener('change', () => {
@@ -5262,6 +5289,8 @@ function todayDigestKey(now) {
 
 async function distillMemory() {
   if (state.distilling) return false;
+  // 「先别记」：不打模型、不写文件，聊天照常
+  if (state.memoryPause) return false;
   // 记忆整理也走主进程：它用的是「当前模型」的 Key，不能是某个全局 Key
   if (!api || !api.ai || typeof api.ai.complete !== 'function') return false;
 
@@ -5375,6 +5404,35 @@ function saveExpressPending() {
   }
 }
 
+function setMemoryPause(paused) {
+  state.memoryPause = Boolean(paused);
+  try {
+    store.setItem('pet_memory_pause', state.memoryPause ? '1' : '0');
+  } catch (err) {
+    /* 写不下只影响下次启动 */
+  }
+  if (memoryPauseBox) memoryPauseBox.checked = state.memoryPause;
+  return state.memoryPause;
+}
+
+/**
+ * 聊天里的「别记」/「可以记了」：本地就处理，不发给模型，也不写进聊天记忆。
+ * 返回回复文本；没命中返回空字符串。
+ */
+function tryMemoryIntent(text) {
+  const t = String(text || '').trim();
+  if (!t) return '';
+  if (/^(先?别记了?|不要记了?|别记这句|这句别记)$/.test(t)) {
+    setMemoryPause(true);
+    return '好，先不记了。要恢复就说「可以记了」。';
+  }
+  if (/^(可以记了|恢复记忆|接着记吧)$/.test(t)) {
+    setMemoryPause(false);
+    return '好，接着记。';
+  }
+  return '';
+}
+
 function captureExpressHints(text) {
   if (typeof ExpressParams !== 'object') return;
   const found = ExpressParams.observe(text);
@@ -5397,6 +5455,7 @@ function captureExpressHints(text) {
 }
 
 function renderExpressSuggest() {
+  renderExpressCurrent();
   const box = document.getElementById('express-suggest');
   if (!box) return;
   box.textContent = '';
@@ -5437,6 +5496,28 @@ function renderExpressSuggest() {
     card.appendChild(actions);
     box.appendChild(card);
   }
+}
+
+function renderExpressCurrent() {
+  if (!expressCurrent || !expressSummary) return;
+  const p = state.express;
+  if (!p || typeof ExpressParams !== 'object') {
+    expressCurrent.hidden = true;
+    return;
+  }
+  const d = ExpressParams.describe(p);
+  const changed = p.proactive !== ExpressParams.DEFAULTS.proactive
+    || p.length !== ExpressParams.DEFAULTS.length
+    || p.quietFrom !== ExpressParams.DEFAULTS.quietFrom
+    || p.quietTo !== ExpressParams.DEFAULTS.quietTo
+    || p.address !== ExpressParams.DEFAULTS.address;
+  if (!changed) {
+    expressCurrent.hidden = true;
+    return;
+  }
+  expressCurrent.hidden = false;
+  const parts = [d.proactive, d.length, d.quiet, d.address === '（没设）' ? '' : '叫你「' + d.address + '」'].filter(Boolean);
+  expressSummary.textContent = parts.join(' · ');
 }
 
 async function acceptExpress(item, ok) {
@@ -10870,6 +10951,16 @@ async function onSend() {
     state.sending = false;
     updateSendState();
   };
+
+  // 「别记 / 可以记了」：本地开关，不发给模型
+  const memoryReply = tryMemoryIntent(text);
+  if (memoryReply) {
+    appendMessage('assistant', memoryReply);
+    if (readSpeechOn()) speakText(memoryReply);
+    releaseSendLock();
+    setTag(idleTag());
+    return;
+  }
 
   // 表达参数：从这句话里找可改的说法，先记着，等他确认再生效（不打断这一轮回复）
   captureExpressHints(text);

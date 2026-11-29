@@ -4728,3 +4728,22 @@ body.is-asleep *::after {
   border-color: rgba(120, 150, 210, 0.35);
   color: #5d6b85;
 }
+
+/* 表达参数：当前值 + 恢复默认 */
+.express-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(120, 150, 210, 0.1);
+  color: #4c5b76;
+  font-size: 10.5px;
+}
+
+.express-current .settings-link {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+}
