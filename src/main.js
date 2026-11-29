@@ -1694,11 +1694,11 @@ function openPlanWindow() {
   }
 
   planWindow = new BrowserWindow({
-    width: 880,
-    height: 700,
-    minWidth: 720,
-    minHeight: 540,
-    title: '我的计划',
+    width: 980,
+    height: 720,
+    minWidth: 760,
+    minHeight: 560,
+    title: '今天',
     show: false,
     backgroundColor: '#14121a',
     autoHideMenuBar: true,
@@ -2504,10 +2504,57 @@ ipcMain.handle('journal:write', (event, summary) => {
   }
 });
 
-ipcMain.handle('plan:open', (event) => {
+// 「今天」窗口要显示的小结数字由桌宠渲染层随打开请求带过来：
+// 主进程不碰 localStorage，窗口只读这份缓存。
+let todaySummary = null;
+
+ipcMain.handle('plan:open', (event, summary) => {
   if (!isTrustedSender(event)) return { ok: false };
+  if (summary && typeof summary === 'object') {
+    todaySummary = {
+      date: typeof summary.date === 'string' ? summary.date.slice(0, 10) : '',
+      weekday: typeof summary.weekday === 'string' ? summary.weekday.slice(0, 4) : '',
+      rows: Array.isArray(summary.rows)
+        ? summary.rows
+            .filter((r) => r && typeof r.label === 'string' && r.value != null)
+            .slice(0, 12)
+            .map((r) => ({
+              label: String(r.label).slice(0, 20),
+              value: String(r.value).slice(0, 120),
+              tone: r.tone === 'up' || r.tone === 'down' || r.tone === 'mute' ? r.tone : '',
+            }))
+        : [],
+    };
+  }
   openPlanWindow();
   return { ok: true };
+});
+
+ipcMain.handle('plan:summary', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, summary: null };
+  return { ok: true, summary: todaySummary };
+});
+
+ipcMain.handle('journal:day', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  try {
+    const paths = getPlanService().ensure();
+    return journalStore.readDay(null, { root: paths.root });
+  } catch (err) {
+    console.warn('[PromptPet] 日记读取失败：' + err.message);
+    return { ok: false };
+  }
+});
+
+ipcMain.handle('journal:note', (event, text) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  try {
+    const paths = getPlanService().ensure();
+    return journalStore.writeNote(null, String(text == null ? '' : text), { root: paths.root });
+  } catch (err) {
+    console.warn('[PromptPet] 随手记写入失败：' + err.message);
+    return { ok: false, code: 'io' };
+  }
 });
 
 /** 计划目录下的 md 列表；kind 只认 plans / journal / memory */
@@ -2515,6 +2562,7 @@ function planDirFor(kind) {
   const paths = getPlanService().ensure();
   if (kind === 'journal') return paths.journal;
   if (kind === 'memory') return paths.memory;
+  if (kind === 'archive') return paths.archive;
   return paths.plans;
 }
 

@@ -160,7 +160,7 @@
                 aria-selected="false"
                 aria-controls="view-todo"
               >
-                待办
+                今天
               </button>
               <button
                 id="bubble-tab-weather"
@@ -701,8 +701,7 @@
             <header class="todo-head">
               <div class="todo-head-main">
                 <span id="todo-count" class="todo-count">0/0</span>
-                <span class="todo-head-hint">存成每周文件</span>
-                <button id="todo-plan" class="todo-plan" type="button" title="看整周、归档和日记">我的计划</button>
+                <span id="todo-date" class="todo-head-hint">今天</span>
               </div>
               <button
                 id="todo-close"
@@ -721,7 +720,7 @@
                 class="todo-input"
                 type="text"
                 maxlength="120"
-                placeholder="写点要做的……"
+                placeholder="加一件要做的，回车保存"
                 aria-label="新任务内容"
                 autocomplete="off"
                 spellcheck="false"
@@ -732,7 +731,7 @@
             <div class="todo-lists">
               <div class="todo-group">
                 <h4 class="todo-group-title">
-                  未完成
+                  还没做
                   <span id="todo-pending-count" class="todo-group-num">0</span>
                 </h4>
                 <ul id="todo-pending" class="todo-list" aria-label="未完成任务"></ul>
@@ -741,14 +740,17 @@
 
               <div class="todo-group">
                 <h4 class="todo-group-title todo-group-title--done">
-                  已完成
+                  已经做完
                   <span id="todo-done-count" class="todo-group-num">0</span>
                 </h4>
                 <ul id="todo-done" class="todo-list" aria-label="已完成任务"></ul>
               </div>
             </div>
 
-            <p class="todo-foot">数据只存在本机 · 点文字或方框即可勾选</p>
+            <div class="todo-foot">
+              <span>数据只存在本机 · 点方框即可勾选</span>
+              <button id="todo-plan" class="todo-open" type="button">打开今天 →</button>
+            </div>
           </section>
         </div>
 

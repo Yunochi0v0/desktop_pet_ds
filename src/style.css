@@ -3341,7 +3341,7 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   flex-direction: column;
   width: 100%;
   /* 封顶后让 .todo-lists 内部滚动，气泡不会被长列表撑出屏幕 */
-  max-height: min(42vh, 360px);
+  max-height: min(46vh, 400px);
   padding: 0;
   box-sizing: border-box;
   border: 0;
@@ -3382,27 +3382,6 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   color: rgba(228, 233, 255, 0.72);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.todo-plan {
-  flex: 0 0 auto;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(238, 241, 255, 0.8);
-  font-family: inherit;
-  font-size: 11px;
-  line-height: 20px;
-  cursor: pointer;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.todo-plan:hover {
-  background: rgba(255, 255, 255, 0.13);
-  color: #fff;
 }
 
 .todo-close {
@@ -3504,6 +3483,12 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 }
 
 /* 深色面板里的滚动条要细，否则默认白条非常扎眼 */
+.todo-lists {
+  /* 列表贴底时淡出，避免半截分组标题被硬切 */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+
 .todo-lists::-webkit-scrollbar {
   width: 6px;
 }
@@ -3708,13 +3693,32 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 }
 
 .todo-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin: 6px 2px 0;
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   color: rgba(196, 205, 236, 0.38);
   font-size: 10px;
   letter-spacing: 0.02em;
-  text-align: center;
+}
+
+.todo-open {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(168, 188, 255, 0.9);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.todo-open:hover {
+  color: #d6e0ff;
+  text-decoration: underline;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4148,3 +4152,32 @@ body.is-asleep *::after {
   font-size: 11.5px;
   line-height: 1.55;
 }
+
+/* P0 四象限：小窗里也分组，色点只指代象限 */
+.todo-quad-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 5px;
+  padding: 0 2px;
+  color: rgba(206, 214, 243, 0.5);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.todo-quad-label:first-child {
+  margin-top: 0;
+}
+
+.todo-quad-label::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--todo-dot, #8b93a1);
+}
+
+.todo-quad-label--p0 { --todo-dot: #f05a5a; }
+.todo-quad-label--p1 { --todo-dot: #5b9bf5; }
+.todo-quad-label--p2 { --todo-dot: #f0a33a; }
+.todo-quad-label--p3 { --todo-dot: #8b93a1; }

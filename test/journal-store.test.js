@@ -85,3 +85,60 @@ test('清理：只认 YYYY-MM-DD.md，别的手写文件不动', () => {
   journal.cleanup(root, Date.now());
   assert.equal(fs.existsSync(path.join(paths.journal, '随手记.md')), true);
 });
+
+test('随手记：写进 note 块，自动块一个字节不动', () => {
+  const root = tmpRoot();
+  const first = journal.writeDaily(
+    { date: '2026-11-29', weekday: '周六', rows: [{ label: '聊天', value: '12 句' }] },
+    { root }
+  );
+  const before = fs.readFileSync(first.file, 'utf8');
+  const res = journal.writeNote(null, '风很大，想早点睡。', {
+    root,
+    now: new Date('2026-11-29T21:00:00').getTime(),
+  });
+  assert.equal(res.ok, true);
+  const text = fs.readFileSync(res.file, 'utf8');
+  assert.match(text, /pet:note:start/);
+  assert.match(text, /风很大，想早点睡。/);
+  assert.match(text, /- 聊天：12 句/);
+  assert.ok(text.startsWith(before.trimEnd().slice(0, 40)));
+});
+
+test('随手记：同一天再写只换自己的块', () => {
+  const root = tmpRoot();
+  const day = { root, now: new Date('2026-11-29T21:00:00').getTime() };
+  journal.writeNote(null, '第一版', day);
+  journal.writeNote(null, '第二版', day);
+  const text = journal.readDay('2026-11-29', { root });
+  assert.equal(text.note, '第二版');
+});
+
+test('读当天：自动块与随手记分开返回', () => {
+  const root = tmpRoot();
+  const day = { root, now: new Date('2026-11-29T21:00:00').getTime() };
+  journal.writeDaily(
+    { date: '2026-11-29', weekday: '周六', rows: [{ label: '待办', value: '完成 3 件' }] },
+    day
+  );
+  journal.writeNote(null, '写一句', day);
+  const res = journal.readDay('2026-11-29', { root });
+  assert.equal(res.ok, true);
+  assert.equal(res.exists, true);
+  assert.match(res.auto, /完成 3 件/);
+  assert.equal(res.note, '写一句');
+  assert.doesNotMatch(res.auto, /写一句/);
+});
+
+test('随手记与自动小结互不覆盖（先记后写）', () => {
+  const root = tmpRoot();
+  const day = { root, now: new Date('2026-11-29T21:00:00').getTime() };
+  journal.writeNote(null, '先写这一句', day);
+  journal.writeDaily(
+    { date: '2026-11-29', weekday: '周六', rows: [{ label: '聊天', value: '3 句' }] },
+    day
+  );
+  const res = journal.readDay('2026-11-29', { root });
+  assert.equal(res.note, '先写这一句');
+  assert.match(res.auto, /3 句/);
+});

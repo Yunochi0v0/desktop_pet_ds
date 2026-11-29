@@ -836,9 +836,9 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('plan:reveal');
   },
 
-  /** 打开「我的计划」窗口 */
-  planOpen() {
-    return ipcRenderer.invoke('plan:open');
+  /** 打开「今天」窗口；小结数字随请求带过去 */
+  planOpen(summary) {
+    return ipcRenderer.invoke('plan:open', summary);
   },
 
   /** 另一个窗口改了计划：监听最新列表 */

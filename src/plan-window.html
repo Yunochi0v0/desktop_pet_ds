@@ -1,176 +1,94 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:;" />
-  <title>我的计划</title>
-  <style>
-    :root {
-      --bg: #14121a;
-      --panel: #1c1923;
-      --line: rgba(255, 255, 255, 0.09);
-      --text: #e8e4ef;
-      --dim: #9a94a7;
-      --p0: #f05a5a;
-      --p1: #5b9bf5;
-      --p2: #f0a33a;
-      --p3: #8b93a1;
-    }
-    * { box-sizing: border-box; }
-    html, body { height: 100%; }
-    body {
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      background: var(--bg);
-      color: var(--text);
-      font: 13px/1.55 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    }
-    .bar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--line);
-      -webkit-app-region: drag;
-    }
-    .bar button, .bar .status { -webkit-app-region: no-drag; }
-    .tabs { display: flex; gap: 4px; }
-    .tab {
-      border: 0;
-      background: transparent;
-      color: var(--dim);
-      padding: 5px 10px;
-      border-radius: 7px;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .tab:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
-    .tab.is-on { background: rgba(255, 255, 255, 0.1); color: var(--text); }
-    .spacer { flex: 1; }
-    .status { color: var(--dim); font-size: 12px; }
-    .btn {
-      border: 1px solid var(--line);
-      background: rgba(255, 255, 255, 0.05);
-      color: var(--text);
-      padding: 5px 10px;
-      border-radius: 7px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .btn:hover { background: rgba(255, 255, 255, 0.1); }
-    main { flex: 1; overflow: auto; padding: 14px; }
-    .grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-      height: 100%;
-      min-height: 420px;
-    }
-    .quad {
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      background: var(--panel);
-      padding: 10px 12px;
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-    }
-    .quad h2 {
-      margin: 0 0 8px;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      color: var(--dim);
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .quad h2::before {
-      content: '';
-      width: 7px; height: 7px; border-radius: 50%;
-      background: var(--c);
-    }
-    .quad[data-p="0"] { --c: var(--p0); }
-    .quad[data-p="1"] { --c: var(--p1); }
-    .quad[data-p="2"] { --c: var(--p2); }
-    .quad[data-p="3"] { --c: var(--p3); }
-    .quad ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
-    .row {
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      padding: 6px 4px;
-      border-radius: 8px;
-    }
-    .row:hover { background: rgba(255, 255, 255, 0.05); }
-    .check {
-      flex: 0 0 auto;
-      width: 16px; height: 16px;
-      margin-top: 2px;
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      border-radius: 5px;
-      background: transparent;
-      color: var(--text);
-      font-size: 11px;
-      line-height: 1;
-      padding: 0;
-      cursor: pointer;
-    }
-    .dot {
-      flex: 0 0 auto;
-      width: 9px; height: 9px;
-      margin-top: 6px;
-      border: 0;
-      border-radius: 50%;
-      background: var(--c);
-      opacity: 0.9;
-      cursor: pointer;
-      padding: 0;
-    }
-    .text { flex: 1; word-break: break-word; }
-    .row.done .text { color: var(--dim); text-decoration: line-through; }
-    .due { flex: 0 0 auto; color: var(--dim); font-size: 11px; margin-top: 2px; }
-    .empty { color: var(--dim); font-size: 12px; padding: 6px 4px; }
-    .files { display: flex; flex-direction: column; gap: 6px; max-width: 640px; }
-    .file {
-      text-align: left;
-      border: 1px solid var(--line);
-      background: var(--panel);
-      color: var(--text);
-      border-radius: 9px;
-      padding: 8px 10px;
-      cursor: pointer;
-      font-size: 13px;
-    }
-    .file:hover { background: rgba(255, 255, 255, 0.07); }
-    pre.doc {
-      margin: 0;
-      padding: 14px;
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      white-space: pre-wrap;
-      word-break: break-word;
-      font: 12.5px/1.7 "SF Mono", Menlo, Consolas, monospace;
-      color: #d8d3e3;
-    }
-    .back { margin-bottom: 10px; }
-  </style>
-</head>
-<body>
-  <header class="bar">
-    <nav class="tabs" role="tablist">
-      <button class="tab is-on" data-tab="week" type="button">本周</button>
-      <button class="tab" data-tab="archive" type="button">归档</button>
-      <button class="tab" data-tab="journal" type="button">日记</button>
-      <button class="tab" data-tab="about" type="button">关于我</button>
-    </nav>
-    <div class="spacer"></div>
-    <span id="status" class="status"></span>
-    <button id="reveal" class="btn" type="button">打开文件夹</button>
-  </header>
-  <main id="view"></main>
-  <script src="plan-window.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:"
+    />
+    <title>今天</title>
+    <link rel="stylesheet" href="plan-window.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="title">
+        <span class="mark" aria-hidden="true"></span>
+        <h1>今天</h1>
+        <span id="date" class="date">—</span>
+      </div>
+      <div class="top-right">
+        <span id="status" class="status" role="status" aria-live="polite"></span>
+        <button id="reveal" class="ghost" type="button">打开文件夹</button>
+      </div>
+    </header>
+
+    <div class="add-row">
+      <input
+        id="quick"
+        class="quick"
+        type="text"
+        maxlength="200"
+        placeholder="加一件要做的，回车就写进本周计划…"
+        aria-label="新任务"
+        autocomplete="off"
+        spellcheck="false"
+        autofocus
+      />
+      <button id="add" class="primary" type="button">添加</button>
+    </div>
+
+    <main class="layout">
+      <section id="matrix" class="matrix" aria-label="四象限"></section>
+
+      <aside class="side">
+        <section class="card stats">
+          <header class="card-head">
+            <h2>今天的数字</h2>
+            <span id="week" class="hint"></span>
+          </header>
+          <div id="stats" class="stat-grid"></div>
+          <p id="todo-line" class="todo-line"></p>
+        </section>
+
+        <section class="card journal">
+          <header class="card-head">
+            <h2>日记</h2>
+            <span id="note-state" class="hint"></span>
+          </header>
+          <textarea
+            id="note"
+            class="note"
+            placeholder="今天想记点什么？写在这里，她会看到。"
+            spellcheck="false"
+            aria-label="今天的日记"
+          ></textarea>
+          <p class="hint">自动小结单独一块，不会覆盖你写的字。</p>
+        </section>
+
+        <button id="history" class="ghost wide" type="button">往期与归档</button>
+      </aside>
+    </main>
+
+    <div id="drawer" class="drawer" hidden>
+      <div id="drawer-bg" class="drawer-bg"></div>
+      <section class="drawer-panel" role="dialog" aria-modal="true" aria-label="回顾">
+        <header class="drawer-head">
+          <h2>回顾</h2>
+          <button id="drawer-close" class="icon" type="button" aria-label="关闭">✕</button>
+        </header>
+        <div id="drawer-tabs" class="tabs" role="tablist">
+          <button class="tab is-on" type="button" data-kind="journal" role="tab">日记</button>
+          <button class="tab" type="button" data-kind="plans" role="tab">计划</button>
+          <button class="tab" type="button" data-kind="archive" role="tab">归档</button>
+          <button class="tab" type="button" data-kind="memory" role="tab">关于我</button>
+        </div>
+        <div class="drawer-body">
+          <ul id="file-list" class="file-list"></ul>
+          <pre id="file-body" class="file-body" hidden></pre>
+        </div>
+      </section>
+    </div>
+
+    <script src="plan-window.js"></script>
+  </body>
 </html>

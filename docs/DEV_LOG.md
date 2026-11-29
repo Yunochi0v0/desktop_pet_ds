@@ -4982,3 +4982,24 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   - 看小结时写 `日记/YYYY-MM-DD.md` 自动块，块外文字保留。
 - 当场修掉两个问题：① 别处手写的任务行在保存时被补上 `!1`（`plan-service.save` 现在只回写渲染层改过/新建的行）；② 一个窗口改完，另一个窗口不刷新（主进程 `broadcastPlan` + 两边 `plan:changed` 订阅）。
 - 回归：`npm test` **430/0**；测试产生的待办、日记与提醒映射已清掉，用户原有「你好」与本周文件恢复原样。
+
+## 2026-11-29 · UI 改版：「今天」窗口（待办 / 小结 / 日记 / 回顾合一）
+
+- 用户反馈三条：① 待办和四象限的 UI 太丑；② 一个页面有多个入口（今天→待办 / 直接进待办）不好；③ 待办、小结、日记、四象限要整合到一起。
+- 参考：GSD Task Manager 的设计契约（"a quiet desk, not a cockpit"；四象限各自成族、颜色只指代象限、象限在标题与卡片上各说一次）；Things 3 / Linear / Sunsama 的今日视图（安静、低噪、一行一件事）。链接见 `PLAN_TODO_MEMORY.md` §6.1。
+- 新增 `src/plan-window.css`；`src/plan-window.html` / `plan-window.js` 重写成一张桌面：
+  - 左：四象限 2×2，各自的色点与计数，行 = 圆圈勾选 + 文字 + 截止；拖动换象限，每格右上角「+」就地添加；
+  - 右上：今天的数字（聊天 / 好感 / 待办 / 相处），由桌宠渲染层算好、随 `plan:open` 带过来，主进程只缓存；
+  - 右下：日记，直接写，650ms 防抖存进当天 md 的 `<!-- pet:note:start -->` 块，不动自动小结块；
+  - 底部：「往期与归档」抽屉，日记 / 计划 / 归档 / 关于我只读回看。
+- `journal-store.js` 新增 `readDay` / `writeNote`（note 块夹在 `pet:note` 标记里，和 `pet:auto` 互不覆盖）；主进程新增 `journal:day` / `journal:note`；`planDirFor` 支持 `archive`。
+- 气泡「今天」页：页签由「待办」改名「今天」；待办按四个象限分组（小圆点 + 分组标题）；头部显示日期与未完成件数；「我的计划」按钮从头部挪到底部，改成「打开今天 →」，全应用只留这一个入口。
+- 顺手：`planOpen(summary)` 之前把参数吞掉了，窗口永远收不到小结数字，已修。
+- 验证（CDP 连真实 Electron，demo 数据仅测试用、已还原）：
+  - 四格数量 2/3/1/1 正确，逾期时间显示为暖红；
+  - `moveTask` 0→1 后文件写入 `!1`，气泡同步；
+  - 勾掉一条写 `[x]`、`stat` 变 `1/7`，桌宠列表立刻出现同一条已完成；
+  - 日记输入 1 秒后落盘 `日记/2026-11-29.md`，重启窗口仍读回；回顾抽屉能列出并打开该文件；
+  - 注入一份小结 payload 后，数字卡显示 4 项（聊天 18 句 / 好感 +3 / 完成 2 件 / 相处 2 小时 10 分钟）。
+- `npm test` **434/0**（新增 journal-store 随手记 4 项）；`node --check` main / renderer / preload / plan-window 通过；测试数据已清，本周文件恢复为只有「你好」。
+- 截图：`docs/images/plan-today-window.png`（整页）、`docs/images/plan-today-bubble.png`（气泡缩略版）。

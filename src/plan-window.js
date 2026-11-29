@@ -1,188 +1,580 @@
+// =============================================================================
+// Prompt Pet · 「今天」窗口
+//
+// 一张桌面装四样东西：四象限待办 / 今天的数字 / 日记 / 回顾。
+// 待办仍然以本周的 md 文件为准，这里只是它的一个视图：
+//   · 任何改动都整份交给 plan:save，主进程做三方合并后再写盘；
+//   · 桌宠那边改了，主进程广播 plan:changed，这里跟着重画。
+//
+// 颜色只用来指代象限，截止时间、数量这些元信息一律中性。
+// =============================================================================
+
 'use strict';
 
-// 「我的计划」窗口：只做浏览、勾选、换象限。
-// 数据从本周 md 来（主进程解析），每次改动整份写回，由主进程做三方合并。
-
 const api = window.planAPI;
-const view = document.getElementById('view');
-const statusEl = document.getElementById('status');
 
 const QUADS = [
-  { p: 0, title: '重要且紧急' },
-  { p: 1, title: '重要但不紧急' },
-  { p: 2, title: '不重要但紧急' },
-  { p: 3, title: '都不占' },
+  { p: 0, name: '重要且紧急', hint: '先做这些', cls: 'q0' },
+  { p: 1, name: '重要不紧急', hint: '安排时间', cls: 'q1' },
+  { p: 2, name: '不重要但紧急', hint: '能推就推', cls: 'q2' },
+  { p: 3, name: '都不占', hint: '有空再说', cls: 'q3' },
 ];
 
-let week = { items: [], file: '', dir: '' };
-let tab = 'week';
-let docCache = null; // 打开某个归档/日记时的 { title, text }
+const el = {
+  date: document.getElementById('date'),
+  status: document.getElementById('status'),
+  week: document.getElementById('week'),
+  matrix: document.getElementById('matrix'),
+  quick: document.getElementById('quick'),
+  add: document.getElementById('add'),
+  stats: document.getElementById('stats'),
+  todoLine: document.getElementById('todo-line'),
+  note: document.getElementById('note'),
+  noteState: document.getElementById('note-state'),
+  reveal: document.getElementById('reveal'),
+  history: document.getElementById('history'),
+  drawer: document.getElementById('drawer'),
+  drawerBg: document.getElementById('drawer-bg'),
+  drawerClose: document.getElementById('drawer-close'),
+  drawerTabs: document.getElementById('drawer-tabs'),
+  fileList: document.getElementById('file-list'),
+  fileBody: document.getElementById('file-body'),
+};
 
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
+const state = {
+  items: [],
+  weekKey: '',
+  file: '',
+  summary: null,
+  note: '',
+  noteTimer: null,
+  noteSaving: false,
+  drawerKind: 'journal',
+  openTimer: null,
+};
+
+// ---------------------------------------------------------------- 小工具
+
+function pad2(n) {
+  return n < 10 ? '0' + n : String(n);
 }
 
-function setStatus(text) {
-  statusEl.textContent = text || '';
+function dayKey(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function normalize(item) {
+  const it = item && typeof item === 'object' ? item : {};
+  const done = it.completed != null ? Boolean(it.completed) : Boolean(it.done);
+  return {
+    id: String(it.id == null ? '' : it.id),
+    text: String(it.text == null ? '' : it.text).slice(0, 200),
+    completed: done,
+    completedAt: Number(it.completedAt) || 0,
+    createdAt: Number(it.createdAt) || 0,
+    dueAt: Number(it.dueAt) || 0,
+    dueHasTime: Boolean(it.dueHasTime),
+    priority: [0, 1, 2, 3].includes(Number(it.priority)) ? Number(it.priority) : 1,
+    source: it.source || 'manual',
+  };
+}
+
+function newId() {
+  return Math.random().toString(36).slice(2, 8);
+}
+
+function setStatus(text, ms) {
+  el.status.textContent = text || '';
+  clearTimeout(state.openTimer);
+  if (text && ms) {
+    state.openTimer = setTimeout(() => {
+      if (el.status.textContent === text) el.status.textContent = '';
+    }, ms);
+  }
+}
+
+function weekdayCN(ts) {
+  return ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(ts).getDay()] || '';
+}
+
+function humanDate(ymd) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd || '')) return '';
+  const parts = ymd.split('-').map(Number);
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return parts[1] + '月' + parts[2] + '日 · ' + weekdayCN(d.getTime());
 }
 
 function fmtDue(item) {
   if (!item.dueAt) return '';
   const d = new Date(item.dueAt);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  if (!item.dueHasTime) return `${m}-${day}`;
-  return `${m}-${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (Number.isNaN(d.getTime())) return '';
+  const today = dayKey(Date.now());
+  const dueDay = dayKey(item.dueAt);
+  const time = item.dueHasTime ? ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) : '';
+  if (dueDay === today) return '今天' + time;
+  const tomorrow = dayKey(Date.now() + 86400000);
+  if (dueDay === tomorrow) return '明天' + time;
+  const yesterday = dayKey(Date.now() - 86400000);
+  if (dueDay === yesterday) return '昨天' + time;
+  return d.getMonth() + 1 + '-' + d.getDate() + time;
 }
 
-async function save() {
-  if (!api || typeof api.save !== 'function') return;
-  setStatus('保存中…');
-  const res = await api.save(week.items, []);
-  if (res && res.ok) {
-    week.items = res.items;
-    renderWeek();
-    setStatus(res.conflicts && res.conflicts.length ? '已合并（有冲突）' : '已保存');
-  } else {
-    setStatus('保存失败');
+function isLate(item) {
+  if (!item.dueAt || item.completed) return false;
+  return item.dueAt < Date.now();
+}
+
+function compare(a, b) {
+  if (a.completed !== b.completed) return a.completed ? 1 : -1;
+  if (a.priority !== b.priority) return a.priority - b.priority;
+  const da = a.dueAt || Infinity;
+  const db = b.dueAt || Infinity;
+  if (da !== db) return da - db;
+  return (a.createdAt || 0) - (b.createdAt || 0);
+}
+
+// ---------------------------------------------------------------- 渲染
+
+function render() {
+  const pending = state.items.filter((it) => !it.completed).sort(compare);
+  const done = state.items.filter((it) => it.completed).sort(compare);
+
+  el.matrix.textContent = '';
+  for (const quad of QUADS) {
+    el.matrix.appendChild(renderQuad(quad, pending.filter((it) => it.priority === quad.p), done.filter((it) => it.priority === quad.p)));
   }
+
+  renderStats(pending.length, done.length);
+  if (!el.note.value && state.note) el.note.value = state.note;
 }
 
-function rowFor(item) {
-  const row = el('div', 'row' + (item.completed ? ' done' : ''));
-  row.dataset.id = item.id;
+function renderQuad(quad, pending, done) {
+  const card = document.createElement('article');
+  card.className = 'quad quad--' + quad.cls;
+  card.dataset.p = String(quad.p);
+  card.dataset.drop = '1';
 
-  const check = el('button', 'check', item.completed ? '✓' : '');
-  check.type = 'button';
-  check.title = item.completed ? '标记为未完成' : '标记为已完成';
-  check.addEventListener('click', () => {
-    item.completed = !item.completed;
-    item.completedAt = item.completed ? Date.now() : 0;
-    save();
+  const head = document.createElement('header');
+  const dot = document.createElement('span');
+  dot.className = 'dot';
+  head.appendChild(dot);
+
+  const h2 = document.createElement('h2');
+  h2.textContent = quad.name;
+  h2.title = quad.hint;
+  head.appendChild(h2);
+
+  const count = document.createElement('span');
+  count.className = 'count';
+  count.textContent = String(pending.length);
+  head.appendChild(count);
+
+  const plus = document.createElement('button');
+  plus.className = 'plus';
+  plus.type = 'button';
+  plus.textContent = '+';
+  plus.title = '添加到「' + quad.name + '」';
+  head.appendChild(plus);
+  card.appendChild(head);
+
+  const list = document.createElement('ul');
+  list.className = 'tasks';
+  list.setAttribute('aria-label', quad.name);
+
+  pending.forEach((item) => list.appendChild(renderTask(item)));
+  if (done.length) {
+    const label = document.createElement('li');
+    label.className = 'done-label';
+    label.textContent = '已完成';
+    list.appendChild(label);
+    done.forEach((item) => list.appendChild(renderTask(item)));
+  }
+  const ordered = pending.concat(done);
+  if (!ordered.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = '空的。';
+    list.appendChild(empty);
+  }
+  card.appendChild(list);
+
+  const form = document.createElement('form');
+  form.className = 'inline-form';
+  form.hidden = true;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = 200;
+  input.placeholder = '写点什么…';
+  input.setAttribute('aria-label', '新任务：' + quad.name);
+  form.appendChild(input);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    addItem(text, quad.p);
+    input.value = '';
+    form.hidden = true;
   });
-
-  const dot = el('button', 'dot');
-  dot.type = 'button';
-  dot.title = '点一下换象限';
-  dot.addEventListener('click', () => {
-    item.priority = (item.priority + 1) % 4;
-    save();
-  });
-
-  row.appendChild(check);
-  row.appendChild(dot);
-  row.appendChild(el('span', 'text', item.text));
-  const due = fmtDue(item);
-  if (due) row.appendChild(el('span', 'due', due));
-  return row;
-}
-
-function renderWeek() {
-  const grid = el('div', 'grid');
-  for (const q of QUADS) {
-    const card = el('section', 'quad');
-    card.dataset.p = String(q.p);
-    const items = week.items.filter((it) => (it.priority == null ? 1 : it.priority) === q.p);
-    card.appendChild(el('h2', null, `${q.title} · ${items.length}`));
-    const ul = el('ul');
-    if (!items.length) card.appendChild(el('p', 'empty', '这一格是空的'));
-    else {
-      for (const it of items) ul.appendChild(rowFor(it));
-      card.appendChild(ul);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      form.hidden = true;
+      input.value = '';
     }
-    grid.appendChild(card);
-  }
-  view.textContent = '';
-  view.appendChild(grid);
-  const name = week.file ? week.file.split('/').pop() : '';
-  setStatus(name ? `本周 ${name}` : '');
-}
-
-async function renderList(kind, emptyText) {
-  const res = await api.files(kind);
-  view.textContent = '';
-  if (!res || !res.ok) {
-    view.appendChild(el('p', 'empty', '读不到这个目录。'));
-    return;
-  }
-  const list = el('div', 'files');
-  if (!res.items.length) view.appendChild(el('p', 'empty', emptyText));
-  for (const f of res.items) {
-    const b = el('button', 'file', f.name);
-    b.type = 'button';
-    b.addEventListener('click', () => openDoc(kind, f.name));
-    list.appendChild(b);
-  }
-  view.appendChild(list);
-  setStatus(`${res.items.length} 份`);
-}
-
-async function openDoc(kind, name) {
-  const res = await api.read(kind, name);
-  if (!res || !res.ok) {
-    setStatus('打不开这份');
-    return;
-  }
-  docCache = { name, text: res.text };
-  view.textContent = '';
-  const back = el('button', 'btn back', '← 返回列表');
-  back.type = 'button';
-  back.addEventListener('click', () => {
-    docCache = null;
-    show(tab);
   });
-  view.appendChild(back);
-  view.appendChild(el('pre', 'doc', res.text));
-  setStatus(name);
+  card.appendChild(form);
+
+  plus.addEventListener('click', () => {
+    if (!form.hidden) {
+      form.hidden = true;
+      return;
+    }
+    form.hidden = false;
+    input.focus();
+  });
+
+  card.addEventListener('dragover', (event) => {
+    if (!card.classList.contains('is-drop')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+  });
+  card.addEventListener('dragenter', (event) => {
+    event.preventDefault();
+    card.classList.add('is-drop');
+  });
+  card.addEventListener('dragleave', (event) => {
+    if (event.target === card || !card.contains(event.relatedTarget)) card.classList.remove('is-drop');
+  });
+  card.addEventListener('drop', (event) => {
+    event.preventDefault();
+    card.classList.remove('is-drop');
+    const id = event.dataTransfer.getData('text/pet-task');
+    if (!id) return;
+    moveTask(id, quad.p);
+  });
+
+  return card;
 }
 
-function show(next) {
-  tab = next;
-  docCache = null;
-  for (const b of document.querySelectorAll('.tab')) {
-    b.classList.toggle('is-on', b.dataset.tab === tab);
+function renderTask(item) {
+  const li = document.createElement('li');
+  li.className = 'task' + (item.completed ? ' is-done' : '');
+  li.dataset.id = item.id;
+  li.draggable = true;
+  li.title = '拖到别的格子里换象限';
+
+  const disc = document.createElement('button');
+  disc.className = 'disc';
+  disc.type = 'button';
+  disc.setAttribute('aria-label', (item.completed ? '取消完成：' : '完成：') + item.text);
+  disc.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggle(item.id);
+  });
+  li.appendChild(disc);
+
+  const txt = document.createElement('span');
+  txt.className = 'txt';
+  txt.textContent = item.text;
+  txt.title = item.text;
+  li.appendChild(txt);
+
+  const dueText = fmtDue(item);
+  if (dueText) {
+    const due = document.createElement('span');
+    due.className = 'due' + (isLate(item) ? ' is-late' : '');
+    due.textContent = dueText;
+    li.appendChild(due);
   }
-  if (tab === 'week') renderWeek();
-  else if (tab === 'archive') renderList('plans', '还没有归档的计划。');
-  else if (tab === 'journal') renderList('journal', '还没有日记。');
-  else renderAbout();
+
+  const del = document.createElement('button');
+  del.className = 'del';
+  del.type = 'button';
+  del.textContent = '✕';
+  del.title = '删除';
+  del.setAttribute('aria-label', '删除：' + item.text);
+  del.addEventListener('click', (event) => {
+    event.stopPropagation();
+    removeItem(item.id);
+  });
+  li.appendChild(del);
+
+  li.addEventListener('dragstart', (event) => {
+    event.dataTransfer.setData('text/pet-task', item.id);
+    event.dataTransfer.effectAllowed = 'move';
+    li.classList.add('is-dragging');
+  });
+  li.addEventListener('dragend', () => li.classList.remove('is-dragging'));
+
+  return li;
 }
 
-async function renderAbout() {
-  const res = await api.read('memory', '关于我.md');
-  view.textContent = '';
-  if (!res || !res.ok) {
-    view.appendChild(el('p', 'empty', '她还没开始写「关于我」。等记忆攒起来，这里会长出来的。'));
-    setStatus('');
-    return;
-  }
-  view.appendChild(el('pre', 'doc', res.text));
-  setStatus('关于我.md');
-}
-
-async function boot() {
-  const res = await api.load();
-  if (res && res.ok) {
-    week = res;
+function renderStats(pending, done) {
+  el.stats.textContent = '';
+  const rows = state.summary && Array.isArray(state.summary.rows) ? state.summary.rows : [];
+  if (!rows.length) {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = '今天还没有数字。聊两句、勾掉一件事，这里就会长出来。';
+    el.stats.appendChild(p);
   } else {
-    setStatus('计划读不出来');
-  }
-  for (const b of document.querySelectorAll('.tab')) {
-    b.addEventListener('click', () => show(b.dataset.tab));
-  }
-  document.getElementById('reveal').addEventListener('click', () => api.reveal());
-  if (typeof api.onChanged === 'function') {
-    api.onChanged((items) => {
-      if (!Array.isArray(items)) return;
-      week.items = items;
-      if (tab === 'week' && !docCache) renderWeek();
+    rows.slice(0, 4).forEach((row) => {
+      const box = document.createElement('div');
+      box.className = 'stat';
+      const k = document.createElement('span');
+      k.className = 'k';
+      k.textContent = row.label;
+      const v = document.createElement('span');
+      v.className = 'v' + (row.tone === 'up' ? ' is-up' : row.tone === 'down' ? ' is-down' : row.tone === 'mute' ? ' is-mute' : '');
+      v.textContent = row.value;
+      box.appendChild(k);
+      box.appendChild(v);
+      el.stats.appendChild(box);
     });
   }
-  renderWeek();
+  el.todoLine.textContent = '待办 ' + pending + ' 件未完成 · 今天完成 ' + done + ' 件';
 }
 
-boot();
+function renderHead() {
+  const date = state.summary && state.summary.date ? state.summary.date : dayKey(Date.now());
+  el.date.textContent = humanDate(date);
+  el.week.textContent = state.weekKey || '';
+}
+
+// ---------------------------------------------------------------- 操作
+
+function addItem(text, priority) {
+  const item = normalize({
+    id: newId(),
+    text: text,
+    completed: false,
+    createdAt: Date.now(),
+    priority: priority,
+    source: 'manual',
+  });
+  state.items.push(item);
+  render();
+  save();
+}
+
+function toggle(id) {
+  const item = state.items.find((it) => it.id === id);
+  if (!item) return;
+  item.completed = !item.completed;
+  item.completedAt = item.completed ? Date.now() : 0;
+  render();
+  save();
+}
+
+function removeItem(id) {
+  const before = state.items.length;
+  state.items = state.items.filter((it) => it.id !== id);
+  if (state.items.length === before) return;
+  render();
+  save();
+}
+
+function moveTask(id, priority) {
+  const item = state.items.find((it) => it.id === id);
+  if (!item || item.priority === priority) return;
+  item.priority = priority;
+  render();
+  save();
+}
+
+// 保存串行：连点两下不会让第二次读到旧 base
+let saveChain = Promise.resolve();
+
+function save() {
+  const snapshot = state.items.map((it) => ({ ...it }));
+  saveChain = saveChain.then(async () => {
+    if (!api || typeof api.save !== 'function') return;
+    try {
+      const res = await api.save(snapshot, []);
+      if (res && res.ok) {
+        state.items = (res.items || []).map(normalize);
+        state.weekKey = res.weekKey || state.weekKey;
+        render();
+        setStatus(res.conflicts && res.conflicts.length ? '已合并（有冲突）' : '已保存', 1600);
+      } else {
+        setStatus(res && res.code === 'conflict' ? '文件刚被改过，重开一下' : '保存失败', 2600);
+      }
+    } catch (err) {
+      setStatus('保存失败', 2600);
+    }
+  });
+  return saveChain;
+}
+
+// ---------------------------------------------------------------- 日记
+
+function scheduleNoteSave() {
+  el.noteState.textContent = '正在写…';
+  clearTimeout(state.noteTimer);
+  state.noteTimer = setTimeout(async () => {
+    if (!api || typeof api.note !== 'function') return;
+    state.noteSaving = true;
+    try {
+      const res = await api.note(el.note.value);
+      el.noteState.textContent = res && res.ok ? '已保存' : '没存上';
+    } catch (err) {
+      el.noteState.textContent = '没存上';
+    }
+    state.noteSaving = false;
+  }, 650);
+}
+
+// ---------------------------------------------------------------- 回顾
+
+function openDrawer() {
+  el.drawer.hidden = false;
+  loadFiles(state.drawerKind);
+}
+
+function closeDrawer() {
+  el.drawer.hidden = true;
+  el.fileBody.hidden = true;
+  el.fileBody.textContent = '';
+}
+
+async function loadFiles(kind) {
+  state.drawerKind = kind;
+  el.fileBody.hidden = true;
+  el.fileList.hidden = false;
+  el.fileList.textContent = '';
+  el.fileList.innerHTML = '<li class="hint">读着呢…</li>';
+  try {
+    const res = await api.files(kind);
+    el.fileList.textContent = '';
+    const items = (res && res.items) || [];
+    if (!items.length) {
+      const li = document.createElement('li');
+      li.className = 'hint';
+      li.textContent = '这里还是空的。';
+      el.fileList.appendChild(li);
+      return;
+    }
+    items.forEach((file) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = file.name;
+      const when = document.createElement('span');
+      when.className = 'when';
+      when.textContent = new Date(file.mtime).toLocaleDateString('zh-CN');
+      li.appendChild(name);
+      li.appendChild(when);
+      li.addEventListener('click', () => showFile(kind, file.name));
+      el.fileList.appendChild(li);
+    });
+  } catch (err) {
+    el.fileList.textContent = '';
+    const li = document.createElement('li');
+    li.className = 'hint';
+    li.textContent = '没读出来。';
+    el.fileList.appendChild(li);
+  }
+}
+
+async function showFile(kind, name) {
+  try {
+    const res = await api.read(kind, name);
+    if (!res || !res.ok) return;
+    el.fileList.hidden = true;
+    el.fileBody.hidden = false;
+    el.fileBody.textContent = res.text;
+  } catch (err) {
+    /* 读不到就保持列表 */
+  }
+}
+
+// ---------------------------------------------------------------- 启动
+
+async function load() {
+  try {
+    const res = await api.load();
+    if (res && res.ok) {
+      state.items = (res.items || []).map(normalize);
+      state.weekKey = res.weekKey || '';
+      state.file = res.file || '';
+    }
+  } catch (err) {
+    setStatus('计划没读出来', 2600);
+  }
+  renderHead();
+  render();
+}
+
+async function loadSummary() {
+  try {
+    const res = await api.summary();
+    if (res && res.ok && res.summary) {
+      state.summary = res.summary;
+      renderHead();
+      renderStats(
+        state.items.filter((it) => !it.completed).length,
+        state.items.filter((it) => it.completed).length
+      );
+    }
+  } catch (err) {
+    /* 没有小结也能用 */
+  }
+}
+
+async function loadDay() {
+  try {
+    const res = await api.day();
+    if (res && res.ok) {
+      state.note = res.note || '';
+      el.note.value = state.note;
+      el.noteState.textContent = state.note ? '已存' : '';
+    }
+  } catch (err) {
+    /* 日记读不到不影响待办 */
+  }
+}
+
+function bind() {
+  el.add.addEventListener('click', () => {
+    const text = el.quick.value.trim();
+    if (!text) return;
+    addItem(text, 1);
+    el.quick.value = '';
+    el.quick.focus();
+  });
+  el.quick.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    el.add.click();
+  });
+
+  el.reveal.addEventListener('click', () => api.reveal());
+  el.note.addEventListener('input', scheduleNoteSave);
+
+  el.history.addEventListener('click', openDrawer);
+  el.drawerClose.addEventListener('click', closeDrawer);
+  el.drawerBg.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !el.drawer.hidden) closeDrawer();
+  });
+
+  el.drawerTabs.addEventListener('click', (event) => {
+    const btn = event.target.closest('.tab');
+    if (!btn) return;
+    el.drawerTabs.querySelectorAll('.tab').forEach((b) => b.classList.toggle('is-on', b === btn));
+    loadFiles(btn.dataset.kind);
+  });
+
+  if (api && typeof api.onChanged === 'function') {
+    api.onChanged((items) => {
+      if (!Array.isArray(items)) return;
+      state.items = items.map(normalize);
+      render();
+    });
+  }
+}
+
+bind();
+load().then(() => {
+  loadSummary();
+  loadDay();
+});

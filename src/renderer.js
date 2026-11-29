@@ -307,6 +307,7 @@ const todoInput = document.getElementById('todo-input');
 const todoAdd = document.getElementById('todo-add');
 const todoClose = document.getElementById('todo-close');
 const todoPlanBtn = document.getElementById('todo-plan');
+const todoDate = document.getElementById('todo-date');
 const todoCount = document.getElementById('todo-count');
 const todoPending = document.getElementById('todo-pending');
 const todoDone = document.getElementById('todo-done');
@@ -798,6 +799,7 @@ const TODO_STORAGE_KEY = 'pet_todos';
 const TODO_MAX_LEN = 120;
 // P0：四象限优先级，0 重要且紧急 / 1 重要不紧急 / 2 不重要但紧急 / 3 都不占
 const TODO_PRIORITY_DEFAULT = 1;
+const TODO_QUADRANTS = ['重要且紧急', '重要不紧急', '不重要但紧急', '都不占'];
 /** 完成一件：桌宠切到欢呼差分，持续 4.2 秒 */
 const TODO_CHEER_MS = 4200;
 /** 全部完成：欢呼久一点，够看清最后一下 */
@@ -3273,7 +3275,16 @@ function renderTodos() {
 
   if (todoPending) {
     const frag = document.createDocumentFragment();
-    pending.forEach((todo) => frag.appendChild(createTodoItem(todo)));
+    // 小窗也按四象限分组：不用打开大窗口，一眼就知道哪件事该先做
+    [0, 1, 2, 3].forEach((p) => {
+      const group = pending.filter((todo) => (todo.priority == null ? TODO_PRIORITY_DEFAULT : todo.priority) === p);
+      if (!group.length) return;
+      const label = document.createElement('li');
+      label.className = 'todo-quad-label todo-quad-label--p' + p;
+      label.textContent = TODO_QUADRANTS[p];
+      frag.appendChild(label);
+      group.forEach((todo) => frag.appendChild(createTodoItem(todo)));
+    });
     todoPending.textContent = '';
     todoPending.appendChild(frag);
   }
@@ -3287,11 +3298,18 @@ function renderTodos() {
   if (todoPendingCount) todoPendingCount.textContent = String(pending.length);
   if (todoDoneCount) todoDoneCount.textContent = String(done.length);
   if (todoCount) {
-    todoCount.textContent = `${done.length}/${state.todos.length}`;
-    todoCount.title = `已完成 ${done.length} / 共 ${state.todos.length}`;
+    todoCount.textContent = pending.length ? `${pending.length} 件` : '做完了';
+    todoCount.title = `未完成 ${pending.length} 件 / 共 ${state.todos.length} 件`;
+  }
+  if (todoDone && todoDone.parentElement) {
+    todoDone.parentElement.hidden = done.length === 0;
   }
   // 只有一条任务都没有时才显示空态；「全做完了」应该看到已完成的战绩
   if (todoEmpty) todoEmpty.hidden = state.todos.length > 0;
+  if (todoDate) {
+    const now = new Date();
+    todoDate.textContent = (now.getMonth() + 1) + '月' + now.getDate() + '日 · ' + ['周日','周一','周二','周三','周四','周五','周六'][now.getDay()];
+  }
 
   // 列表条数变了 → 面板高度变了 → 命中矩形必须跟着更新
   syncTodoRect();
@@ -3551,7 +3569,7 @@ function bindTodoEvents() {
     todoPlanBtn.addEventListener('click', (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (api && typeof api.planOpen === 'function') api.planOpen();
+      openTodayWindow();
     });
   }
 
@@ -7670,7 +7688,7 @@ function setPanel(name) {
   if (bubbleTitle) {
     bubbleTitle.textContent =
       isTodo
-        ? '待办事项'
+        ? '今天'
         : isWeather
           ? '今日天气'
           : state.panel === 'settings'
@@ -8444,10 +8462,31 @@ function scheduleDailyRollover() {
   }, msUntilNextMidnight(Date.now()));
 }
 
-/** 打开小结（托盘 / 她邀请 / Esc 之后重开都走这里） */
+/**
+ * 打开「今天」窗口：四象限、小结、日记、回顾都在同一张桌面上。
+ * 小结数字由这里算好带过去 —— 主进程不读 localStorage，窗口只负责显示。
+ */
+function openTodayWindow() {
+  if (!Daily) return false;
+  loadDailyDay();
+  const data = dailyDay ? Daily.buildSummary(dailyDay, Date.now()) : null;
+  persistDailyJournal();
+  if (api && typeof api.planOpen === 'function') {
+    api.planOpen(
+      data
+        ? { date: data.date, weekday: data.weekday, rows: data.rows }
+        : { date: Daily.dayKey(Date.now()), weekday: Daily.weekdayOf(Date.now()), rows: [] }
+    );
+    return true;
+  }
+  return false;
+}
+
 function openDailySummary() {
   if (!Daily) return false;
   loadDailyDay();
+  const opened = openTodayWindow();
+  if (opened) return true;
   renderDailySummary();
   persistDailyJournal();
   if (!state.bubbleOpen) openBubble();

@@ -18,6 +18,8 @@ const { planPaths, ensureDirs } = require('./plan-store');
 
 const JOURNAL_KEEP_DAYS = 14;
 const ARCHIVE_KEEP_DAYS = 30;
+const NOTE_START = '<!-- pet:note:start -->';
+const NOTE_END = '<!-- pet:note:end -->';
 const AUTO_START = '<!-- pet:auto:start -->';
 const AUTO_END = '<!-- pet:auto:end -->';
 const DAY_FILE_RE = /^(\d{4})-(\d{2})-(\d{2})\.md$/;
@@ -136,7 +138,71 @@ function cleanup(root, now) {
   return { moved: moved, removed: removed };
 }
 
+/** 取某一天的自动块与随手记；文件不存在返回空 */
+function readDay(day, options) {
+  const opts = options || {};
+  const paths = ensureDirs(opts.root);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(day || '') ? day : dayFromTs(opts.now);
+  const file = path.join(paths.journal, date + '.md');
+  let text = '';
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    return { ok: true, date: date, file: file, exists: false, auto: '', note: '' };
+  }
+  return {
+    ok: true,
+    date: date,
+    file: file,
+    exists: true,
+    auto: between(text, AUTO_START, AUTO_END),
+    note: between(text, NOTE_START, NOTE_END),
+  };
+}
+
+function between(text, startMark, endMark) {
+  const start = text.indexOf(startMark);
+  const end = text.indexOf(endMark, start + startMark.length);
+  if (start < 0 || end < 0) return '';
+  return text.slice(start + startMark.length, end).replace(/^\n+|\n+$/g, '');
+}
+
+/** 随手记：只替换 note 块，自动块和块外文字都不动 */
+function writeNote(day, note, options) {
+  const opts = options || {};
+  const paths = ensureDirs(opts.root);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(day || '') ? day : dayFromTs(opts.now);
+  const file = path.join(paths.journal, date + '.md');
+  const body = String(note == null ? '' : note).slice(0, 8000);
+
+  let text = '';
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    text = '# ' + date + '\n';
+  }
+
+  const start = text.indexOf(NOTE_START);
+  const end = text.indexOf(NOTE_END, start + NOTE_START.length);
+  let next;
+  if (start >= 0 && end > start) {
+    next = text.slice(0, start) + NOTE_START + '\n' + body + '\n' + NOTE_END + text.slice(end + NOTE_END.length);
+  } else {
+    const trimmed = text.replace(/\s+$/, '');
+    next = trimmed + '\n\n' + NOTE_START + '\n' + body + '\n' + NOTE_END + '\n';
+  }
+  if (next === text) return { ok: true, date: date, file: file, unchanged: true };
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, next, 'utf8');
+  fs.renameSync(tmp, file);
+  return { ok: true, date: date, file: file };
+}
+
 module.exports = {
+  NOTE_START,
+  NOTE_END,
+  readDay,
+  writeNote,
   JOURNAL_KEEP_DAYS,
   ARCHIVE_KEEP_DAYS,
   AUTO_START,
