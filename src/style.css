@@ -3247,49 +3247,25 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 /* 对话框宽度：待办内容比聊天宽一点，但仍是同一只气泡 */
 #bubble.bubble--todo {
   --bubble-w: min(342px, calc(100vw - 8px));
+  /* 小窗里要装下数字、图表、待办、日记，给它比聊天页更高的上限 */
+  --bubble-max-h: min(74vh, 580px);
 }
 
+/* 待办页与聊天页共用同一套浅色玻璃，不再单独切深色皮肤 */
 #bubble.bubble--todo .bubble-inner {
-  color: #eef1ff;
-  border-color: rgba(255, 255, 255, 0.14);
-  background:
-    linear-gradient(158deg, rgba(56, 64, 92, 0.9) 0%, rgba(24, 28, 43, 0.93) 52%, rgba(17, 20, 32, 0.95) 100%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
-  backdrop-filter: blur(18px) saturate(145%);
-  filter: drop-shadow(0 18px 42px rgba(8, 11, 24, 0.42))
-    drop-shadow(0 2px 6px rgba(8, 11, 24, 0.24));
+  background: linear-gradient(
+    158deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(242, 247, 255, 0.94) 48%,
+    rgba(231, 240, 252, 0.95) 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
 }
 
-/* 尾巴跟着深色皮肤走，否则会留一小块白圆 */
+/* 尾巴跟着浅色皮肤走 */
 #bubble.bubble--todo .bubble-inner::after {
-  background: #181c2b;
-}
-
-#bubble.bubble--todo .bubble-title {
-  color: #eef1ff;
-}
-
-#bubble.bubble--todo .bubble-dot {
-  background: #8fa4ff;
-  box-shadow: 0 0 8px rgba(143, 164, 255, 0.7);
-}
-
-#bubble.bubble--todo .bubble-tabs {
-  background: rgba(255, 255, 255, 0.07);
-}
-
-#bubble.bubble--todo .bubble-tab {
-  color: rgba(214, 221, 247, 0.58);
-}
-
-#bubble.bubble--todo .bubble-tab:hover:not(.is-active) {
-  color: #fff;
-}
-
-#bubble.bubble--todo .bubble-tab.is-active {
-  background: rgba(255, 255, 255, 0.16);
-  color: #fff;
-  box-shadow: none;
+  background: #f8fbff;
 }
 
 /* 待办页顶部的一句旁白：属于同一个对话框，不是另开的 toast */
@@ -3297,9 +3273,9 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   margin: 0;
   padding: 8px 10px;
   border-radius: 12px;
-  border: 1px solid rgba(126, 150, 255, 0.3);
-  background: rgba(126, 150, 255, 0.15);
-  color: #f1f3ff;
+  border: 1px solid rgba(77, 107, 254, 0.2);
+  background: rgba(77, 107, 254, 0.07);
+  color: #3c4d70;
   font-size: 12px;
   line-height: 1.55;
   word-break: break-word;
@@ -3308,7 +3284,7 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 .todo-say::before {
   /* 署名由 JS 写进 data-who，切模型自动跟着换 */
   content: attr(data-who);
-  color: #b9c7ff;
+  color: #4d6bfe;
   font-weight: 600;
 }
 
@@ -3340,48 +3316,41 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   display: flex;
   flex-direction: column;
   width: 100%;
-  /* 封顶后让 .todo-lists 内部滚动，气泡不会被长列表撑出屏幕 */
-  max-height: min(46vh, 400px);
+  max-height: min(68vh, 500px);
   padding: 0;
-  box-sizing: border-box;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  color: #eef1ff;
-  font-size: 12.5px;
-  line-height: 1.45;
+  color: #26324a;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .todo-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 2px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  gap: 8px;
+  padding: 0 2px 8px;
 }
 
 .todo-head-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   min-width: 0;
 }
 
-.todo-head-hint {
-  color: rgba(196, 205, 236, 0.42);
-  font-size: 10px;
-  letter-spacing: 0.02em;
+.todo-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(77, 107, 254, 0.1);
+  color: #3f5bd6;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.todo-count {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.09);
-  color: rgba(228, 233, 255, 0.72);
+.todo-head-hint {
+  color: #8b98b0;
   font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
 }
 
 .todo-close {
@@ -3389,144 +3358,320 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: 8px;
   background: transparent;
-  color: rgba(238, 241, 255, 0.62);
+  color: #93a1b9;
   font-family: inherit;
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  -webkit-appearance: none;
-  appearance: none;
 }
 
 .todo-close:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: #fff;
+  background: rgba(77, 107, 254, 0.08);
+  color: #4d6bfe;
 }
 
-.todo-close:focus-visible,
-.todo-add:focus-visible,
-.todo-check:focus-visible,
-.todo-text:focus-visible,
-.todo-del:focus-visible {
-  outline: 2px solid rgba(126, 150, 255, 0.75);
-  outline-offset: 1px;
+/* 中间这一坨可以滚：数字、图表、待办、日记都在里面；头尾固定 */
+.todo-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 1px 3px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 }
+
+.todo-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.todo-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(120, 145, 190, 0.28);
+}
+
+.todo-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------------------------------------------------------------- 今天的数字 */
+
+.today-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.today-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid rgba(120, 150, 210, 0.16);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.76);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.today-chip i {
+  font-style: normal;
+  color: #8b98b0;
+}
+
+.today-chip b {
+  color: #2b3a55;
+  font-weight: 600;
+}
+
+.today-chip b.is-up {
+  color: #2f9e6e;
+}
+
+.today-chip b.is-down {
+  color: #d1605a;
+}
+
+.today-stats-empty {
+  margin: 0;
+  color: #93a1b9;
+  font-size: 10.5px;
+}
+
+/* ---------------------------------------------------------------- 图表 */
+
+.today-charts {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+
+.mini-chart {
+  min-width: 0;
+  padding: 7px 8px 6px;
+  border: 1px solid rgba(120, 150, 210, 0.16);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.74);
+}
+
+.mini-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  color: #8b98b0;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.mini-note {
+  color: #9fadc6;
+  font-size: 9px;
+}
+
+.mini-plot {
+  height: 46px;
+  margin-top: 5px;
+}
+
+.chart-empty {
+  display: grid;
+  place-items: center;
+  height: 46px;
+  margin: 0;
+  color: #a5b2c8;
+  font-size: 9px;
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: 46px;
+}
+
+.bar {
+  fill: #c9d6ef;
+}
+
+.bar.is-empty {
+  fill: #e6ecf7;
+}
+
+.bar.is-today {
+  fill: #4d6bfe;
+}
+
+.line-path {
+  fill: none;
+  stroke: #4d6bfe;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.line-area {
+  fill: rgba(77, 107, 254, 0.12);
+}
+
+.line-dot {
+  fill: #4d6bfe;
+}
+
+.pie-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.mini-pie {
+  flex: 0 0 auto;
+  width: 54px;
+  height: 54px;
+}
+
+.chart-donut {
+  width: 54px;
+  height: 54px;
+}
+
+.donut-track {
+  stroke: #e6ecf7;
+}
+
+.donut-seg.q0 { stroke: #e2705f; }
+.donut-seg.q1 { stroke: #6f9fe8; }
+.donut-seg.q2 { stroke: #dfa35c; }
+.donut-seg.q3 { stroke: #97a2b6; }
+
+.pie-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 12px;
+  min-width: 0;
+  font-size: 9.5px;
+  color: #8b98b0;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.legend-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.legend-dot.q0 { background: #e2705f; }
+.legend-dot.q1 { background: #6f9fe8; }
+.legend-dot.q2 { background: #dfa35c; }
+.legend-dot.q3 { background: #97a2b6; }
+
+.legend-item b {
+  margin-left: auto;
+  color: #5b6b86;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- 输入 */
 
 .todo-form {
   display: flex;
-  gap: 7px;
-  padding: 11px 1px 10px;
+  gap: 6px;
 }
 
 .todo-input {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
-  padding: 7px 10px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgba(120, 150, 210, 0.22);
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(9, 12, 22, 0.45);
-  color: #f3f5ff;
+  background: rgba(255, 255, 255, 0.82);
+  color: #26324a;
   font-family: inherit;
-  font-size: 12.5px;
-  line-height: 1.4;
-  /* 桌宠全局 ban 了选择，这里必须放行，否则连自己刚打的字都选不中 */
-  user-select: text;
-  -webkit-user-select: text;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .todo-input::placeholder {
-  color: rgba(214, 221, 247, 0.4);
+  color: #a5b2c8;
 }
 
 .todo-input:focus {
-  outline: none;
-  border-color: rgba(126, 150, 255, 0.72);
-  box-shadow: 0 0 0 3px rgba(92, 118, 255, 0.16);
-  background: rgba(9, 12, 22, 0.62);
+  border-color: rgba(77, 107, 254, 0.5);
+  background: #fff;
 }
 
 .todo-add {
   flex: 0 0 auto;
-  padding: 0 13px;
+  height: 32px;
+  padding: 0 12px;
   border: 0;
   border-radius: 10px;
-  background: linear-gradient(180deg, #6f8bff, #4d6bfe);
+  background: #4d6bfe;
   color: #fff;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(45, 72, 210, 0.35);
-  -webkit-appearance: none;
-  appearance: none;
+  transition: background 0.14s ease, transform 0.1s ease;
 }
 
 .todo-add:hover {
-  filter: brightness(1.06);
+  background: #3f5ee8;
 }
 
 .todo-add:active {
-  transform: translateY(1px);
+  transform: scale(0.97);
 }
+
+/* ---------------------------------------------------------------- 列表 */
 
 .todo-lists {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 1px 2px 2px;
-}
-
-/* 深色面板里的滚动条要细，否则默认白条非常扎眼 */
-.todo-lists {
-  /* 列表贴底时淡出，避免半截分组标题被硬切 */
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
-}
-
-.todo-lists::-webkit-scrollbar {
-  width: 6px;
-}
-
-.todo-lists::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.todo-lists::-webkit-scrollbar-track {
-  background: transparent;
+  padding-bottom: 1px;
 }
 
 .todo-group + .todo-group {
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .todo-group-title {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 0 0 5px;
-  font-size: 10.5px;
+  gap: 6px;
+  margin: 0 0 4px;
+  color: #8494b3;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  color: rgba(206, 214, 243, 0.58);
+  letter-spacing: 0.08em;
 }
 
 .todo-group-title--done {
-  color: rgba(186, 196, 230, 0.45);
+  color: #a0adc4;
 }
 
 .todo-group-num {
-  min-width: 16px;
+  min-width: 15px;
   padding: 0 5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  font-size: 9.5px;
+  background: #eef3fb;
+  color: #7b8ba8;
+  font-size: 9px;
   letter-spacing: 0;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -3539,63 +3684,60 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 }
 
 .todo-item {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 7px 8px;
-  border: 1px solid transparent;
+  padding: 6px 8px 6px 17px;
+  border: 1px solid rgba(120, 150, 210, 0.12);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.66);
   transition: background 0.14s ease, border-color 0.14s ease;
 }
 
 .todo-item + .todo-item {
-  margin-top: 5px;
+  margin-top: 4px;
 }
 
 .todo-item:hover {
-  background: rgba(255, 255, 255, 0.085);
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-/* P0 四象限：左侧色点只提示轻重缓急，不改勾选与文案 */
-.todo-item {
-  position: relative;
-  padding-left: 17px;
+  background: #fff;
+  border-color: rgba(120, 150, 210, 0.26);
 }
 
 .todo-item::before {
   content: '';
   position: absolute;
-  left: 6px;
+  left: 7px;
   top: 14px;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--todo-dot, #8b93a1);
+  background: var(--todo-dot, #97a2b6);
 }
 
-.todo-item--p0 { --todo-dot: #f05a5a; }
-.todo-item--p1 { --todo-dot: #5b9bf5; }
-.todo-item--p2 { --todo-dot: #f0a33a; }
-.todo-item--p3 { --todo-dot: #8b93a1; }
+.todo-item--p0 { --todo-dot: #e2705f; }
+.todo-item--p1 { --todo-dot: #6f9fe8; }
+.todo-item--p2 { --todo-dot: #dfa35c; }
+.todo-item--p3 { --todo-dot: #97a2b6; }
 
-.todo-item--done::before { opacity: 0.3; }
+.todo-item--done::before {
+  opacity: 0.35;
+}
 
 .todo-check {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   margin-top: 1px;
   padding: 0;
-  border: 1.5px solid rgba(224, 230, 255, 0.38);
-  border-radius: 6px;
+  border: 1.5px solid #b9c6e0;
+  border-radius: 50%;
   background: transparent;
-  color: #101528;
+  color: #fff;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
@@ -3605,86 +3747,71 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
 }
 
 .todo-check:hover {
-  border-color: rgba(151, 170, 255, 0.8);
-  background: rgba(126, 150, 255, 0.16);
+  border-color: #6d8cff;
+}
+
+.todo-item--done .todo-check {
+  border-color: #6d8cff;
+  background: #6d8cff;
 }
 
 .todo-text {
-  flex: 1 1 auto;
+  flex: 1;
   min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
-  color: #eef1ff;
+  color: #2b3a55;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   text-align: left;
   word-break: break-word;
-  white-space: pre-wrap;
   cursor: pointer;
-  user-select: text;
-  -webkit-user-select: text;
-  -webkit-appearance: none;
-  appearance: none;
 }
 
-.todo-text:hover {
-  color: #fff;
+.todo-item--done .todo-text {
+  color: #8e9cb5;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  opacity: 0.82;
 }
 
 .todo-del {
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  margin-top: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: rgba(214, 221, 247, 0.34);
+  color: #a7b3c9;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 11px;
   line-height: 1;
   cursor: pointer;
-  -webkit-appearance: none;
-  appearance: none;
+  opacity: 0;
+  transition: opacity 0.14s ease, background 0.14s ease;
+}
+
+.todo-item:hover .todo-del,
+.todo-del:focus-visible {
+  opacity: 1;
 }
 
 .todo-del:hover {
-  background: rgba(255, 110, 120, 0.16);
-  color: #ff9aa2;
-}
-
-/* 已完成：删除线 + 降低透明度（需求指定），复选框变实心蓝 */
-.todo-item--done {
-  background: rgba(255, 255, 255, 0.025);
-}
-
-.todo-item--done .todo-check {
-  border-color: rgba(126, 150, 255, 0.9);
-  background: #6d8cff;
-}
-
-.todo-item--done .todo-text {
-  color: rgba(226, 231, 250, 0.82);
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
-  /* 需求：已完成要降低透明度（不要只靠颜色变灰） */
-  opacity: 0.62;
-}
-
-.todo-item--done .todo-del {
-  opacity: 0.7;
+  background: rgba(226, 112, 95, 0.12);
+  color: #d1605a;
 }
 
 .todo-empty {
-  margin: 2px 0 4px;
-  padding: 9px 8px;
+  margin: 2px 0 2px;
+  padding: 8px;
   border-radius: 9px;
-  background: rgba(255, 255, 255, 0.03);
-  color: rgba(206, 214, 243, 0.48);
-  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #93a1b9;
+  font-size: 11px;
   text-align: center;
 }
 
@@ -3692,16 +3819,76 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   display: none;
 }
 
+/* 四象限分组标题（小窗） */
+.todo-quad-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 9px 0 4px;
+  padding: 0 2px;
+  color: #7b8ba8;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.todo-quad-label:first-child {
+  margin-top: 0;
+}
+
+.todo-quad-label::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--todo-dot, #97a2b6);
+}
+
+.todo-quad-label--p0 { --todo-dot: #e2705f; }
+.todo-quad-label--p1 { --todo-dot: #6f9fe8; }
+.todo-quad-label--p2 { --todo-dot: #dfa35c; }
+.todo-quad-label--p3 { --todo-dot: #97a2b6; }
+
+/* ---------------------------------------------------------------- 日记 */
+
+.today-journal {
+  padding: 7px 8px 6px;
+  border: 1px solid rgba(120, 150, 210, 0.16);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.74);
+}
+
+.today-note {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #2b3a55;
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.65;
+  outline: none;
+  resize: none;
+}
+
+.today-note::placeholder {
+  color: #a9b6cc;
+}
+
+/* ---------------------------------------------------------------- 页脚 */
+
 .todo-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   margin: 6px 2px 0;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  color: rgba(196, 205, 236, 0.38);
-  font-size: 10px;
+  border-top: 1px solid rgba(120, 150, 210, 0.16);
+  color: #93a1b9;
+  font-size: 9.5px;
   letter-spacing: 0.02em;
 }
 
@@ -3710,14 +3897,14 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   padding: 0;
   border: 0;
   background: transparent;
-  color: rgba(168, 188, 255, 0.9);
+  color: #4d6bfe;
   font: inherit;
-  font-size: 10.5px;
+  font-size: 10px;
+  font-weight: 600;
   cursor: pointer;
 }
 
 .todo-open:hover {
-  color: #d6e0ff;
   text-decoration: underline;
 }
 
@@ -4153,31 +4340,6 @@ body.is-asleep *::after {
   line-height: 1.55;
 }
 
-/* P0 四象限：小窗里也分组，色点只指代象限 */
-.todo-quad-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0 5px;
-  padding: 0 2px;
-  color: rgba(206, 214, 243, 0.5);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-}
 
-.todo-quad-label:first-child {
-  margin-top: 0;
-}
 
-.todo-quad-label::before {
-  content: '';
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--todo-dot, #8b93a1);
-}
-
-.todo-quad-label--p0 { --todo-dot: #f05a5a; }
-.todo-quad-label--p1 { --todo-dot: #5b9bf5; }
-.todo-quad-label--p2 { --todo-dot: #f0a33a; }
-.todo-quad-label--p3 { --todo-dot: #8b93a1; }
+.chart-base { stroke: rgba(120, 150, 210, 0.22); stroke-width: 1; }

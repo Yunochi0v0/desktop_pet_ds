@@ -101,3 +101,24 @@ test('save：别处手写、没带标记的行，原样保留不被补 !1', () =
   assert.doesNotMatch(text, /手写的一行 !1/);
   assert.match(text, /- \[x\] 一/);
 });
+
+
+test('完成时间：重开服务后还能读回来（图表要用）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-done-'));
+  const at = Date.UTC(2026, 10, 27, 4, 0, 0);
+  const first = new PlanService({ root: dir, now: () => at });
+  first.load();
+  first.save(
+    [
+      { id: 'a', text: '写完', completed: true, completedAt: at, priority: 0 },
+      { id: 'b', text: '没写', completed: false, priority: 1 },
+    ],
+    []
+  );
+  const second = new PlanService({ root: dir, now: () => at + 86400000 });
+  const loaded = second.load();
+  const a = loaded.items.find((it) => it.id === 'a');
+  const b = loaded.items.find((it) => it.id === 'b');
+  assert.strictEqual(a.completedAt, at);
+  assert.strictEqual(b.completedAt, 0);
+});

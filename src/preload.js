@@ -836,6 +836,16 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('plan:reveal');
   },
 
+  /** 读当天的日记（自动小结块与随手记分开返回） */
+  journalDay() {
+    return ipcRenderer.invoke('journal:day');
+  },
+
+  /** 只写随手记块，不动自动小结 */
+  journalNote(text) {
+    return ipcRenderer.invoke('journal:note', text);
+  },
+
   /** 打开「今天」窗口；小结数字随请求带过去 */
   planOpen(summary) {
     return ipcRenderer.invoke('plan:open', summary);

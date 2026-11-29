@@ -308,6 +308,14 @@ const todoAdd = document.getElementById('todo-add');
 const todoClose = document.getElementById('todo-close');
 const todoPlanBtn = document.getElementById('todo-plan');
 const todoDate = document.getElementById('todo-date');
+const todayStats = document.getElementById('today-stats');
+const chartBar = document.getElementById('chart-bar');
+const chartPie = document.getElementById('chart-pie');
+const chartLegend = document.getElementById('chart-legend');
+const chartWeekNote = document.getElementById('chart-week-note');
+const chartPieNote = document.getElementById('chart-pie-note');
+const todayNote = document.getElementById('today-note');
+const noteState = document.getElementById('note-state');
 const todoCount = document.getElementById('todo-count');
 const todoPending = document.getElementById('todo-pending');
 const todoDone = document.getElementById('todo-done');
@@ -3310,6 +3318,8 @@ function renderTodos() {
     const now = new Date();
     todoDate.textContent = (now.getMonth() + 1) + '月' + now.getDate() + '日 · ' + ['周日','周一','周二','周三','周四','周五','周六'][now.getDay()];
   }
+  renderTodayStats();
+  renderTodayCharts();
 
   // 列表条数变了 → 面板高度变了 → 命中矩形必须跟着更新
   syncTodoRect();
@@ -3571,6 +3581,10 @@ function bindTodoEvents() {
       event.stopPropagation();
       openTodayWindow();
     });
+  }
+
+  if (todayNote) {
+    todayNote.addEventListener('input', scheduleTodayNote);
   }
 
   if (todoClose) {
@@ -7662,6 +7676,8 @@ function setPanel(name) {
     bubble.classList.toggle('bubble--todo', isTodo);
     bubble.classList.toggle('bubble--weather', isWeather);
   }
+  if (isTodo) loadTodayExtras();
+
   const tabsVisible = isChat || isTodo || isWeather;
   if (bubbleTabs) bubbleTabs.hidden = !tabsVisible;
   if (bubbleTabChat) {
@@ -7688,7 +7704,7 @@ function setPanel(name) {
   if (bubbleTitle) {
     bubbleTitle.textContent =
       isTodo
-        ? '今天'
+        ? characterName()
         : isWeather
           ? '今日天气'
           : state.panel === 'settings'
@@ -8485,12 +8501,10 @@ function openTodayWindow() {
 function openDailySummary() {
   if (!Daily) return false;
   loadDailyDay();
-  const opened = openTodayWindow();
-  if (opened) return true;
-  renderDailySummary();
   persistDailyJournal();
   if (!state.bubbleOpen) openBubble();
-  setPanel('summary');
+  setPanel('todo');
+  loadTodayExtras();
   return true;
 }
 
@@ -8504,6 +8518,145 @@ function persistDailyJournal() {
   const data = Daily.buildSummary(dailyDay, Date.now());
   if (!data || data.empty) return;
   api.journalWrite({ date: data.date, weekday: data.weekday, rows: data.rows }).catch(() => {});
+}
+
+/**
+ * 「今天」小窗里的三块补充：数字、图表、日记。
+ * 数字还是 Daily 算，图表只吃 state.todos，日记落到当天的 md。
+ */
+function loadTodayExtras() {
+  if (Daily) {
+    loadDailyDay();
+    const data = dailyDay ? Daily.buildSummary(dailyDay, Date.now()) : null;
+    state.todayRows = data ? data.rows : [];
+  }
+  renderTodayStats();
+  renderTodayCharts();
+  loadTodayNote();
+}
+
+function renderTodayStats() {
+  if (!todayStats) return;
+  todayStats.textContent = '';
+  const rows = Array.isArray(state.todayRows) ? state.todayRows : [];
+  if (!rows.length) {
+    const p = document.createElement('p');
+    p.className = 'today-stats-empty';
+    p.textContent = '今天还没有数字，聊两句或勾掉一件事就会长出来。';
+    todayStats.appendChild(p);
+    return;
+  }
+  rows.slice(0, 4).forEach((row) => {
+    const chip = document.createElement('span');
+    chip.className = 'today-chip';
+    const k = document.createElement('i');
+    k.textContent = row.label;
+    const v = document.createElement('b');
+    v.textContent = row.value;
+    if (row.tone === 'up') v.classList.add('is-up');
+    if (row.tone === 'down') v.classList.add('is-down');
+    chip.appendChild(k);
+    chip.appendChild(v);
+    todayStats.appendChild(chip);
+  });
+}
+
+/** 本周一到今天，每天完成几件、累计多少 */
+function weekBuckets() {
+  const now = new Date();
+  const mondayOffset = (now.getDay() + 6) % 7;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
+  const values = [0, 0, 0, 0, 0, 0, 0];
+  let total = 0;
+  state.todos.forEach((todo) => {
+    if (!todo.completed || !todo.completedAt) return;
+    const idx = Math.floor((todo.completedAt - start.getTime()) / 86400000);
+    if (idx < 0 || idx > 6) return;
+    values[idx] += 1;
+    total += 1;
+  });
+  const todayIdx = (now.getDay() + 6) % 7;
+  const cum = [];
+  let sum = 0;
+  for (let i = 0; i < 7; i += 1) {
+    sum += values[i];
+    cum.push(i <= todayIdx ? sum : null);
+  }
+  return { values: values, total: total, todayIdx: todayIdx, cum: cum };
+}
+
+function renderTodayCharts() {
+  if (!window.PetCharts) return;
+  const week = weekBuckets();
+  if (chartBar) {
+    chartBar.innerHTML = week.total
+      ? PetCharts.bar(week.values, { highlight: week.todayIdx })
+      : '<p class="chart-empty">这周还没勾掉任务</p>';
+  }
+  if (chartWeekNote) chartWeekNote.textContent = week.total ? week.total + ' 件' : '';
+
+  const pending = state.todos.filter((todo) => !todo.completed);
+  const counts = [0, 0, 0, 0];
+  pending.forEach((todo) => {
+    const p = todo.priority == null ? TODO_PRIORITY_DEFAULT : todo.priority;
+    if (p >= 0 && p <= 3) counts[p] += 1;
+  });
+  if (chartPie) {
+    chartPie.innerHTML = PetCharts.donut(
+      counts.map((value, i) => ({ value: value, cls: 'q' + i })),
+      { label: '还没做的四象限占比' }
+    );
+  }
+  if (chartPieNote) chartPieNote.textContent = pending.length ? pending.length + ' 件' : '清空了';
+  if (chartLegend) {
+    chartLegend.textContent = '';
+    TODO_QUADRANTS.forEach((name, i) => {
+      const item = document.createElement('span');
+      item.className = 'legend-item';
+      const dot = document.createElement('i');
+      dot.className = 'legend-dot q' + i;
+      const num = document.createElement('b');
+      num.textContent = String(counts[i]);
+      item.appendChild(dot);
+      item.appendChild(document.createTextNode(name));
+      item.appendChild(num);
+      chartLegend.appendChild(item);
+    });
+  }
+}
+
+/** 气泡里的日记：打开时读当天，写的时候防抖落盘 */
+let todayNoteTimer = null;
+
+function loadTodayNote() {
+  if (!todayNote || !api || typeof api.journalDay !== 'function') return;
+  // 还在等防抖落盘时别用盘上的旧内容盖掉输入框
+  if (todayNoteTimer) return;
+  api
+    .journalDay()
+    .then((res) => {
+      if (!res || !res.ok) return;
+      todayNote.value = res.note || '';
+      if (noteState) noteState.textContent = res.note ? '已存' : '';
+    })
+    .catch(() => {});
+}
+
+function scheduleTodayNote() {
+  if (!todayNote) return;
+  if (noteState) noteState.textContent = '正在写…';
+  clearTimeout(todayNoteTimer);
+  todayNoteTimer = setTimeout(() => {
+    if (!api || typeof api.journalNote !== 'function') return;
+    api
+      .journalNote(todayNote.value)
+      .then((res) => {
+        if (noteState) noteState.textContent = res && res.ok ? '已保存' : '没存上';
+      })
+      .catch(() => {
+        if (noteState) noteState.textContent = '没存上';
+      });
+  }, 650);
 }
 
 /** 收起小结：回到聊天视图，而不是把气泡整个关掉 */

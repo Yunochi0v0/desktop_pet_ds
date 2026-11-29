@@ -697,59 +697,99 @@
         <div id="view-todo" class="bubble-view" role="tabpanel" aria-labelledby="bubble-tab-todo" hidden>
           <p id="todo-say" class="todo-say" role="status" aria-live="polite" hidden></p>
 
-          <section id="todo-panel" class="todo-panel" role="region" aria-label="待办事项">
+          <section id="todo-panel" class="todo-panel" role="region" aria-label="今天">
             <header class="todo-head">
               <div class="todo-head-main">
-                <span id="todo-count" class="todo-count">0/0</span>
+                <span id="todo-count" class="todo-count">0 件</span>
                 <span id="todo-date" class="todo-head-hint">今天</span>
               </div>
               <button
                 id="todo-close"
                 class="todo-close"
                 type="button"
-                title="收起待办（Esc）"
-                aria-label="收起待办事项"
+                title="收起今天（Esc）"
+                aria-label="收起今天"
               >
                 ✕
               </button>
             </header>
 
-            <form id="todo-form" class="todo-form" autocomplete="off">
-              <input
-                id="todo-input"
-                class="todo-input"
-                type="text"
-                maxlength="120"
-                placeholder="加一件要做的，回车保存"
-                aria-label="新任务内容"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button id="todo-add" class="todo-add" type="submit">添加</button>
-            </form>
+            <div class="todo-scroll">
+              <div id="today-stats" class="today-stats" aria-label="今天的数字"></div>
 
-            <div class="todo-lists">
-              <div class="todo-group">
-                <h4 class="todo-group-title">
-                  还没做
-                  <span id="todo-pending-count" class="todo-group-num">0</span>
-                </h4>
-                <ul id="todo-pending" class="todo-list" aria-label="未完成任务"></ul>
-                <p id="todo-empty" class="todo-empty">暂时没事做，摸鱼吧。</p>
+              <form id="todo-form" class="todo-form" autocomplete="off">
+                <input
+                  id="todo-input"
+                  class="todo-input"
+                  type="text"
+                  maxlength="120"
+                  placeholder="加一件要做的，回车保存"
+                  aria-label="新任务内容"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button id="todo-add" class="todo-add" type="submit">添加</button>
+              </form>
+
+              <div class="today-charts">
+                <section class="mini-chart">
+                  <header class="mini-head">
+                    <span>本周完成</span>
+                    <span id="chart-week-note" class="mini-note"></span>
+                  </header>
+                  <div id="chart-bar" class="mini-plot"></div>
+                </section>
+                <section class="mini-chart mini-chart--pie">
+                  <header class="mini-head">
+                    <span>还没做</span>
+                    <span id="chart-pie-note" class="mini-note"></span>
+                  </header>
+                  <div class="pie-wrap">
+                    <div id="chart-pie" class="mini-pie"></div>
+                    <div id="chart-legend" class="pie-legend"></div>
+                  </div>
+                </section>
               </div>
 
-              <div class="todo-group">
-                <h4 class="todo-group-title todo-group-title--done">
-                  已经做完
-                  <span id="todo-done-count" class="todo-group-num">0</span>
-                </h4>
-                <ul id="todo-done" class="todo-list" aria-label="已完成任务"></ul>
+              <div class="todo-lists">
+                <div class="todo-group">
+                  <h4 class="todo-group-title">
+                    还没做
+                    <span id="todo-pending-count" class="todo-group-num">0</span>
+                  </h4>
+                  <ul id="todo-pending" class="todo-list" aria-label="未完成任务"></ul>
+                  <p id="todo-empty" class="todo-empty">暂时没事做，摸鱼吧。</p>
+                </div>
+
+                <div class="todo-group">
+                  <h4 class="todo-group-title todo-group-title--done">
+                    已经做完
+                    <span id="todo-done-count" class="todo-group-num">0</span>
+                  </h4>
+                  <ul id="todo-done" class="todo-list" aria-label="已完成任务"></ul>
+                </div>
               </div>
+
+              <section class="today-journal">
+                <header class="mini-head">
+                  <span>日记</span>
+                  <span id="note-state" class="mini-note"></span>
+                </header>
+                <textarea
+                  id="today-note"
+                  class="today-note"
+                  maxlength="2000"
+                  rows="3"
+                  placeholder="今天想记点什么？写一句，她会看到。"
+                  spellcheck="false"
+                  aria-label="今天的日记"
+                ></textarea>
+              </section>
             </div>
 
             <div class="todo-foot">
-              <span>数据只存在本机 · 点方框即可勾选</span>
-              <button id="todo-plan" class="todo-open" type="button">打开今天 →</button>
+              <span>只存在本机</span>
+              <button id="todo-plan" class="todo-open" type="button">展开看全部 →</button>
             </div>
           </section>
         </div>
@@ -930,6 +970,7 @@
     <!-- P0-1：离线台词库。必须排在 renderer.js 前面 —— 它在启动时就要用。 -->
     <script src="offline-persona.js"></script>
     <!-- 每日小结的数据层：纯函数，无 DOM，单测里直接 require -->
+    <script src="today-charts.js"></script>
     <script src="daily-summary.js"></script>
     <!-- 工作台胶囊的文案/优先级：纯函数，单测里直接 require -->
     <script src="hall-chip-content.js"></script>

@@ -11,7 +11,14 @@
 
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const store = require('./plan-store');
+
+// 完成时间不写进 md（会弄脏用户能编辑的正文），单独存一份小账本。
+// 图表、日记、周报都靠它知道「哪天勾掉的」。
+const DONE_FILE = '.done-at.json';
+const DONE_TTL_MS = 120 * 24 * 60 * 60 * 1000;
 
 function toStore(todo) {
   const t = store.normalizeTodo({
@@ -55,6 +62,70 @@ class PlanService {
     this.key = '';
     this.file = '';
     this.base = [];
+    this.done = null;
+  }
+
+  doneFile() {
+    return this.file ? path.join(path.dirname(this.file), DONE_FILE) : '';
+  }
+
+  readDone() {
+    if (this.done) return this.done;
+    const file = this.doneFile();
+    let map = {};
+    if (file) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (raw && typeof raw === 'object') map = raw;
+      } catch (err) {
+        map = {};
+      }
+    }
+    this.done = map;
+    return map;
+  }
+
+  writeDone(map) {
+    const file = this.doneFile();
+    if (!file) return;
+    const cutoff = this.now() - DONE_TTL_MS;
+    const kept = {};
+    Object.keys(map).forEach((id) => {
+      const ts = Number(map[id]);
+      if (Number.isFinite(ts) && ts >= cutoff) kept[id] = ts;
+    });
+    try {
+      const tmp = file + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(kept), 'utf8');
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      // 小账本写不进去不影响主流程
+    }
+    this.done = kept;
+  }
+
+  /** 文件里只有 [x]，补上「哪天勾的」；手写勾掉的按第一次看到的时间算 */
+  applyDone(items) {
+    const map = this.readDone();
+    let dirty = false;
+    items.forEach((item) => {
+      if (!item.done) return;
+      if (item.completedAt) {
+        map[item.id] = item.completedAt;
+        dirty = true;
+        return;
+      }
+      const ts = Number(map[item.id]);
+      if (ts) {
+        item.completedAt = ts;
+        return;
+      }
+      item.completedAt = this.now();
+      map[item.id] = item.completedAt;
+      dirty = true;
+    });
+    if (dirty) this.writeDone(map);
+    return items;
   }
 
   /** 本周文件；不存在就建模板 */
@@ -62,14 +133,15 @@ class PlanService {
     const week = store.openWeek(null, this.now(), this.root || undefined);
     this.key = week.key;
     this.file = week.file;
-    this.base = week.items;
+    this.done = null;
+    this.base = this.applyDone(week.items);
     return {
       ok: true,
       weekKey: week.key,
       file: week.file,
       dir: week.paths.root,
       created: week.created,
-      items: week.items.map(toRenderer),
+      items: this.base.map(toRenderer),
     };
   }
 
@@ -110,6 +182,7 @@ class PlanService {
     const wrote = store.writePlan(this.file, nextText, diskSha);
     if (!wrote.ok) return { ok: false, code: wrote.code || 'io', file: this.file };
 
+    this.applyDone(merged.items);
     this.base = merged.items;
     return {
       ok: true,

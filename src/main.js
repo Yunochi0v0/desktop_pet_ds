@@ -1695,12 +1695,12 @@ function openPlanWindow() {
 
   planWindow = new BrowserWindow({
     width: 980,
-    height: 720,
+    height: 780,
     minWidth: 760,
-    minHeight: 560,
+    minHeight: 600,
     title: '今天',
     show: false,
-    backgroundColor: '#14121a',
+    backgroundColor: '#eef4fb',
     autoHideMenuBar: true,
     webPreferences: {
       preload: PLAN_PRELOAD,

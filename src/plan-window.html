@@ -50,6 +50,25 @@
           <p id="todo-line" class="todo-line"></p>
         </section>
 
+        <section class="card charts">
+          <header class="card-head">
+            <h2>这一周</h2>
+            <span id="chart-note" class="hint"></span>
+          </header>
+          <div class="chart-block">
+            <span class="chart-cap">每天完成</span>
+            <div id="win-bar" class="chart-box"></div>
+          </div>
+          <div class="chart-block">
+            <span class="chart-cap">累计完成</span>
+            <div id="win-line" class="chart-box chart-box--line"></div>
+          </div>
+          <div class="pie-row">
+            <div id="win-pie" class="pie-box"></div>
+            <div id="win-legend" class="legend"></div>
+          </div>
+        </section>
+
         <section class="card journal">
           <header class="card-head">
             <h2>日记</h2>
@@ -89,6 +108,7 @@
       </section>
     </div>
 
+    <script src="today-charts.js"></script>
     <script src="plan-window.js"></script>
   </body>
 </html>

@@ -5003,3 +5003,18 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   - 注入一份小结 payload 后，数字卡显示 4 项（聊天 18 句 / 好感 +3 / 完成 2 件 / 相处 2 小时 10 分钟）。
 - `npm test` **434/0**（新增 journal-store 随手记 4 项）；`node --check` main / renderer / preload / plan-window 通过；测试数据已清，本周文件恢复为只有「你好」。
 - 截图：`docs/images/plan-today-window.png`（整页）、`docs/images/plan-today-bubble.png`（气泡缩略版）。
+
+## 2026-11-29 · 「今天」第二版：小窗装全部、浅色主题、三张图
+
+- 用户反馈（附两张截图）：① 所有内容都要能在小气泡里看，详情再开大窗，气泡是唯一入口；② 所有桌宠模式的配色改成聊天页那种浅色雾蓝；③ 待办数据要有柱状 / 折线 / 饼图。
+- 小窗「今天」页重排：今天的数字 → 快速添加 → 本周完成（柱状）+ 还没做（环形）→ 按象限分组的待办 → 日记（三行，防抖落盘）→ 页脚「展开看全部 →」。页签仍叫「今天」，标题回到角色名。
+- 配色：删掉 `#bubble.bubble--todo` 的深色皮肤，改用与聊天页同一套白玻璃 + 雾蓝渐变；待办控件、分组、日记全部换成浅色；窗口 `plan-window.css` 同步换成浅色变量（模型中心仍是原来的深色，不动）。
+- 图表：新增 `src/today-charts.js`（零依赖，直接拼 SVG）：`bar(values,{highlight})`、`line(values)`、`donut(segments,{size})`。气泡放柱状 + 环形，大窗加折线；柱状可 hover 看「周几：几件」。
+- 数据：md 里只有 `[x]`，没有完成时间，重启后图表会归零。主进程 `PlanService` 增加 `计划/.done-at.json` 小账本：`load()` 补 `completedAt`、`save()` 记下勾选时间、保留 120 天；窗口与气泡共用。
+- 入口：气泡页脚「展开看全部 →」是打开大窗的唯一按钮；聊天里的「看看我的今天」只切气泡页，不再直接开窗。
+- 验证（CDP + demo 数据，已还原）：
+  - 气泡里数字、两张图、分组待办、日记、页脚都在；页脚不再被气泡裁掉（面板上限 500，气泡上限 580）。
+  - 大窗 `980×780` 下日记与「往期与归档」都完整可见；四象限、数字、柱状/折线/环形齐全。
+  - 勾选后写 `[x]`、账本记时间；重启后 `completedAt` 能从账本读回（新增单测）。
+  - `npm test` **438/0**（新增 today-charts 3 项、plan-service 完成时间 1 项）。
+- 截图更新：`docs/images/plan-today-bubble.png`、`docs/images/plan-today-window.png`（demo 数据仅用于展示图表，已还原本周文件与账本）。

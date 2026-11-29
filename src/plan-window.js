@@ -39,6 +39,11 @@ const el = {
   drawerTabs: document.getElementById('drawer-tabs'),
   fileList: document.getElementById('file-list'),
   fileBody: document.getElementById('file-body'),
+  winBar: document.getElementById('win-bar'),
+  winLine: document.getElementById('win-line'),
+  winPie: document.getElementById('win-pie'),
+  winLegend: document.getElementById('win-legend'),
+  chartNote: document.getElementById('chart-note'),
 };
 
 const state = {
@@ -146,6 +151,7 @@ function render() {
   }
 
   renderStats(pending.length, done.length);
+  renderCharts(pending);
   if (!el.note.value && state.note) el.note.value = state.note;
 }
 
@@ -333,6 +339,72 @@ function renderStats(pending, done) {
     });
   }
   el.todoLine.textContent = '待办 ' + pending + ' 件未完成 · 今天完成 ' + done + ' 件';
+}
+
+/** 本周每天完成、累计完成、还没做的四象限占比 */
+function weekBuckets(items) {
+  const now = new Date();
+  const mondayOffset = (now.getDay() + 6) % 7;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
+  const values = [0, 0, 0, 0, 0, 0, 0];
+  let total = 0;
+  items.forEach((item) => {
+    if (!item.completed || !item.completedAt) return;
+    const idx = Math.floor((item.completedAt - start.getTime()) / 86400000);
+    if (idx < 0 || idx > 6) return;
+    values[idx] += 1;
+    total += 1;
+  });
+  const todayIdx = (now.getDay() + 6) % 7;
+  const cum = [];
+  let sum = 0;
+  for (let i = 0; i < 7; i += 1) {
+    sum += values[i];
+    cum.push(i <= todayIdx ? sum : null);
+  }
+  return { values: values, total: total, todayIdx: todayIdx, cum: cum };
+}
+
+function renderCharts(pending) {
+  if (!window.PetCharts) return;
+  const week = weekBuckets(state.items);
+  if (el.winBar) {
+    el.winBar.innerHTML = week.total
+      ? PetCharts.bar(week.values, { highlight: week.todayIdx })
+      : '<p class="chart-empty">这周还没勾掉任务</p>';
+  }
+  if (el.winLine) {
+    el.winLine.innerHTML = week.total
+      ? PetCharts.line(week.cum)
+      : '<p class="chart-empty">累计会从这里往上走</p>';
+  }
+  if (el.chartNote) el.chartNote.textContent = week.total ? '完成 ' + week.total + ' 件' : '';
+
+  const counts = [0, 0, 0, 0];
+  pending.forEach((item) => {
+    if (item.priority >= 0 && item.priority <= 3) counts[item.priority] += 1;
+  });
+  if (el.winPie) {
+    el.winPie.innerHTML = PetCharts.donut(
+      counts.map((value, i) => ({ value: value, cls: 'q' + i })),
+      { size: 64, label: '还没做的四象限占比' }
+    );
+  }
+  if (el.winLegend) {
+    el.winLegend.textContent = '';
+    QUADS.forEach((quad) => {
+      const item = document.createElement('span');
+      item.className = 'legend-item';
+      const dot = document.createElement('i');
+      dot.className = 'legend-dot ' + quad.cls;
+      const num = document.createElement('b');
+      num.textContent = String(counts[quad.p]);
+      item.appendChild(dot);
+      item.appendChild(document.createTextNode(quad.name));
+      item.appendChild(num);
+      el.winLegend.appendChild(item);
+    });
+  }
 }
 
 function renderHead() {
