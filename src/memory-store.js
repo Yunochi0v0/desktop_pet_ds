@@ -23,8 +23,63 @@ function memoryDir(root) {
   return path.join(root, '记忆');
 }
 
-function digestFile(root, day) {
-  return path.join(memoryDir(root), '对话', String(day) + '.md');
+/** 记忆是「她对你」的记忆，按模型隔离：记忆/模型/<slug>/ */
+function modelSlug(model) {
+  const raw = String(model || '').trim();
+  if (!raw) return '';
+  const safe = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (safe) return safe;
+  return 'model-' + require('node:crypto').createHash('sha1').update(raw).digest('hex').slice(0, 6);
+}
+
+function baseDir(root, model) {
+  const slug = modelSlug(model);
+  if (!slug) return memoryDir(root);
+  return path.join(memoryDir(root), '模型', slug);
+}
+
+/**
+ * 首次按模型隔离时，把旧版放在 记忆/ 根下的「对话」与「关于我」搬进
+ * 当前模型的目录。只搬当前模型这一次，搬完根目录就没有它们了。
+ */
+function ensureModelBase(root, model) {
+  const dir = baseDir(root, model);
+  if (!modelSlug(model)) return dir;
+  fs.mkdirSync(dir, { recursive: true });
+  const legacy = memoryDir(root);
+  const moves = ['关于我.md', '.profile-auto'];
+  for (const name of moves) {
+    const from = path.join(legacy, name);
+    const to = path.join(dir, name);
+    try {
+      if (fs.existsSync(from) && !fs.existsSync(to)) fs.renameSync(from, to);
+    } catch (err) {
+      /* 搬不动就留着，下次再试 */
+    }
+  }
+  const fromDir = path.join(legacy, '对话');
+  const toDir = path.join(dir, '对话');
+  try {
+    if (fs.existsSync(fromDir)) {
+      fs.mkdirSync(toDir, { recursive: true });
+      for (const name of fs.readdirSync(fromDir)) {
+        if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(name)) continue;
+        const to = path.join(toDir, name);
+        if (fs.existsSync(to)) continue;
+        fs.renameSync(path.join(fromDir, name), to);
+      }
+    }
+  } catch (err) {
+    /* 个别文件搬不动就跳过 */
+  }
+  return dir;
+}
+
+function digestFile(root, day, model) {
+  return path.join(ensureModelBase(root, model), '对话', String(day) + '.md');
 }
 
 const MAIL_START = '<!-- pet:mail:start -->';
@@ -112,7 +167,7 @@ function extractDigest(text) {
 function readDigest(day, options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
-  const file = digestFile(root, day);
+  const file = digestFile(root, day, opts.model);
   let text = '';
   try {
     text = fs.readFileSync(file, 'utf8');
@@ -125,7 +180,7 @@ function readDigest(day, options) {
 function writeDigest(day, text, options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
-  const file = digestFile(root, day);
+  const file = digestFile(root, day, opts.model);
   const body = String(text || '').trim().slice(0, DIGEST_MAX);
   const content = '# ' + day + ' 对话摘要\n\n' + DIGEST_START + '\n' + body + '\n' + DIGEST_END + '\n';
   try {
@@ -144,7 +199,7 @@ function listDigests(options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
   const limit = opts.limit || 30;
-  const dir = path.join(memoryDir(root), '对话');
+  const dir = path.join(baseDir(root, opts.model), '对话');
   let names = [];
   try {
     names = fs.readdirSync(dir);
@@ -163,7 +218,7 @@ function deleteDigest(day, options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
   try {
-    fs.unlinkSync(digestFile(root, day));
+    fs.unlinkSync(digestFile(root, day, opts.model));
   } catch (err) {
     if (err && err.code !== 'ENOENT') return { ok: false, code: 'io' };
   }
@@ -173,7 +228,7 @@ function deleteDigest(day, options) {
 function clearDigests(options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
-  const dir = path.join(memoryDir(root), '对话');
+  const dir = path.join(baseDir(root, opts.model), '对话');
   let removed = 0;
   try {
     fs.readdirSync(dir).forEach((name) => {
@@ -191,30 +246,30 @@ function clearDigests(options) {
   return { ok: true, removed: removed };
 }
 
-function profileFile(root) {
-  return path.join(memoryDir(root), '关于我.md');
+function profileFile(root, model) {
+  return path.join(ensureModelBase(root, model), '关于我.md');
 }
 
 function readProfile(options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
   try {
-    return { ok: true, text: fs.readFileSync(profileFile(root), 'utf8').trim().slice(0, 600) };
+    return { ok: true, text: fs.readFileSync(profileFile(root, opts.model), 'utf8').trim().slice(0, 600) };
   } catch (err) {
     return { ok: true, text: '' };
   }
 }
 
 /** 上一次「自动」写进 关于我.md 的内容；和文件比，就知道人有没有手改过 */
-function autoFile(root) {
-  return path.join(memoryDir(root), '.profile-auto');
+function autoFile(root, model) {
+  return path.join(ensureModelBase(root, model), '.profile-auto');
 }
 
 function readProfileAuto(options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
   try {
-    return fs.readFileSync(autoFile(root), 'utf8').trim().slice(0, 300);
+    return fs.readFileSync(autoFile(root, opts.model), 'utf8').trim().slice(0, 300);
   } catch (err) {
     return '';
   }
@@ -223,7 +278,7 @@ function readProfileAuto(options) {
 function writeProfileAuto(text, options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
-  const file = autoFile(root);
+  const file = autoFile(root, opts.model);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, String(text || '').trim().slice(0, 300), 'utf8');
@@ -236,7 +291,7 @@ function writeProfileAuto(text, options) {
 function writeProfile(text, options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
-  const file = profileFile(root);
+  const file = profileFile(root, opts.model);
   const body = String(text || '').trim().slice(0, 600);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -265,4 +320,7 @@ module.exports = {
   writeProfile,
   writeProfileAuto,
   profileFile,
+  baseDir,
+  modelSlug,
+  ensureModelBase,
 };

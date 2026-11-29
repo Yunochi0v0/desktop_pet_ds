@@ -2915,8 +2915,9 @@ ipcMain.handle('weekly:trend', (event) => {
   }
 });
 
-ipcMain.handle('weekly:pending', (event) => {
+ipcMain.handle('weekly:pending', (event, model) => {
   if (!isTrustedSender(event)) return { ok: false };
+  model = noteMemoryModel(model);
   try {
     const root = planStore.planRoot();
     const now = Date.now();
@@ -2936,7 +2937,7 @@ ipcMain.handle('weekly:pending', (event) => {
       const d = new Date(start.getTime() + i * 86400000);
       const pad = (n) => (n < 10 ? '0' + n : String(n));
       const day = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-      const r = memoryStore.readDigest(day, { root: root });
+      const r = memoryStore.readDigest(day, { root: root, model: model });
       if (r && r.text) digests.push({ day: day, text: r.text });
     }
     return { ok: true, week: prevKey, file: file, report: text, digests: digests };
@@ -2965,45 +2966,85 @@ ipcMain.handle('weekly:observe', (event, week, text) => {
   }
 });
 
-ipcMain.handle('memory:day', (event, day) => {
-  if (!isTrustedSender(event)) return { ok: false };
-  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };
-  return memoryStore.readDigest(day, { root: planStore.planRoot() });
+// 「我的计划」窗口没有模型上下文，用最近一次记忆读写带上的模型。
+let lastMemoryModel = '';
+function noteMemoryModel(model) {
+  if (typeof model === 'string' && model.trim()) {
+    lastMemoryModel = model.trim();
+    return lastMemoryModel;
+  }
+  // 没带模型（例如「我的计划」窗口）就以当前激活模型为准
+  try {
+    const active = getModelStore().getActive();
+    if (active && active.id) lastMemoryModel = active.id;
+  } catch (err) {
+    /* 模型仓库还没起来 */
+  }
+  return lastMemoryModel;
+}
+
+ipcMain.handle('memory:list', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, items: [] };
+  const root = planStore.planRoot();
+  const model = noteMemoryModel('');
+  const items = memoryStore.listDigests({ root: root, model: model, limit: 60 }).map((item) => {
+    const r = memoryStore.readDigest(item.day, { root: root, model: model });
+    return { day: item.day, text: r && r.text ? r.text : '' };
+  });
+  const prof = memoryStore.readProfile({ root: root, model: model });
+  return {
+    ok: true,
+    model: model,
+    items: items,
+    profile: { text: (prof && prof.text) || '', auto: memoryStore.readProfileAuto({ root: root, model: model }) },
+  };
 });
 
-ipcMain.handle('memory:digest', (event, day, text) => {
+ipcMain.handle('memory:day', (event, day, model) => {
   if (!isTrustedSender(event)) return { ok: false };
+  model = noteMemoryModel(model);
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };
+  return memoryStore.readDigest(day, { root: planStore.planRoot(), model: model });
+});
+
+ipcMain.handle('memory:digest', (event, day, text, model) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  model = noteMemoryModel(model);
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };
   if (typeof text !== 'string') return { ok: false, code: 'text' };
-  return memoryStore.writeDigest(day, text, { root: planStore.planRoot() });
+  return memoryStore.writeDigest(day, text, { root: planStore.planRoot(), model: model });
 });
 
-ipcMain.handle('memory:digest-delete', (event, day) => {
+ipcMain.handle('memory:digest-delete', (event, day, model) => {
   if (!isTrustedSender(event)) return { ok: false };
+  model = noteMemoryModel(model);
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, code: 'day' };
-  return memoryStore.deleteDigest(day, { root: planStore.planRoot() });
+  return memoryStore.deleteDigest(day, { root: planStore.planRoot(), model: model });
 });
 
-ipcMain.handle('memory:digest-clear', (event) => {
+ipcMain.handle('memory:digest-clear', (event, model) => {
   if (!isTrustedSender(event)) return { ok: false };
-  return memoryStore.clearDigests({ root: planStore.planRoot() });
+  model = noteMemoryModel(model);
+  return memoryStore.clearDigests({ root: planStore.planRoot(), model: model });
 });
 
-ipcMain.handle('memory:profile-get', (event) => {
+ipcMain.handle('memory:profile-get', (event, model) => {
   if (!isTrustedSender(event)) return { ok: false };
+  model = noteMemoryModel(model);
   const root = planStore.planRoot();
-  const res = memoryStore.readProfile({ root: root });
-  return { ok: res.ok, text: res.text, auto: memoryStore.readProfileAuto({ root: root }) };
+  const res = memoryStore.readProfile({ root: root, model: model });
+  return { ok: res.ok, text: res.text, auto: memoryStore.readProfileAuto({ root: root, model: model }) };
 });
 
-ipcMain.handle('memory:profile-set', (event, text, source) => {
+ipcMain.handle('memory:profile-set', (event, text, source, model) => {
   if (!isTrustedSender(event)) return { ok: false };
+  model = noteMemoryModel(model);
   if (typeof text !== 'string') return { ok: false, code: 'text' };
   const root = planStore.planRoot();
-  const res = memoryStore.writeProfile(text, { root: root });
+  const res = memoryStore.writeProfile(text, { root: root, model: model });
   // source==='auto' 时才记「自动写的版本」；人改的（'user'）不盖章，
   // 这样下一次自动整理会发现文件 ≠ 自动版本，就不覆盖。
-  if (res.ok && source === 'auto') memoryStore.writeProfileAuto(res.text, { root: root });
+  if (res.ok && source === 'auto') memoryStore.writeProfileAuto(res.text, { root: root, model: model });
   return res;
 });
 

@@ -65,3 +65,39 @@ test('自动画像的版本标记：写进去能读回来，人改文件后不�
   assert.notEqual(memory.readProfile({ root: root }).text, memory.readProfileAuto({ root: root }));
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('模型隔离：两个模型的摘要与画像各写各的，互不覆盖', () => {
+  const root = tmpRoot();
+  const ds = { root, model: 'ds' };
+  const kimi = { root, model: 'kimi' };
+
+  memory.writeDigest('2026-11-29', 'DS 记得：他今天在改窗口。', ds);
+  memory.writeDigest('2026-11-29', 'Kimi 记得：他今天在改排版。', kimi);
+  memory.writeProfile('DS 的画像', ds);
+  memory.writeProfile('Kimi 的画像', kimi);
+
+  assert.equal(memory.readDigest('2026-11-29', ds).text, 'DS 记得：他今天在改窗口。');
+  assert.equal(memory.readDigest('2026-11-29', kimi).text, 'Kimi 记得：他今天在改排版。');
+  assert.equal(memory.readProfile(ds).text, 'DS 的画像');
+  assert.equal(memory.readProfile(kimi).text, 'Kimi 的画像');
+
+  assert.equal(memory.listDigests(ds).length, 1);
+  memory.clearDigests(ds);
+  assert.equal(memory.listDigests(ds).length, 0);
+  assert.equal(memory.listDigests(kimi).length, 1, '清一个模型不该动另一个');
+});
+
+test('模型隔离：旧的根目录记忆第一次会被搬进当前模型', () => {
+  const root = tmpRoot();
+  fs.mkdirSync(path.join(root, '记忆', '对话'), { recursive: true });
+  fs.writeFileSync(path.join(root, '记忆', '关于我.md'), '旧画像\n', 'utf8');
+  fs.writeFileSync(
+    path.join(root, '记忆', '对话', '2026-11-28.md'),
+    '# 2026-11-28 对话摘要\n\n<!-- pet:digest:start -->\n旧摘要\n<!-- pet:digest:end -->\n',
+    'utf8'
+  );
+
+  assert.equal(memory.readProfile({ root, model: 'glm' }).text, '旧画像');
+  assert.equal(memory.readDigest('2026-11-28', { root, model: 'glm' }).text, '旧摘要');
+  assert.ok(!fs.existsSync(path.join(root, '记忆', '关于我.md')), '旧的画像文件应已搬走');
+});

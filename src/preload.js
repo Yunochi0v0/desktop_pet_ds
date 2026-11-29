@@ -868,36 +868,36 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('express:set', patch || {});
   },
 
-  weeklyPending() {
-    return ipcRenderer.invoke('weekly:pending');
+  weeklyPending(model) {
+    return ipcRenderer.invoke('weekly:pending', String(model || ''));
   },
 
   weeklyObserve(week, text) {
     return ipcRenderer.invoke('weekly:observe', String(week == null ? '' : week), String(text == null ? '' : text));
   },
 
-  memoryDay(day) {
-    return ipcRenderer.invoke('memory:day', String(day == null ? '' : day));
+  memoryDay(day, model) {
+    return ipcRenderer.invoke('memory:day', String(day == null ? '' : day), String(model || ''));
   },
 
-  memoryDigestDelete(day) {
-    return ipcRenderer.invoke('memory:digest-delete', String(day == null ? '' : day));
+  memoryDigestDelete(day, model) {
+    return ipcRenderer.invoke('memory:digest-delete', String(day == null ? '' : day), String(model || ''));
   },
 
-  memoryDigestClear() {
-    return ipcRenderer.invoke('memory:digest-clear');
+  memoryDigestClear(model) {
+    return ipcRenderer.invoke('memory:digest-clear', String(model || ''));
   },
 
-  memoryProfileGet() {
-    return ipcRenderer.invoke('memory:profile-get');
+  memoryProfileGet(model) {
+    return ipcRenderer.invoke('memory:profile-get', String(model || ''));
   },
 
-  memoryProfileSet(text, source) {
-    return ipcRenderer.invoke('memory:profile-set', String(text == null ? '' : text), source === 'auto' ? 'auto' : 'user');
+  memoryProfileSet(text, source, model) {
+    return ipcRenderer.invoke('memory:profile-set', String(text == null ? '' : text), source === 'auto' ? 'auto' : 'user', String(model || ''));
   },
 
-  memoryDigest(day, text) {
-    return ipcRenderer.invoke('memory:digest', String(day == null ? '' : day), String(text == null ? '' : text));
+  memoryDigest(day, text, model) {
+    return ipcRenderer.invoke('memory:digest', String(day == null ? '' : day), String(text == null ? '' : text), String(model || ''));
   },
 
   planReveal() {

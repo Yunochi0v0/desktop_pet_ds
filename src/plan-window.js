@@ -595,6 +595,10 @@ function closeDrawer() {
 }
 
 async function loadFiles(kind) {
+  if (kind === 'memory') {
+    loadMemory();
+    return;
+  }
   state.drawerKind = kind;
   el.fileBody.hidden = true;
   el.fileList.hidden = false;
@@ -654,6 +658,127 @@ async function loadFiles(kind) {
     li.textContent = '没读出来。';
     el.fileList.appendChild(li);
   }
+}
+
+function memoryRow(label, sub, onClick, onDelete) {
+  const li = document.createElement('li');
+  const name = document.createElement('span');
+  name.textContent = label;
+  const when = document.createElement('span');
+  when.className = 'when';
+  when.textContent = sub || '';
+  li.appendChild(name);
+  li.appendChild(when);
+  if (onDelete) {
+    const del = document.createElement('span');
+    del.className = 'del';
+    del.textContent = '✕';
+    del.title = '忘掉这一天的摘要';
+    del.addEventListener('click', (event) => {
+      event.stopPropagation();
+      onDelete();
+    });
+    li.appendChild(del);
+  }
+  li.addEventListener('click', onClick);
+  return li;
+}
+
+/** 记忆按模型隔离：这里只列当前模型的那一份 */
+async function loadMemory() {
+  state.drawerKind = 'memory';
+  el.fileBody.hidden = true;
+  el.fileList.hidden = false;
+  el.fileList.textContent = '';
+  const loading = document.createElement('li');
+  loading.className = 'hint';
+  loading.textContent = '读着呢…';
+  el.fileList.appendChild(loading);
+
+  let res = null;
+  try {
+    res = await api.memoryList();
+  } catch (err) {
+    res = null;
+  }
+  el.fileList.textContent = '';
+  if (!res || !res.ok) {
+    const fail = document.createElement('li');
+    fail.className = 'hint';
+    fail.textContent = '没读出来。';
+    el.fileList.appendChild(fail);
+    return;
+  }
+
+  const head = document.createElement('li');
+  head.className = 'hint';
+  head.textContent = '当前模型：' + (res.model || '默认') + ' · 换一个模型就是另一份记忆';
+  el.fileList.appendChild(head);
+
+  const profile = res.profile || { text: '' };
+  el.fileList.appendChild(
+    memoryRow(
+      '关于我',
+      profile.text ? '点开可改' : '还没写',
+      () => openProfileEditor(profile.text || '')
+    )
+  );
+
+  const items = res.items || [];
+  if (!items.length) {
+    const empty = document.createElement('li');
+    empty.className = 'hint';
+    empty.textContent = '还没有对话摘要。聊几天就会长出来。';
+    el.fileList.appendChild(empty);
+    return;
+  }
+
+  const clear = document.createElement('li');
+  clear.className = 'clear-all';
+  clear.textContent = '清空这个模型的对话摘要';
+  clear.addEventListener('click', async () => {
+    const r = await api.digestClear();
+    if (r && r.ok) loadMemory();
+  });
+  el.fileList.appendChild(clear);
+
+  for (const item of items) {
+    const snippet = String(item.text || '').replace(/\s+/g, ' ').slice(0, 26);
+    el.fileList.appendChild(
+      memoryRow(item.day, snippet || '（空）', () => showMemoryDay(item), async () => {
+        const r = await api.digestDelete(item.day);
+        if (r && r.ok) loadMemory();
+      })
+    );
+  }
+}
+
+function showMemoryDay(item) {
+  el.fileList.hidden = true;
+  el.fileBody.hidden = false;
+  el.fileBody.textContent = item.day + '\n\n' + (item.text || '（这一天没有留下摘要）');
+}
+
+function openProfileEditor(text) {
+  el.fileList.hidden = true;
+  el.fileBody.hidden = false;
+  el.fileBody.textContent = '';
+
+  const box = document.createElement('textarea');
+  box.className = 'file-edit';
+  box.value = text || '';
+  box.placeholder = '她还记得关于你的哪些事？可以直接改。';
+  const save = document.createElement('button');
+  save.className = 'file-save';
+  save.type = 'button';
+  save.textContent = '保存';
+  save.addEventListener('click', async () => {
+    const res = await api.profileSet(box.value);
+    save.textContent = res && res.ok ? '已保存' : '保存失败';
+    setTimeout(() => { save.textContent = '保存'; }, 1500);
+  });
+  el.fileBody.appendChild(box);
+  el.fileBody.appendChild(save);
 }
 
 async function showFile(kind, name) {

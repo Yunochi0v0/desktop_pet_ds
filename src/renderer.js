@@ -2189,7 +2189,7 @@ async function init() {
 
   // 记忆文件优先：记忆/关于我.md 是人能直接改的那一份，localStorage 只是缓存
   if (api && typeof api.memoryProfileGet === 'function') {
-    api.memoryProfileGet()
+    api.memoryProfileGet(state.activeModelId)
       .then((res) => {
         if (res && res.ok && res.text) {
           state.profile = String(res.text).slice(0, 300);
@@ -5348,7 +5348,7 @@ async function distillMemory() {
     let todayDigest = '';
     if (api && typeof api.memoryDay === 'function') {
       try {
-        const prev = await api.memoryDay(day);
+        const prev = await api.memoryDay(day, state.activeModelId);
         if (prev && prev.ok) todayDigest = String(prev.text || '');
       } catch (err) {
         todayDigest = '';
@@ -5404,7 +5404,7 @@ async function distillMemory() {
       let userEdited = false;
       if (api && typeof api.memoryProfileGet === 'function') {
         try {
-          const disk = await api.memoryProfileGet();
+          const disk = await api.memoryProfileGet(state.activeModelId);
           if (disk && disk.ok && String(disk.text || '').trim()) {
             userEdited = String(disk.text).trim() !== String(disk.auto || '').trim();
           }
@@ -5417,7 +5417,7 @@ async function distillMemory() {
         writeProfile(state.profile);
         if (api && typeof api.memoryProfileSet === 'function') {
           try {
-            await api.memoryProfileSet(state.profile, 'auto');
+            await api.memoryProfileSet(state.profile, 'auto', state.activeModelId);
           } catch (err) {
             /* 文件写失败时 localStorage 里还有一份 */
           }
@@ -5428,7 +5428,7 @@ async function distillMemory() {
     const digest = typeof parsed.digest === 'string' ? parsed.digest.trim() : '';
     if (digest && api && typeof api.memoryDigest === 'function') {
       try {
-        await api.memoryDigest(day, digest);
+        await api.memoryDigest(day, digest, state.activeModelId);
       } catch (err) {
         /* 摘要写失败不影响这一轮记忆 */
       }
@@ -6037,7 +6037,7 @@ async function maybeWriteWeeklyObservation() {
 
   let pending = null;
   try {
-    pending = await api.weeklyPending();
+    pending = await api.weeklyPending(state.activeModelId);
   } catch (err) {
     return false;
   }

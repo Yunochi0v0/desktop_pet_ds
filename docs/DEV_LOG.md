@@ -5266,3 +5266,19 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 
 新增/更新测试：`test/todo-reminders.test.js` 7 项、`test/memory-store.test.js`
 「自动画像版本标记」1 项；`npm test` **476/0**。
+
+## 2026-11-29 · 记忆按模型隔离
+
+用户再次强调：记忆是全局使用的，不只在待办里；且不同模型各有一份。
+
+- `src/memory-store.js` 增加 `baseDir(root, model)`：摘要与「关于我」落到
+  `记忆/模型/<slug>/`；`ensureModelBase()` 在第一次访问时把旧的根目录
+  `关于我.md`、`.profile-auto`、`对话/*.md` 搬进当前模型。
+- 主进程记忆 IPC（day / digest / digest-delete / digest-clear / profile-get /
+  profile-set / weekly:pending / memory:list）都接收模型 id；没带时用当前激活模型。
+- 渲染层所有记忆调用都带上 `state.activeModelId`；localStorage 的 episodes/画像
+  原本就按模型命名空间隔离，无需改动。
+- 大窗「回顾 → 记忆」改成走 `memory:list`：显示「当前模型」、只列这一份摘要与画像，
+  可单条忘掉、清空本模型的摘要、直接编辑「关于我」。
+- 测试：`test/memory-store.test.js` 加 2 项（两模型互不覆盖、旧目录迁移）；
+  `npm test` **478/0**。
