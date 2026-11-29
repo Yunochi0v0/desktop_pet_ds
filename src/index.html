@@ -847,6 +847,12 @@
             </header>
 
             <div class="todo-scroll">
+              <div class="todo-tools">
+                <button id="todo-mail" class="todo-shot todo-mail" type="button" title="读最近 7 天的邮件，先给简报">收邮件</button>
+                <button id="todo-shot" class="todo-shot" type="button" title="读剪贴板里的截图，挑出要做的">从截图读</button>
+                <span id="shot-note" class="shot-note" hidden></span>
+              </div>
+
               <div id="mail-drafts" class="mail-drafts" hidden></div>
 
               <div id="today-carry" class="today-carry" hidden>
@@ -868,7 +874,6 @@
                 <div class="plan-head">
                   <b>本周安排</b>
                   <span id="plan-range" class="plan-range"></span>
-                  <button id="plan-auto" class="plan-auto" type="button">让她自己排</button>
                   <button id="plan-make" class="plan-make" type="button">选着排</button>
                 </div>
                 <div id="plan-body" class="plan-body"></div>
@@ -904,11 +909,6 @@
               </form>
               <div class="todo-nodue-row">
                 <span id="todo-hint" class="todo-hint" hidden></span>
-              </div>
-
-              <div class="todo-tools">
-                <button id="todo-shot" class="todo-shot" type="button" title="读剪贴板里的截图，挑出要做的">从截图读</button>
-                <span id="shot-note" class="shot-note" hidden></span>
               </div>
 
               <div class="today-charts">

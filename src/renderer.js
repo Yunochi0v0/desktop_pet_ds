@@ -278,6 +278,7 @@ const planPicker = document.getElementById('plan-picker');
 const planMake = document.getElementById('plan-make');
 const planAuto = document.getElementById('plan-auto');
 const planRange = document.getElementById('plan-range');
+const mailBtn = document.getElementById('todo-mail');
 const shotBtn = document.getElementById('todo-shot');
 const shotNote = document.getElementById('shot-note');
 const expressCurrent = document.getElementById('express-current');
@@ -2316,6 +2317,13 @@ async function init() {
   if (mailProvider) mailProvider.addEventListener('change', syncMailProviderFields);
   syncMailProviderFields();
   if (mailTestBtn) mailTestBtn.addEventListener('click', onMailTest);
+  if (mailBtn) {
+    mailBtn.addEventListener('click', async () => {
+      mailBtn.disabled = true;
+      mailBtn.textContent = '正在读…';
+      try { await syncMailAndDraft(false); } finally { mailBtn.disabled = false; mailBtn.textContent = '收邮件'; }
+    });
+  }
   if (shotBtn) shotBtn.addEventListener('click', onReadShot);
   // 截图识字用 macOS 的 Vision（mac-ocr 是 Mach-O），Windows 上没有，先不露按钮。
   if (shotBtn && api.platform !== 'darwin') shotBtn.hidden = true;
@@ -5594,7 +5602,7 @@ function tryScheduleEdit(text) {
   if (/有什么安排|安排是什么|今天.*(安排|计划)|明天.*(安排|计划)|这周.*(安排|计划)/.test(raw) && !/排|改|挪|删/.test(raw)) {
     const today = new Date().toISOString().slice(0, 10);
     const day = schedule.days.find((d) => d.date === today) || schedule.days[0];
-    if (!day) return '这周还没排。点「让她自己排」。';
+    if (!day) return '这周还没排。点「选着排」。';
     const list = day.blocks.map((b) => b.start + ' ' + b.task + (b.action ? '（' + b.action.slice(0, 20) + '）' : '')).join('\n');
     return day.date.slice(5) + ' 的安排：\n' + list;
   }
@@ -6073,10 +6081,11 @@ function renderMailDrafts() {
     if (d.kind === 'shot') bits.push('截图');
     if (d.from) bits.push(d.from);
     const dueText = draftDueText(d);
+    const brief = String(d.brief || '').trim();
     if (dueText) bits.push(dueText);
-    meta.textContent = bits.join(' · ');
+    meta.textContent = brief || bits.join(' · ');
     copy.appendChild(title);
-    if (bits.length) copy.appendChild(meta);
+    if (meta.textContent) copy.appendChild(meta);
 
     const actions = document.createElement('div');
     actions.className = 'mail-draft-actions';
@@ -6085,12 +6094,19 @@ function renderMailDrafts() {
     yes.className = 'mail-draft-yes';
     yes.textContent = '收下';
     yes.addEventListener('click', () => acceptMailDraft(d.id));
+    const pet = document.createElement('button');
+    pet.type = 'button';
+    pet.className = 'mail-draft-pet';
+    pet.textContent = '她定';
+    pet.title = '让她按记忆决定放哪个象限';
+    pet.addEventListener('click', () => acceptMailDraft(d.id, true));
     const no = document.createElement('button');
     no.type = 'button';
     no.className = 'mail-draft-no';
     no.textContent = '不要';
     no.addEventListener('click', () => dismissMailDraft(d.id));
     actions.appendChild(yes);
+    actions.appendChild(pet);
     actions.appendChild(no);
 
     row.appendChild(copy);
@@ -6099,7 +6115,7 @@ function renderMailDrafts() {
   });
 }
 
-function acceptMailDraft(id) {
+function acceptMailDraft(id, byPet) {
   const drafts = readMailDrafts();
   const d = drafts.find((x) => x.id === id);
   if (!d) return;
@@ -6111,7 +6127,7 @@ function acceptMailDraft(id) {
     completedAt: 0,
     dueAt: Number(d.dueAt) || 0,
     dueHasTime: Boolean(d.dueAt),
-    priority: TODO_PRIORITY_DEFAULT,
+    priority: byPet && Number.isInteger(Number(d.priority)) ? Number(d.priority) : TODO_PRIORITY_DEFAULT,
     source: d.kind === 'shot' ? 'shot' : 'mail',
     sourceRef: String(d.from || '').slice(0, 60),
     planId: '',
@@ -6213,6 +6229,8 @@ function mergeMailDrafts(raw, messages, kind) {
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const title = String(item.title || '').trim().slice(0, TODO_MAX_LEN);
+    const brief = String(item.brief || '').trim().slice(0, 90);
+    const pr = Number(item.priority);
     if (!title) continue;
     const key = title.toLowerCase();
     if (seen.has(key)) continue;
@@ -6239,6 +6257,8 @@ function mergeMailDrafts(raw, messages, kind) {
       id: 'm' + now.toString(36) + Math.random().toString(36).slice(2, 5),
       kind: kind === 'shot' ? 'shot' : 'mail',
       title: title,
+      brief: brief,
+      priority: Number.isInteger(pr) && pr >= 0 && pr <= 3 ? pr : null,
       dueAt: dueAt,
       from: String(item.from || (src && src.from) || '').slice(0, 60),
       why: String(item.why || '').slice(0, 80),
@@ -6377,11 +6397,12 @@ async function triageMail(messages) {
   const system = [
     '你是收件箱助理。下面是一批邮件（发件人 / 标题 / 正文前 600 字 / 时间）。',
     '把每封邮件分成三类，输出一个 JSON 对象：',
-    '{"items":[{"kind":"action|event|info","title":"不超过20字","due":"YYYY-MM-DD HH:mm 或空","from":"谁","why":"一句话"}]}',
+    '{"items":[{"kind":"action|event|info","title":"不超过20字","brief":"一句话说清 何时/何地/何人/何事","due":"YYYY-MM-DD HH:mm 或空","priority":0,"from":"谁","why":"一句话"}]}',
     'action = 需要他本人做点什么（催作业、交材料、回复、缴费），会变成待办；',
     'event = 有明确时间的通知（停水停电、会议、考试、讲座、课程调整），会进「固定安排」，不算待办；',
     'info = 只是通知/推荐（老师推荐软件、订阅、系统通知、广告、验证码），不进行动清单。',
-    'due 只有 event 和 action 需要；info 留空。广告/验证码可以整封跳过。',
+    'due 只有 event 和 action 需要；info 留空。brief 要能让用户一眼决定放不放进待办，别超过 45 字。',
+    'priority 只给 action：0 重要且紧急，1 重要不紧急，2 不重要但紧急，3 都不占。',
     '最多 8 条；不确定就归 info；不要解释、不要 Markdown。',
     '当前日期是 ' + new Date().toLocaleDateString('sv-SE') + '（年份以此为准）。',
   ].join('\n');
@@ -12452,7 +12473,7 @@ function renderTodayPlan() {
   if (!schedule) {
     const empty = document.createElement('p');
     empty.className = 'plan-empty';
-    empty.textContent = '还没排。点「让她自己排」，邮件和待办一起排。';
+    empty.textContent = '还没排。点「选着排」，勾几件要排的待办。';
     planBody.appendChild(empty);
     return;
   }

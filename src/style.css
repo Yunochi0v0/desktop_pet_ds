@@ -5276,3 +5276,6 @@ body.is-asleep *::after {
 
 .plan-fixed { display: flex; flex-direction: column; gap: 1px; margin: 0 0 6px; padding: 6px 8px; border-radius: 9px; background: rgba(120,150,210,.08); font-size: 10.5px; color: #5d6f8f; }
 .plan-fixed b { color: #3f5bd6; font-weight: 600; }
+
+.todo-tools { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.todo-mail { color: #3f5bd6; background: rgba(77,107,254,.10); border-color: rgba(77,107,254,.28); font-weight: 600; }

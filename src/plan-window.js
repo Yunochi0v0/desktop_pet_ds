@@ -1021,7 +1021,7 @@ function renderWeekPlan() {
     if (el.planRange) el.planRange.textContent = '';
     const p = document.createElement('p');
     p.className = 'week-plan-empty';
-    p.textContent = '还没排。点「让桌宠排」，勾好要排的几件事。';
+    p.textContent = '还没排。点「选着排」，勾好要排的几件事。';
     el.planDays.appendChild(p);
     return;
   }
