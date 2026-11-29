@@ -156,8 +156,9 @@ function render() {
     el.matrix.appendChild(renderQuad(quad, pending.filter((it) => it.priority === quad.p), done.filter((it) => it.priority === quad.p)));
   }
 
-  renderStats(pending.length, done.length);
-  renderCharts(pending);
+  const week = weekBuckets(state.items);
+  renderStats(pending.length, week.total);
+  renderCharts(pending, week);
   renderTrend();
   if (!el.note.value && state.note) el.note.value = state.note;
 }
@@ -354,8 +355,11 @@ function renderStats(pending, done) {
   el.todoLine.textContent = '待办 ' + pending + ' 件未完成 · 本周完成 ' + done + ' 件';
 }
 
-/** 本周每天完成、累计完成、还没做的四象限占比 */
+/** 本周每天完成、累计完成、还没做的四象限占比（待办 + 时间块） */
 function weekBuckets(items) {
+  if (window.WeekCompletion && typeof window.WeekCompletion.buckets === 'function') {
+    return window.WeekCompletion.buckets(items, readSchedule(), new Date());
+  }
   const now = new Date();
   const mondayOffset = (now.getDay() + 6) % 7;
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
@@ -404,9 +408,9 @@ async function renderTrend() {
   }
 }
 
-function renderCharts(pending) {
+function renderCharts(pending, week) {
   if (!window.PetCharts) return;
-  const week = weekBuckets(state.items);
+  if (!week) week = weekBuckets(state.items);
   if (el.winBar) {
     el.winBar.innerHTML = week.total
       ? PetCharts.bar(week.values, { highlight: week.todayIdx })
@@ -444,6 +448,12 @@ function renderCharts(pending) {
       el.winLegend.appendChild(item);
     });
   }
+}
+
+function renderWeekCharts() {
+  const pending = state.items.filter((item) => !item.completed);
+  renderStats(pending.length, weekBuckets(state.items).total);
+  renderCharts(pending);
 }
 
 function renderHead() {
@@ -914,7 +924,7 @@ async function loadSummary() {
       renderHead();
       renderStats(
         state.items.filter((it) => !it.completed).length,
-        state.items.filter((it) => it.completed).length
+        weekBuckets(state.items).total
       );
     }
   } catch (err) {
@@ -936,6 +946,11 @@ async function loadDay() {
 }
 
 const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function localDayKey(ts) {
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
 
 function readSchedule() {
   try {
@@ -1042,7 +1057,7 @@ function renderWeekPlan() {
     const b = schedule.days[schedule.days.length - 1].date.slice(5);
     el.planRange.textContent = a + ' — ' + b;
   }
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = localDayKey(Date.now());
   const openDay = state.openPlanDay || '';
   schedule.days.forEach((day) => {
     if (!day || !Array.isArray(day.blocks) || !day.blocks.length) return;
@@ -1070,9 +1085,11 @@ function renderWeekPlan() {
         box.checked = !!b.done;
         box.addEventListener('change', () => {
           b.done = box.checked;
+          b.doneAt = b.done ? Date.now() : 0;
           recordPlanEvent(b.task, day.date, b.done);
           persistSchedule(schedule);
           renderWeekPlan();
+          renderWeekCharts();
         });
         row.appendChild(box);
       }
@@ -1145,7 +1162,7 @@ function bind() {
       }
     });
   }
-  if (api && typeof api.onSchedule === 'function') api.onSchedule(() => renderWeekPlan());
+  if (api && typeof api.onSchedule === 'function') api.onSchedule(() => { renderWeekPlan(); renderWeekCharts(); });
   el.note.addEventListener('input', scheduleNoteSave);
 
   el.history.addEventListener('click', openDrawer);

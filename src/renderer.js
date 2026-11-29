@@ -2323,7 +2323,7 @@ async function init() {
     });
   }
   if (api && typeof api.onSchedule === 'function') {
-    api.onSchedule(() => { renderTodayPlan(); });
+    api.onSchedule(() => { renderTodayPlan(); renderTodayCharts(); });
   }
   if (mailProvider) mailProvider.addEventListener('change', syncMailProviderFields);
   syncMailProviderFields();
@@ -10368,27 +10368,6 @@ function openTodayWindow() {
   return false;
 }
 
-function scheduleEveningCheck() {
-  const tick = () => {
-    const now = new Date();
-    if (now.getHours() < 21) return;
-    const today = now.toISOString().slice(0, 10);
-    if (store.getItem('pet_plan_evening') === today) return;
-    const schedule = readSchedule();
-    const day = schedule && schedule.days.find((d) => d.date === today);
-    if (!day) return;
-    const left = day.blocks.filter((b) => !b.done);
-    if (!left.length) return;
-    store.setItem('pet_plan_evening', today);
-    const msg = '今天还有 ' + left.length + ' 段没做完：' + left.slice(0, 3).map((b) => b.start + ' ' + b.task).join('；') + '。要顺延到明天，还是取消？';
-    appendMessage('assistant', msg);
-    if (readSpeechOn()) speakText(plainForSpeech(msg));
-    if (api && typeof api.alert === 'function') api.alert(msg).catch(() => {});
-  };
-  tick();
-  setInterval(tick, 60000);
-}
-
 function openDailySummary() {
   if (!Daily) return false;
   loadDailyDay();
@@ -10465,15 +10444,18 @@ function renderTodayStats() {
   });
 }
 
-/** 本周一到今天，每天完成几件、累计多少 */
+/** 本周一到今天，每天完成几件、累计多少（待办 + 本周安排时间块） */
 function weekBuckets() {
+  if (window.WeekCompletion && typeof window.WeekCompletion.buckets === 'function') {
+    return window.WeekCompletion.buckets(state.todos, readSchedule(), new Date());
+  }
+  // 兜底：脚本没加载时仍按待办算，不让图表整块消失
   const now = new Date();
   const mondayOffset = (now.getDay() + 6) % 7;
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
   const values = [0, 0, 0, 0, 0, 0, 0];
   let total = 0;
   state.todos.forEach((todo) => {
-    if (todo.source === 'plan') return; // 四象限不显示 plan，图表也不该算进去
     if (!todo.completed || !todo.completedAt) return;
     const idx = Math.floor((todo.completedAt - start.getTime()) / 86400000);
     if (idx < 0 || idx > 6) return;
@@ -10496,7 +10478,7 @@ function renderTodayCharts() {
   if (chartBar) {
     chartBar.innerHTML = week.total
       ? PetCharts.bar(week.values, { highlight: week.todayIdx })
-      : '<p class="chart-empty">这周还没勾掉任务</p>';
+      : '<p class="chart-empty">这周还没有完成的计划或任务</p>';
   }
   if (chartWeekNote) chartWeekNote.textContent = week.total ? week.total + ' 件' : '';
 
@@ -12642,7 +12624,7 @@ function scheduleEveningCheck() {
   const tick = () => {
     const now = new Date();
     if (now.getHours() < 21) return;
-    const today = now.toISOString().slice(0, 10);
+    const today = (typeof Daily !== 'undefined' && Daily.dayKey) ? Daily.dayKey(now) : now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
     if (store.getItem('pet_plan_evening') === today) return;
     const schedule = readSchedule();
     const day = schedule && schedule.days.find((d) => d.date === today);
@@ -12690,14 +12672,24 @@ function scheduleFromMarkdown(text, weekKey) {
 }
 
 function readSchedule() {
-  try {
-    const v = JSON.parse(store.getItem(SCHEDULE_KEY) || 'null');
-    return v && Array.isArray(v.days) ? v : null;
-  } catch (err) { return null; }
+  // 时间表两个窗口都要读：主窗用文件存档，待办窗用 localStorage。
+  // 以 localStorage 为准（两边都会写这里），文件存档只作旧数据兜底。
+  const sources = [];
+  try { sources.push(window.localStorage.getItem(SCHEDULE_KEY)); } catch (err) { /* 忽略 */ }
+  try { sources.push(store.getItem(SCHEDULE_KEY)); } catch (err) { /* 忽略 */ }
+  for (const raw of sources) {
+    try {
+      const v = JSON.parse(raw || 'null');
+      if (v && Array.isArray(v.days)) return v;
+    } catch (err) { /* 换下一个来源 */ }
+  }
+  return null;
 }
 
 function saveSchedule(schedule) {
-  try { store.setItem(SCHEDULE_KEY, JSON.stringify(schedule)); } catch (err) {}
+  const raw = JSON.stringify(schedule);
+  try { window.localStorage.setItem(SCHEDULE_KEY, raw); } catch (err) { /* 忽略 */ }
+  try { store.setItem(SCHEDULE_KEY, raw); } catch (err) { /* 忽略 */ }
   if (api && typeof api.notifySchedule === 'function') api.notifySchedule().catch(() => {});
 }
 
@@ -12792,7 +12784,7 @@ function renderTodayPlan() {
     planBody.appendChild(line);
   }
   if (markPlanMisses(schedule)) saveSchedule(schedule);
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayKey = (typeof Daily !== 'undefined' && Daily.dayKey) ? Daily.dayKey(Date.now()) : new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0');
   schedule.days.forEach((day) => {
     if (!day || !Array.isArray(day.blocks) || !day.blocks.length) return;
     const open = state.openPlanDay === day.date;
@@ -12822,9 +12814,11 @@ function renderTodayPlan() {
         box.checked = !!b.done;
         box.addEventListener('change', () => {
           b.done = box.checked;
+          b.doneAt = b.done ? Date.now() : 0;
           recordPlanEvent(b.task, day.date, b.done);
           saveSchedule(schedule);
           renderTodayPlan();
+          renderTodayCharts();
         });
         row.appendChild(box);
       }
@@ -13090,9 +13084,9 @@ function commitPendingSchedule(picked) {
   })).filter((day) => day.blocks.length);
   if (!days.length) return;
   const finalSchedule = { weekKey: schedule.weekKey, summary: schedule.summary, days: days, createdAt: schedule.createdAt };
+  const created = todosFromSchedule(finalSchedule);
   commitSchedule(finalSchedule);
 
-  const created = todosFromSchedule(finalSchedule);
   if (created.length) {
     rememberPlanTodoIds(created.map((t) => t.id));
     state.todos = state.todos.concat(created);
@@ -13132,7 +13126,7 @@ function todosFromSchedule(schedule) {
       const key = start.getTime() + '|' + text;
       if (seen.has(key)) return;
       seen.add(key);
-      out.push(normalizeTodo({
+      const todo = normalizeTodo({
         id: 'p' + String(start.getTime()).slice(-7) + String(out.length),
         text: text,
         completed: false,
@@ -13142,7 +13136,10 @@ function todosFromSchedule(schedule) {
         dueHasTime: true,
         source: 'plan',
         sourceRef: 'schedule',
-      }));
+      });
+      if (!todo) return;
+      b.todoId = todo.id;
+      out.push(todo);
     });
   });
   return out.slice(0, 12);
