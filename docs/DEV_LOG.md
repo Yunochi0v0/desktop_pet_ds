@@ -5244,3 +5244,25 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
   `dist/Desktop-Pet-0.3.3-setup-x64.exe`（约 176MB）与
   `dist/Desktop-Pet-0.3.3-portable-x64.exe`（约 164MB），未签名，首次运行会被 SmartScreen 拦。
 - 未在真 Windows 上启动过这两个包；只确认了文件产出与 `win-unpacked` 结构。
+
+## 2026-11-29 · 方案复核与自查修复
+
+对照 `PLAN_TODO_MEMORY.md` 复核后，修了 6 个自查出来的问题：
+
+1. **改期/改文案后提醒不更新**（`src/main.js` 的 `syncTodoReminders` 原来只要该 id
+   已有映射就 `continue`）。抽出纯函数 `src/todo-reminders.js` 的 `plan()`，
+   比较 due / 实际触发点 / 文案，任一变化就取消旧提醒、重排新的；旧格式（裸 rid 字符串）
+   也能迁移与取消。补 7 项单测。
+2. **「先别记」时周报观察仍会调模型写记忆**：`maybeWriteWeeklyObservation()` 开头加
+   `state.memoryPause` 判断。
+3. **「先别记」时邮件记录仍写 `记忆/邮件/`**：`onMailSync` 写摘要前也看 `memoryPause`。
+4. **手改「关于我」会被下一次自动画像覆盖**：主进程新增 `记忆/.profile-auto` 记录
+   「自动写过的版本」；`memory:profile-set` 带 `source`，只有 `auto` 才盖章。
+   蒸馏前比 `文件文本 !== auto 标记`，不一致就整段跳过、保留人手写的内容。
+5. **断开邮箱后「从邮件来」草稿还留着**：断开成功时一并清空草稿并重绘。
+6. **手动改 `计划/*.md` 要重启才生效**：主进程 `fs.watch` 监听 `计划/`，
+   400ms 防抖后重读、重排提醒、广播给两个窗口；两个窗口在写盘期间忽略广播，
+   避免吞掉本地未落盘的编辑。
+
+新增/更新测试：`test/todo-reminders.test.js` 7 项、`test/memory-store.test.js`
+「自动画像版本标记」1 项；`npm test` **476/0**。

@@ -803,6 +803,8 @@ const ABSENCE_MS = 8 * 60 * 60 * 1000;
 // -----------------------------------------------------------------------------
 const EPISODE_STORAGE_KEY = 'pet_episodes';
 const PROFILE_STORAGE_KEY = 'pet_profile';
+// 上一次「自动」写进 关于我.md 的内容。用来判断文件是不是被人手改过：
+// 手改过就不再让模型覆盖（文件优先，宁可不更新也不吞用户的话）。
 /** 最多留 40 条情节，够用又不撑爆 localStorage */
 const EPISODE_STORE_LIMIT = 40;
 /** 每次请求注入的召回条数 */
@@ -3268,6 +3270,7 @@ function queuePlanSave(clean) {
   if (!api || typeof api.planSave !== 'function') return;
   const deletes = Array.isArray(state.todoDeleted) ? state.todoDeleted.slice() : [];
   state.todoDeleted = [];
+  state.todoSaving = (state.todoSaving || 0) + 1;
   planSaveChain = planSaveChain
     .catch(() => {})
     .then(() => api.planSave(clean, deletes))
@@ -3286,6 +3289,9 @@ function queuePlanSave(clean) {
     })
     .catch(() => {
       state.todoDeleted = deletes.concat(state.todoDeleted || []);
+    })
+    .finally(() => {
+      state.todoSaving = Math.max(0, (state.todoSaving || 1) - 1);
     });
 }
 
@@ -3835,6 +3841,9 @@ function initTodo() {
   if (api && typeof api.onPlanChanged === 'function') {
     api.onPlanChanged((items) => {
       if (!Array.isArray(items)) return;
+      // 自己正在写盘时不接广播：否则会把还没落盘的本地编辑吞掉。
+      // 写完后文件监听会再发一次，届时再同步。
+      if (state.todoSaving > 0) return;
       state.todos = items.map(normalizeTodo).filter(Boolean);
       renderTodos();
     });
@@ -5164,6 +5173,7 @@ function writeProfile(text) {
   }
 }
 
+
 /**
  * 中文没有空格，没有分词器时最稳的是「二字组」。
  * 只做召回，不做理解：重合一两个词就足够判断"这段话和那条记忆有关"。
@@ -5390,13 +5400,27 @@ async function distillMemory() {
 
     const profile = typeof parsed.profile === 'string' ? parsed.profile.trim() : '';
     if (profile) {
-      state.profile = profile.slice(0, 300);
-      writeProfile(state.profile);
-      if (api && typeof api.memoryProfileSet === 'function') {
+      // 文件被人手改过就让它优先：不再用模型画像覆盖（PLAN §4.2「人能直接改」）。
+      let userEdited = false;
+      if (api && typeof api.memoryProfileGet === 'function') {
         try {
-          await api.memoryProfileSet(state.profile);
+          const disk = await api.memoryProfileGet();
+          if (disk && disk.ok && String(disk.text || '').trim()) {
+            userEdited = String(disk.text).trim() !== String(disk.auto || '').trim();
+          }
         } catch (err) {
-          /* 文件写失败时 localStorage 里还有一份 */
+          /* 读不到就按「没手改」处理，保持原有行为 */
+        }
+      }
+      if (!userEdited) {
+        state.profile = profile.slice(0, 300);
+        writeProfile(state.profile);
+        if (api && typeof api.memoryProfileSet === 'function') {
+          try {
+            await api.memoryProfileSet(state.profile, 'auto');
+          } catch (err) {
+            /* 文件写失败时 localStorage 里还有一份 */
+          }
         }
       }
     }
@@ -5785,7 +5809,8 @@ async function syncMailAndDraft(auto) {
     renderMailDrafts();
     const added = await triageMail(res.messages || []);
     const mailAdded = added.filter((d) => d.kind !== 'shot');
-    if (mailAdded.length && api.mailDigest) {
+    // 「先别记」时连邮件记录也不写；草稿仍然可用，只是不落记忆。
+    if (!state.memoryPause && mailAdded.length && api.mailDigest) {
       api.mailDigest({ items: mailAdded.map((d) => ({ title: d.title, from: d.from })) }).catch(() => {});
     }
     return { ok: true, count: res.count || 0, added: added.length };
@@ -5822,7 +5847,12 @@ async function onMailDisconnect() {
   if (typeof window.confirm === 'function' && !window.confirm('断开后本地不再保存授权码，邮箱本身不受影响。要断开吗？')) return;
   try {
     const res = await api.mailDisconnect();
-    if (res && res.ok) renderMailStatus(res.status);
+    if (res && res.ok) {
+      // 断开就把「从邮件来」的草稿一起清掉：授权码都撤了，别再留着邮件内容。
+      writeMailDrafts([]);
+      renderMailDrafts();
+      renderMailStatus(res.status);
+    }
   } catch (err) {
     /* 断开失败就保持现状 */
   }
@@ -6000,6 +6030,8 @@ async function loadExpress() {
  * 只转述数字和已经压过的日摘要，不引用原话；失败就当没有，不影响任何功能。
  */
 async function maybeWriteWeeklyObservation() {
+  // 「先别记」就该连周报观察一起停：这也是记忆，不能绕过开关。
+  if (state.memoryPause) return false;
   if (!api || typeof api.weeklyPending !== 'function') return false;
   if (typeof api.ai !== 'object' || typeof api.ai.complete !== 'function') return false;
 

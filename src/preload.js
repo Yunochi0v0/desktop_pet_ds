@@ -892,8 +892,8 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('memory:profile-get');
   },
 
-  memoryProfileSet(text) {
-    return ipcRenderer.invoke('memory:profile-set', String(text == null ? '' : text));
+  memoryProfileSet(text, source) {
+    return ipcRenderer.invoke('memory:profile-set', String(text == null ? '' : text), source === 'auto' ? 'auto' : 'user');
   },
 
   memoryDigest(day, text) {

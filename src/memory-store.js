@@ -205,6 +205,34 @@ function readProfile(options) {
   }
 }
 
+/** 上一次「自动」写进 关于我.md 的内容；和文件比，就知道人有没有手改过 */
+function autoFile(root) {
+  return path.join(memoryDir(root), '.profile-auto');
+}
+
+function readProfileAuto(options) {
+  const opts = options || {};
+  const root = opts.root || store.planRoot();
+  try {
+    return fs.readFileSync(autoFile(root), 'utf8').trim().slice(0, 300);
+  } catch (err) {
+    return '';
+  }
+}
+
+function writeProfileAuto(text, options) {
+  const opts = options || {};
+  const root = opts.root || store.planRoot();
+  const file = autoFile(root);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, String(text || '').trim().slice(0, 300), 'utf8');
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, code: 'io' };
+  }
+}
+
 function writeProfile(text, options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
@@ -233,6 +261,8 @@ module.exports = {
   readMailDrafts,
   appendMailDrafts,
   readProfile,
+  readProfileAuto,
   writeProfile,
+  writeProfileAuto,
   profileFile,
 };

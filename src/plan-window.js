@@ -537,9 +537,11 @@ function moveTask(id, priority) {
 
 // 保存串行：连点两下不会让第二次读到旧 base
 let saveChain = Promise.resolve();
+let savingCount = 0;
 
 function save() {
   const snapshot = state.items.map((it) => ({ ...it }));
+  savingCount += 1;
   saveChain = saveChain.then(async () => {
     if (!api || typeof api.save !== 'function') return;
     try {
@@ -554,6 +556,8 @@ function save() {
       }
     } catch (err) {
       setStatus('保存失败', 2600);
+    } finally {
+      savingCount = Math.max(0, savingCount - 1);
     }
   });
   return saveChain;
@@ -766,6 +770,7 @@ function bind() {
   if (api && typeof api.onChanged === 'function') {
     api.onChanged((items) => {
       if (!Array.isArray(items)) return;
+      if (savingCount > 0) return;
       state.items = items.map(normalize);
       render();
     });

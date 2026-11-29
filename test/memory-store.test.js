@@ -56,3 +56,12 @@ test('deleteDigest / clearDigests：单天删与一键清空', () => {
   assert.equal(memory.listDigests({ root }).length, 0);
   assert.equal(memory.deleteDigest('2026-11-27', { root }).ok, true);
 });
+
+test('自动画像的版本标记：写进去能读回来，人改文件后不一致', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-profile-'));
+  memory.writeProfileAuto('旧版本', { root: root });
+  assert.equal(memory.readProfileAuto({ root: root }), '旧版本');
+  memory.writeProfile('人改过的版本', { root: root });
+  assert.notEqual(memory.readProfile({ root: root }).text, memory.readProfileAuto({ root: root }));
+  fs.rmSync(root, { recursive: true, force: true });
+});

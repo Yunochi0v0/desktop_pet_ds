@@ -70,6 +70,7 @@ const {
 } = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
 const { PlanService } = require('./plan-service');
 const expressParams = require('./express-params');
+const todoReminders = require('./todo-reminders');
 const mailService = require('./mail-service');
 const shotText = require('./shot-text');
 const weeklyStore = require('./weekly-store');
@@ -2417,6 +2418,45 @@ function writeTodoReminderMap(map) {
   }
 }
 
+// ---------------------------------------------------------------- 计划文件夹监听
+// 用户（或工作台 agent）直接改 计划/*.md 时，界面不用重启就能看到。
+// 自己写盘也会触发，但广播本身不回写，不会形成环。
+let planWatcher = null;
+let planWatchedDir = '';
+let planWatchTimer = null;
+
+function ensurePlanWatcher(dir) {
+  if (!dir) return;
+  if (planWatcher && planWatchedDir === dir) return;
+  if (planWatcher) {
+    try {
+      planWatcher.close();
+    } catch (err) {
+      /* 关不掉就换新的 */
+    }
+    planWatcher = null;
+  }
+  planWatchedDir = dir;
+  try {
+    planWatcher = fs.watch(dir, { persistent: false }, () => {
+      clearTimeout(planWatchTimer);
+      planWatchTimer = setTimeout(() => {
+        try {
+          const res = getPlanService().load();
+          if (res && res.ok) {
+            syncTodoReminders(res.items);
+            broadcastPlan(res.items);
+          }
+        } catch (err) {
+          /* 文件正在被写时读失败，下一次事件再来 */
+        }
+      }, 400);
+    });
+  } catch (err) {
+    console.warn('[PromptPet] 计划文件夹监听失败：' + err.message);
+  }
+}
+
 /** 计划变了：把最新列表推给桌宠和「我的计划」窗口，两边不用手动刷新 */
 function broadcastPlan(items) {
   for (const w of [mainWindow, planWindow]) {
@@ -2696,42 +2736,30 @@ ipcMain.handle('express:set', (event, patch) => {
 function syncTodoReminders(items) {
   if (!Array.isArray(items)) return;
   const r = initReminders();
-  const map = readTodoReminderMap();
   const now = Date.now();
-  const keep = new Set();
+  const expr = readExpress();
 
-  for (const it of items) {
-    if (!it || it.id == null) continue;
-    const id = String(it.id);
-    const due = Number(it.dueAt) || 0;
-    if (it.completed || !due || due <= now) {
-      if (map[id]) {
-        r.cancel(map[id]);
-        delete map[id];
-      }
-      continue;
-    }
-    keep.add(id);
-    if (map[id]) continue;
-    // 落在免打扰时段里的到点提醒，顺延到时段结束
-    const at = expressParams.deferOutOfQuiet(due, readExpress());
-    const res = r.add('待办：' + String(it.text || '').slice(0, 60), at);
-    if (res && res.ok && res.item) map[id] = res.item.id;
-  }
-
-  for (const id of Object.keys(map)) {
-    if (!keep.has(id)) {
-      r.cancel(map[id]);
-      delete map[id];
-    }
-  }
-  writeTodoReminderMap(map);
+  const changes = todoReminders.plan(items, readTodoReminderMap(), now, (due) =>
+    expressParams.deferOutOfQuiet(due, expr)
+  );
+  changes.cancel.forEach((rid) => r.cancel(rid));
+  changes.add.forEach((item) => {
+    const res = r.add('待办：' + item.text, item.at);
+    const entry = changes.next[item.id];
+    if (res && res.ok && res.item && entry) entry.rid = res.item.id;
+  });
+  // 没排上的（比如太多）不要留空 rid，否则下次会以为已经有提醒
+  Object.keys(changes.next).forEach((id) => {
+    if (!changes.next[id].rid) delete changes.next[id];
+  });
+  writeTodoReminderMap(changes.next);
 }
 
 ipcMain.handle('plan:load', (event) => {
   if (!isTrustedSender(event)) return { ok: false, code: 'untrusted' };
   try {
     const res = getPlanService().load();
+    if (res && res.ok && res.dir) ensurePlanWatcher(path.join(res.dir, '计划'));
     syncTodoReminders(res.items);
     // 每周第一次打开：给上一周补一份周报（本地模板，不调模型）
     if (res.ok) {
@@ -2963,13 +2991,20 @@ ipcMain.handle('memory:digest-clear', (event) => {
 
 ipcMain.handle('memory:profile-get', (event) => {
   if (!isTrustedSender(event)) return { ok: false };
-  return memoryStore.readProfile({ root: planStore.planRoot() });
+  const root = planStore.planRoot();
+  const res = memoryStore.readProfile({ root: root });
+  return { ok: res.ok, text: res.text, auto: memoryStore.readProfileAuto({ root: root }) };
 });
 
-ipcMain.handle('memory:profile-set', (event, text) => {
+ipcMain.handle('memory:profile-set', (event, text, source) => {
   if (!isTrustedSender(event)) return { ok: false };
   if (typeof text !== 'string') return { ok: false, code: 'text' };
-  return memoryStore.writeProfile(text, { root: planStore.planRoot() });
+  const root = planStore.planRoot();
+  const res = memoryStore.writeProfile(text, { root: root });
+  // source==='auto' 时才记「自动写的版本」；人改的（'user'）不盖章，
+  // 这样下一次自动整理会发现文件 ≠ 自动版本，就不覆盖。
+  if (res.ok && source === 'auto') memoryStore.writeProfileAuto(res.text, { root: root });
+  return res;
 });
 
 ipcMain.handle('plan:files', (event, kind) => {
