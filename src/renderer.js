@@ -2191,6 +2191,16 @@ async function init() {
   state.profile = readProfile();
   state.lastSeenAt = readLastSeen();
 
+  // 大窗里改了「关于我」：不等重启，下一句话就用新版本
+  if (api && typeof api.onProfileChanged === 'function') {
+    api.onProfileChanged((payload) => {
+      if (!payload || typeof payload.text !== 'string') return;
+      if (payload.model && state.activeModelId && payload.model !== state.activeModelId) return;
+      state.profile = payload.text.slice(0, 300);
+      writeProfile(state.profile);
+    });
+  }
+
   // 记忆文件优先：记忆/关于我.md 是人能直接改的那一份，localStorage 只是缓存
   if (api && typeof api.memoryProfileGet === 'function') {
     api.memoryProfileGet(state.activeModelId)
@@ -2210,6 +2220,26 @@ async function init() {
     }, 6000);
   }
   loadExpress().catch(() => {});
+  // 晚上九点：一天没说话也问一句，让她自己有「收尾」的动作。
+  //   一分钟看一次钟，跨天/睡眠后不会连发：用 pet_evening_done 记今天已经说过。
+  setInterval(() => {
+    try {
+      if (state.express && state.express.proactive === 0) return;
+      if (new Date().getHours() !== 21) return;
+      const key = 'pet_evening_done';
+      const day = (typeof Daily !== 'undefined' && Daily.dayKey) ? Daily.dayKey(Date.now()) : new Date().toISOString().slice(0, 10);
+      if (store.getItem(key) === day) return;
+      store.setItem(key, day);
+      const chats = dailyDay && dailyDay.chats ? dailyDay.chats : 0;
+      const done = state.todos.filter((t) => t.completed).length;
+      const pending = state.todos.filter((t) => !t.completed).length;
+      speakEvent('evening', {
+        scene: '晚上九点了。今天聊了 ' + chats + ' 句，勾掉 ' + done + ' 件，还剩 ' + pending + ' 件没做',
+      }).catch(() => {});
+    } catch (err) {
+      /* 主动搭话失败不打扰使用 */
+    }
+  }, 60 * 1000);
   renderMailDrafts();
   setTimeout(() => {
     maybeAutoSyncMail().catch(() => {});
@@ -11607,6 +11637,112 @@ function tryTodoIntent(text) {
   return null;
 }
 
+const PLAN_HINT_RE = /^(帮我|给我|替我)?\s*(排一下|安排一下|排个计划|规划一下|排一排|安排下|帮我排排)(今天|明天|这周|本周|下周|这些事)?/;
+const PLAN_JSON_RE = /\{[\s\S]*\}/;
+
+function parsePlanJson(content) {
+  const m = PLAN_JSON_RE.exec(String(content || ''));
+  if (!m) return null;
+  try {
+    const obj = JSON.parse(m[0]);
+    if (!obj || !Array.isArray(obj.items)) return null;
+    return obj;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function tryPlanIntent(text) {
+  const raw = String(text || '').trim();
+  if (!PLAN_HINT_RE.test(raw)) return null;
+  const pending = state.todos.filter((t) => !t.completed);
+  if (!pending.length) return '现在没有没做完的事，不用排。';
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return '现在连不上模型，排不了。';
+
+  const scope = /明天/.test(raw) ? '明天' : /下周/.test(raw) ? '下周' : '今天';
+  const now = Date.now();
+  const payload = {
+    today: new Date(now).toLocaleString('zh-CN'),
+    scope: scope,
+    dailyLimit: TODO_DAILY_LIMIT,
+    tasks: pending.slice(0, 12).map((t) => ({
+      id: String(t.id),
+      text: t.text,
+      due: t.dueAt ? TodoParse.formatDue(t.dueAt, t.dueHasTime) : '',
+      priority: t.priority,
+    })),
+  };
+
+  const system = [
+    '你是桌宠，帮他排' + scope + '要做的事。',
+    '原则：重要且紧急的先做；已过期的往今天挪；今天最多 ' + TODO_DAILY_LIMIT + ' 件；其余排到后面几天或降级。',
+    '只输出一个 JSON 对象，不要解释、不要 Markdown：',
+    '{"summary":"一句话说为什么这样排","items":[{"id":"原样","priority":0,"due":"YYYY-MM-DD HH:mm 或 null","note":"一句话理由"}]}',
+    '规则：id 必须是输入里有的 id，不要改任务文字，不要新增任务，不要漏掉今天要做的。',
+  ].join('\n');
+
+  let res = null;
+  try {
+    res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: JSON.stringify(payload) },
+        ],
+        stream: false,
+        max_tokens: 900,
+        temperature: 0.2,
+      },
+    });
+  } catch (err) {
+    return '排的时候网络断了，再试一次？';
+  }
+  if (!res || res.ok !== true) return '模型那边没回话，等会儿再排。';
+  const plan = parsePlanJson(res.content);
+  if (!plan) return '我排乱了，没看懂自己写的东西。再试一次？';
+
+  const byId = new Map(pending.map((t) => [String(t.id), t]));
+  const changes = [];
+  (plan.items || []).forEach((it) => {
+    if (!it || !byId.has(String(it.id))) return;
+    const task = byId.get(String(it.id));
+    const next = {};
+    const p = Number(it.priority);
+    if (Number.isInteger(p) && p >= 0 && p <= 3 && p !== task.priority) next.priority = p;
+    if (it.due) {
+      const parsed = TodoParse.parse(String(it.due), now);
+      if (parsed.dueAt && parsed.dueAt !== task.dueAt) {
+        next.dueAt = parsed.dueAt;
+        next.dueHasTime = Boolean(parsed.dueHasTime);
+      }
+    }
+    if (Object.keys(next).length) changes.push({ task: task, next: next, note: it.note || '' });
+  });
+  if (!changes.length) return '现在的排法已经挺好了：' + (plan.summary || '不用改。');
+
+  const lines = changes.map((c, i) => {
+    const what = [];
+    if (c.next.priority !== undefined) what.push('第 ' + (c.next.priority + 1) + ' 象限');
+    if (c.next.dueAt !== undefined) what.push(TodoParse.formatDue(c.next.dueAt, c.next.dueHasTime));
+    return (i + 1) + '. ' + c.task.text + ' → ' + what.join('，') + (c.note ? '（' + c.note + '）' : '');
+  });
+  const preview = (plan.summary ? plan.summary + '\n\n' : '') + lines.join('\n') + '\n\n要照这个改吗？';
+  if (typeof window.confirm === 'function' && !window.confirm(preview)) {
+    return '好，那先不改。';
+  }
+  changes.forEach((c) => {
+    if (c.next.priority !== undefined) c.task.priority = c.next.priority;
+    if (c.next.dueAt !== undefined) {
+      c.task.dueAt = c.next.dueAt;
+      c.task.dueHasTime = c.next.dueHasTime;
+    }
+  });
+  persistTodos();
+  renderTodos();
+  return '排好了，改了 ' + changes.length + ' 件。\n' + lines.join('\n');
+}
+
 async function onSend() {
   if (!bubbleInput) return;
 
@@ -11661,6 +11797,17 @@ async function onSend() {
 
   // 表达参数：从这句话里找可改的说法，先记着，等他确认再生效（不打断这一轮回复）
   captureExpressHints(text);
+
+  // 「帮我排一下今天」：先让模型按四象限排，确认后改优先级/截止；不写聊天记忆。
+  const planReply = await tryPlanIntent(text);
+  if (seq !== state.sendSeq) return;
+  if (planReply) {
+    appendMessage('assistant', planReply);
+    if (readSpeechOn()) speakText(plainForSpeech(planReply));
+    releaseSendLock();
+    setTag(idleTag());
+    return;
+  }
 
   // 待办口语指令：问今天几件 / 挪期 / 删 / 勾掉。命中就不进模型，避免污染聊天记忆。
   const todoReply = tryTodoIntent(text);

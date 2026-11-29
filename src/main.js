@@ -3015,6 +3015,7 @@ ipcMain.handle('memory:list', (event) => {
   // 打开记忆页时顺手清一次 180 天前的每日摘要；周报和月报不动。
   try {
     memoryStore.cleanupDigests({ root: root, model: model, keepDays: 180 });
+    memoryStore.cleanupMail({ root: root, keepDays: 180 });
   } catch (err) {
     /* 清理失败不影响浏览 */
   }
@@ -3076,6 +3077,9 @@ ipcMain.handle('memory:profile-set', (event, text, source, model) => {
   // source==='auto' 时才记「自动写的版本」；人改的（'user'）不盖章，
   // 这样下一次自动整理会发现文件 ≠ 自动版本，就不覆盖。
   if (res.ok && source === 'auto') memoryStore.writeProfileAuto(res.text, { root: root, model: model });
+  if (res.ok && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('memory:profile-changed', { text: res.text, model: model });
+  }
   return res;
 });
 

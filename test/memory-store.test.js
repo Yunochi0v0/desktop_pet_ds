@@ -115,3 +115,18 @@ test('cleanupDigests：180 天前的每日摘要删掉，新的和别的文件�
   assert.equal(fs.existsSync(path.join(dir, 'notes.md')), true);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('cleanupMail：180 天前的邮件记录删掉，新的留着', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-mail-clean-'));
+  const dir = path.join(root, '记忆', '邮件');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, '2025-01-01.md'), '旧邮件');
+  fs.writeFileSync(path.join(dir, '2026-11-29.md'), '新邮件');
+  fs.writeFileSync(path.join(dir, 'readme.txt'), '不动');
+  const res = memory.cleanupMail({ root: root, keepDays: 180, now: Date.UTC(2026, 10, 29) });
+  assert.equal(res.removed, 1);
+  assert.equal(fs.existsSync(path.join(dir, '2025-01-01.md')), false);
+  assert.equal(fs.existsSync(path.join(dir, '2026-11-29.md')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'readme.txt')), true);
+  fs.rmSync(root, { recursive: true, force: true });
+});

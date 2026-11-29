@@ -921,6 +921,19 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('plan:open', summary);
   },
 
+  /** 「关于我」在大窗里被改：桌宠这边马上用新版本，不用重启 */
+  onProfileChanged(cb) {
+    const fn = (_event, payload) => {
+      try {
+        cb(payload);
+      } catch (err) {
+        /* 渲染层自己的错，不影响事件链 */
+      }
+    };
+    ipcRenderer.on('memory:profile-changed', fn);
+    return () => ipcRenderer.removeListener('memory:profile-changed', fn);
+  },
+
   /** 另一个窗口改了计划：监听最新列表 */
   onPlanChanged(cb) {
     const fn = (_event, items) => {
