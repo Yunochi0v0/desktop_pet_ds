@@ -16,11 +16,11 @@ contextBridge.exposeInMainWorld('planAPI', {
   day: () => ipcRenderer.invoke('journal:day'),
   note: (text) => ipcRenderer.invoke('journal:note', text),
   onChanged: (cb) => ipcRenderer.on('plan:changed', (_event, items) => cb(items)),
-  digestDelete: (day) => ipcRenderer.invoke('memory:digest-delete', day),
+  onSchedule: (cb) => ipcRenderer.on('plan:schedule-changed', () => cb()),
+  requestSchedule: () => ipcRenderer.invoke('plan:open-picker'),
   memoryList: () => ipcRenderer.invoke('memory:list'),
   digestDelete: (day) => ipcRenderer.invoke('memory:digest-delete', String(day == null ? '' : day)),
   digestClear: () => ipcRenderer.invoke('memory:digest-clear'),
   profileGet: () => ipcRenderer.invoke('memory:profile-get'),
   profileSet: (text) => ipcRenderer.invoke('memory:profile-set', text),
-  digestClear: () => ipcRenderer.invoke('memory:digest-clear'),
 });

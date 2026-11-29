@@ -939,3 +939,112 @@ textarea {
   font: inherit;
   font-size: 11px;
 }
+
+/* 本周安排：横向的七天卡片 */
+.week-plan {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.week-plan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.week-plan-head b {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.week-plan-range {
+  flex: 1;
+  font-size: 11px;
+  color: var(--mute);
+}
+
+.week-plan-make {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid rgba(77, 107, 254, 0.3);
+  border-radius: 999px;
+  background: rgba(77, 107, 254, 0.08);
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.week-plan-days {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.week-plan-empty {
+  margin: 2px 0;
+  font-size: 11px;
+  color: var(--mute);
+}
+
+.week-day {
+  flex: 0 0 132px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.week-day.is-today {
+  border-color: rgba(77, 107, 254, 0.4);
+  background: rgba(77, 107, 254, 0.06);
+}
+
+.week-day-head {
+  font-size: 10px;
+  color: var(--mute);
+  margin-bottom: 4px;
+}
+
+.week-day.is-today .week-day-head {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.week-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 3px 0;
+  border-top: 1px dashed rgba(120, 150, 210, 0.16);
+}
+
+.week-block-time {
+  font-size: 9.5px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.week-block-task {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.week-block-act {
+  font-size: 9.5px;
+  line-height: 1.35;
+  color: var(--mute);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

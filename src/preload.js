@@ -945,6 +945,10 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /** 另一个窗口改了计划：监听最新列表 */
+  onPlanOpenPicker(cb) {
+    ipcRenderer.on('plan:open-picker', () => cb());
+  },
+
   onPlanChanged(cb) {
     const fn = (_event, items) => {
       try {

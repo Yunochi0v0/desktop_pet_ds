@@ -44,6 +44,9 @@ const el = {
   winPie: document.getElementById('win-pie'),
   winLegend: document.getElementById('win-legend'),
   chartNote: document.getElementById('chart-note'),
+  planDays: document.getElementById('week-plan-days'),
+  planRange: document.getElementById('week-plan-range'),
+  planMake: document.getElementById('week-plan-make'),
 };
 
 const state = {
@@ -918,6 +921,65 @@ async function loadDay() {
   }
 }
 
+const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function readSchedule() {
+  try {
+    const v = JSON.parse(localStorage.getItem('pet_schedule') || 'null');
+    return v && Array.isArray(v.days) ? v : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function renderWeekPlan() {
+  if (!el.planDays) return;
+  const schedule = readSchedule();
+  el.planDays.textContent = '';
+  if (!schedule || !schedule.days.length) {
+    if (el.planRange) el.planRange.textContent = '';
+    const p = document.createElement('p');
+    p.className = 'week-plan-empty';
+    p.textContent = '还没排。点「让桌宠排」，勾好要排的几件事。';
+    el.planDays.appendChild(p);
+    return;
+  }
+  if (el.planRange) {
+    const a = schedule.days[0].date.slice(5);
+    const b = schedule.days[schedule.days.length - 1].date.slice(5);
+    el.planRange.textContent = a + ' — ' + b;
+  }
+  const todayKey = new Date().toISOString().slice(0, 10);
+  schedule.days.forEach((day) => {
+    if (!day || !Array.isArray(day.blocks) || !day.blocks.length) return;
+    const card = document.createElement('div');
+    card.className = 'week-day' + (day.date === todayKey ? ' is-today' : '');
+    const d = new Date(day.date + 'T12:00:00');
+    const head = document.createElement('div');
+    head.className = 'week-day-head';
+    head.textContent = day.date.slice(5) + ' ' + WEEKDAY_CN[d.getDay()] + (day.date === todayKey ? ' · 今天' : '');
+    card.appendChild(head);
+    day.blocks.forEach((b) => {
+      const row = document.createElement('div');
+      row.className = 'week-block';
+      const time = document.createElement('span');
+      time.className = 'week-block-time';
+      time.textContent = b.start + (b.end ? '–' + b.end : '');
+      const task = document.createElement('span');
+      task.className = 'week-block-task';
+      task.textContent = b.task;
+      const act = document.createElement('span');
+      act.className = 'week-block-act';
+      act.textContent = b.action || '';
+      row.appendChild(time);
+      row.appendChild(task);
+      if (b.action) row.appendChild(act);
+      card.appendChild(row);
+    });
+    el.planDays.appendChild(card);
+  });
+}
+
 function bind() {
   el.add.addEventListener('click', () => {
     const text = el.quick.value.trim();
@@ -933,6 +995,17 @@ function bind() {
   });
 
   el.reveal.addEventListener('click', () => api.reveal());
+  if (el.planMake) {
+    el.planMake.addEventListener('click', async () => {
+      try {
+        await api.requestSchedule();
+        setStatus('去桌宠那栏勾任务', 2600);
+      } catch (err) {
+        setStatus('叫不动桌宠，稍后再试', 2600);
+      }
+    });
+  }
+  if (api && typeof api.onSchedule === 'function') api.onSchedule(() => renderWeekPlan());
   el.note.addEventListener('input', scheduleNoteSave);
 
   el.history.addEventListener('click', openDrawer);
@@ -961,6 +1034,7 @@ function bind() {
 
 initQuickDate();
 bind();
+renderWeekPlan();
 load().then(() => {
   loadSummary();
   loadDay();

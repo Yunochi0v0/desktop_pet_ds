@@ -1703,9 +1703,9 @@ function openPlanWindow() {
 
   planWindow = new BrowserWindow({
     width: 980,
-    height: 780,
+    height: 880,
     minWidth: 760,
-    minHeight: 600,
+    minHeight: 660,
     title: '待办',
     show: false,
     backgroundColor: '#eef4fb',
@@ -2988,6 +2988,7 @@ ipcMain.handle('weekly:observe', (event, week, text) => {
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, old.replace(/\n*$/, '\n') + '\n' + block, 'utf8');
     fs.renameSync(tmp, file);
+    if (planWindow && !planWindow.isDestroyed()) planWindow.webContents.send('plan:schedule-changed');
     return { ok: true, file: file };
   } catch (err) {
     return { ok: false, code: 'io' };
@@ -3148,6 +3149,13 @@ ipcMain.handle('plan:read', (event, kind, name) => {
   } catch (err) {
     return { ok: false, code: 'io' };
   }
+});
+
+// 从「本周安排」栏叫桌宠来排：把请求转给主窗口的渲染层
+ipcMain.handle('plan:open-picker', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plan:open-picker');
+  return { ok: true };
 });
 
 ipcMain.handle('plan:reveal', (event) => {

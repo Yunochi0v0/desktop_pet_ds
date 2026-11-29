@@ -4008,6 +4008,14 @@ function initTodo() {
   renderTodos();
 
   // 「我的计划」窗口改了东西：只刷新显示，不再回写（避免两边互相触发）
+  if (api && typeof api.onPlanOpenPicker === 'function') {
+    api.onPlanOpenPicker(() => {
+      openBubble();
+      setPanel('todo');
+      startPlanPicker();
+    });
+  }
+
   if (api && typeof api.onPlanChanged === 'function') {
     api.onPlanChanged((items) => {
       if (!Array.isArray(items)) return;
