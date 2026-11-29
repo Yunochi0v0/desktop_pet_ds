@@ -108,11 +108,18 @@ function formatDue(dueAt, hasTime) {
 function parseDue(raw) {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/.exec(String(raw || '').trim());
   if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const d = new Date(year, month - 1, day, 0, 0, 0, 0);
   if (!Number.isFinite(d.getTime())) return null;
   if (dayKey(d) !== m[1] + '-' + m[2] + '-' + m[3]) return null; // 2 月 31 日这种
   if (m[4] != null) {
-    d.setHours(Number(m[4]), Number(m[5]), 0, 0);
+    const hour = Number(m[4]);
+    const minute = Number(m[5]);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    d.setHours(hour, minute, 0, 0);
     return { at: d.getTime(), hasTime: true };
   }
   return { at: d.getTime(), hasTime: false };
@@ -178,13 +185,13 @@ function parseTaskLine(raw, salt) {
     break;
   }
 
-  const text = rest.trim();
+  const text = rest.trim().slice(0, TODO_MAX_LEN);
   const parsedDue = due ? parseDue(due) : null;
   if (!id) id = shortId(text, salt);
 
   return {
     id: id,
-    text: text.slice(0, TODO_MAX_LEN),
+    text: text,
     done: m[2].toLowerCase() === 'x',
     dueAt: parsedDue ? parsedDue.at : 0,
     dueHasTime: parsedDue ? parsedDue.hasTime : false,
@@ -257,9 +264,11 @@ function applyChanges(text, changes) {
     const id = seg.item.id;
     if (deletes.has(id)) continue;
     if (upserts.has(id)) {
-      out.push(renderLine(upserts.get(id)));
-      seen.add(id);
-      upserts.delete(id);
+      // 同一个 id 在文件里出现多次时只保留一行，避免改一条、另一条还是旧内容
+      if (!seen.has(id)) {
+        out.push(renderLine(upserts.get(id)));
+        seen.add(id);
+      }
       continue;
     }
     out.push(seg.raw);
@@ -357,7 +366,13 @@ function merge3(base, local, remote) {
       items.push(l);
       continue;
     }
-    // 两边都改：留 local，报冲突让上层提示「文件被改过」
+    // 两边都改：内存删了、磁盘改了 → 保留磁盘那一条（删除不能吞掉别人的编辑）
+    if (!l && r) {
+      items.push(r);
+      conflicts.push(id);
+      continue;
+    }
+    // 其他情况留 local，报冲突让上层提示「文件被改过」
     if (l) items.push(l);
     conflicts.push(id);
   }

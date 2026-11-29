@@ -173,3 +173,36 @@ test('删除记录：超过 30 天的文件会被清掉', () => {
   svc.load();
   assert.equal(fs.existsSync(oldFile), false);
 });
+
+test('current：返回本周 items，express/clear-pending 才能重排提醒', () => {
+  const { svc } = make('2026-11-29T10:00:00');
+  svc.load();
+  svc.save([{ id: 1, text: '一' }], []);
+  const cur = svc.current();
+  assert.equal(cur.weekKey, '2026-W48');
+  assert.equal(Array.isArray(cur.items), true);
+  assert.equal(cur.items.length, 1);
+  assert.equal(cur.items[0].text, '一');
+});
+
+test('save：取消勾选后清掉旧的完成时间，避免同 id 复用时拿到旧时间', () => {
+  const { svc } = make('2026-11-29T10:00:00');
+  svc.load();
+  svc.save([{ id: 7, text: '买猫粮', completed: true }], []);
+  const doneFile = path.join(path.dirname(svc.current().file), '.done-at.json');
+  assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(fs.readFileSync(doneFile, 'utf8')), '7'), true);
+  svc.save([{ id: 7, text: '买猫粮', completed: false }], []);
+  assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(fs.readFileSync(doneFile, 'utf8')), '7'), false);
+});
+
+test('clearPending：删除未完成项并同步清掉 planIds', () => {
+  const { svc } = make('2026-11-29T10:00:00');
+  svc.load();
+  svc.save([{ id: 1, text: '一', source: 'plan' }, { id: 2, text: '二' }], []);
+  const res = svc.clearPending();
+  assert.equal(res.ok, true);
+  assert.equal(res.count, 2);
+  assert.deepEqual(svc.current().items, []);
+  const ids = svc.readPlanIds();
+  assert.equal(ids.size, 0);
+});

@@ -351,7 +351,7 @@ function renderStats(pending, done) {
       el.stats.appendChild(box);
     });
   }
-  el.todoLine.textContent = '待办 ' + pending + ' 件未完成 · 今天完成 ' + done + ' 件';
+  el.todoLine.textContent = '待办 ' + pending + ' 件未完成 · 本周完成 ' + done + ' 件';
 }
 
 /** 本周每天完成、累计完成、还没做的四象限占比 */
@@ -509,7 +509,7 @@ function editDue(anchor, item) {
   if (!anchor || !anchor.parentElement) return;
   if (anchor.parentElement.querySelector('.due-edit')) return;
   const input = document.createElement('input');
-  input.type = 'datetime-local';
+  input.type = item.dueHasTime ? 'datetime-local' : 'date';
   input.className = 'due-edit';
   const base = item.dueAt ? new Date(item.dueAt) : (() => {
     const d = new Date();
@@ -517,16 +517,28 @@ function editDue(anchor, item) {
     return d;
   })();
   const pad = (n) => String(n).padStart(2, '0');
-  input.value = base.getFullYear() + '-' + pad(base.getMonth() + 1) + '-' + pad(base.getDate())
-    + 'T' + pad(base.getHours()) + ':' + pad(base.getMinutes());
+  input.value = item.dueHasTime
+    ? base.getFullYear() + '-' + pad(base.getMonth() + 1) + '-' + pad(base.getDate())
+      + 'T' + pad(base.getHours()) + ':' + pad(base.getMinutes())
+    : base.getFullYear() + '-' + pad(base.getMonth() + 1) + '-' + pad(base.getDate());
 
   let settled = false;
   const commit = () => {
     if (settled) return;
     settled = true;
-    const ts = input.value ? new Date(input.value).getTime() : 0;
-    item.dueAt = Number.isFinite(ts) ? ts : 0;
-    item.dueHasTime = Boolean(input.value);
+    const v = input.value;
+    if (!v) {
+      item.dueAt = 0;
+      item.dueHasTime = false;
+    } else if (input.type === 'date') {
+      const [y, mo, d] = v.split('-').map(Number);
+      item.dueAt = new Date(y, mo - 1, d, 23, 59, 59, 999).getTime();
+      item.dueHasTime = false;
+    } else {
+      const ts = new Date(v).getTime();
+      item.dueAt = Number.isFinite(ts) ? ts : 0;
+      item.dueHasTime = true;
+    }
     render();
     save();
   };
@@ -1151,9 +1163,14 @@ function bind() {
   });
 
   if (api && typeof api.onChanged === 'function') {
-    api.onChanged((items) => {
-      if (!Array.isArray(items)) return;
+    api.onChanged((payload) => {
+      const items = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.items) ? payload.items : null);
+      if (!items) return;
       if (savingCount > 0) return;
+      if (payload && !Array.isArray(payload) && payload.weekKey) {
+        state.weekKey = String(payload.weekKey);
+        if (el.week) el.week.textContent = state.weekKey;
+      }
       state.items = items.map(normalize);
       render();
     });

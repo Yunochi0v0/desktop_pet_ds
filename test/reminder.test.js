@@ -268,3 +268,23 @@ test('调度器：内容过长截断，不把整段文章存进去', () => {
   assert.equal(res.item.text.length, MAX_CONTENT_LEN);
   fs.rmSync(h.dir, { recursive: true, force: true });
 });
+
+test('调度器：过期项补发后会从存档删掉，第二次重启不再弹', () => {
+  const h = makeHarness();
+  h.sched.add('刚错过', NOW + 1000);
+
+  const h2 = makeHarness({ start: NOW + 2 * MIN });
+  fs.copyFileSync(h.file, h2.file);
+  h2.sched.load();
+  h2.advance(1);
+  assert.equal(h2.fired.length, 1);
+
+  const h3 = makeHarness({ start: NOW + 4 * MIN });
+  fs.copyFileSync(h2.file, h3.file);
+  const loaded = h3.sched.load();
+  assert.equal(loaded.fired.length, 0);
+  assert.equal(h3.sched.list().length, 0);
+  fs.rmSync(h.dir, { recursive: true, force: true });
+  fs.rmSync(h2.dir, { recursive: true, force: true });
+  fs.rmSync(h3.dir, { recursive: true, force: true });
+});

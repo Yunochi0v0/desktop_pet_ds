@@ -517,16 +517,16 @@
               <span class="settings-card-meta"><span id="mail-state">未连接</span></span>
             </div>
 
-            <p class="settings-note">连的是你自己的邮箱。她只读你允许的最近邮件，用来提醒「谁找你、要你做什么」；不删信、不标已读，随时可以断开。</p>
+            <p class="settings-note">连的是你自己的邮箱，最多 5 个。她只读你允许的最近邮件，用来提醒「谁找你、要你做什么」；不删信、不标已读，随时可以单独断开。草稿会标出是哪个邮箱来的。</p>
 
             <div id="mail-connected" hidden>
-              <p id="mail-address" class="mail-address"></p>
-              <p id="mail-last" class="settings-note"></p>
+              <div id="mail-accounts" class="mail-accounts"></div>
               <p id="mail-sync-note" class="mail-sync-note" hidden></p>
               <div id="mail-seen" class="mail-seen" hidden></div>
               <div class="settings-row settings-row--buttons">
-                <button id="mail-sync" class="settings-btn" type="button">立即同步</button>
-                <button id="mail-disconnect" class="settings-danger" type="button">断开连接</button>
+                <button id="mail-sync" class="settings-btn" type="button">全部同步</button>
+                <button id="mail-add" class="settings-btn" type="button">添加邮箱</button>
+                <button id="mail-disconnect" class="settings-danger" type="button">全部断开</button>
               </div>
             </div>
 
@@ -586,6 +586,7 @@
               <div class="settings-row settings-row--buttons">
                 <button id="mail-test" class="settings-btn" type="button">测试连接</button>
                 <button id="mail-save" class="settings-btn" type="button">连接</button>
+                <button id="mail-cancel" class="settings-link" type="button" hidden>取消</button>
               </div>
             </div>
           </section>

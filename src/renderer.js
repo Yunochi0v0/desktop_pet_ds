@@ -254,12 +254,11 @@ const memoryProfile = document.getElementById('memory-profile');
 const memoryList = document.getElementById('memory-list');
 const memoryAuto = document.getElementById('memory-auto');
 const memoryPauseBox = document.getElementById('memory-pause');
-// 邮箱（P2-a）
+// 邮箱（P2-a；2026-11-29 起支持多账号）
 const mailState = document.getElementById('mail-state');
 const mailForm = document.getElementById('mail-form');
 const mailConnected = document.getElementById('mail-connected');
-const mailAddress = document.getElementById('mail-address');
-const mailLast = document.getElementById('mail-last');
+const mailAccountsBox = document.getElementById('mail-accounts');
 const mailProvider = document.getElementById('mail-provider');
 const mailHostRow = document.getElementById('mail-host-row');
 const mailHost = document.getElementById('mail-host');
@@ -269,7 +268,9 @@ const mailDays = document.getElementById('mail-days');
 const mailError = document.getElementById('mail-error');
 const mailTestBtn = document.getElementById('mail-test');
 const mailSaveBtn = document.getElementById('mail-save');
+const mailCancelBtn = document.getElementById('mail-cancel');
 const mailSyncBtn = document.getElementById('mail-sync');
+const mailAddBtn = document.getElementById('mail-add');
 const mailDisconnectBtn = document.getElementById('mail-disconnect');
 const mailOpenQQ = document.getElementById('mail-open-qq');
 const mailDraftsBox = document.getElementById('mail-drafts');
@@ -868,6 +869,8 @@ const EPISODE_RECALL_MIN_SCORE = 0.18;
 //   ④ 反馈不新造文本框：欢呼切桌宠本体差分（一件 Q 版 / 全部九头身），台词走现有 #bubble。
 // -----------------------------------------------------------------------------
 const TODO_STORAGE_KEY = 'pet_todos';
+// 记住待办缓存属于哪一周：换周时不能把上周的本地缓存当成「本周还没落盘的新任务」
+const TODO_WEEK_STORAGE_KEY = 'pet_todos_week';
 /** 单条任务最长 120 字：和 input 的 maxlength 保持一致，防手改 storage 塞长文 */
 const TODO_MAX_LEN = 120;
 // P0：四象限优先级，0 重要且紧急 / 1 重要不紧急 / 2 不重要但紧急 / 3 都不占
@@ -2336,8 +2339,10 @@ async function init() {
   // 截图识字用 macOS 的 Vision（mac-ocr 是 Mach-O），Windows 上没有，先不露按钮。
   if (shotBtn && api.platform !== 'darwin') shotBtn.hidden = true;
   if (mailSaveBtn) mailSaveBtn.addEventListener('click', onMailSave);
+  if (mailCancelBtn) mailCancelBtn.addEventListener('click', onMailCancel);
+  if (mailAddBtn) mailAddBtn.addEventListener('click', onMailAdd);
   if (mailSyncBtn) mailSyncBtn.addEventListener('click', onMailSync);
-  if (mailDisconnectBtn) mailDisconnectBtn.addEventListener('click', onMailDisconnect);
+  if (mailDisconnectBtn) mailDisconnectBtn.addEventListener('click', () => onMailDisconnect());
   if (mailOpenQQ && api && typeof api.openUrl === 'function') {
     mailOpenQQ.addEventListener('click', () => api.openUrl('https://mail.qq.com'));
   }
@@ -3347,23 +3352,26 @@ function readTodos() {
 function persistTodos() {
   const clean = state.todos.map(normalizeTodo).filter(Boolean);
   let saved = false;
+  state.todoVersion = (state.todoVersion || 0) + 1;
   if (hasLocalStorage()) {
     try {
       store.setItem(TODO_STORAGE_KEY, JSON.stringify(clean));
+      if (state.planWeekKey) store.setItem(TODO_WEEK_STORAGE_KEY, state.planWeekKey);
       saved = true;
     } catch (err) {
       console.warn('[PromptPet] 待办写入失败（storage 已满或被禁用）', err);
     }
   }
   // localStorage 只是缓存；真正的记录在本周 md 里（P0）
-  queuePlanSave(clean);
+  queuePlanSave(clean, state.todoVersion);
   return saved;
 }
 
 // 写文件是异步的：串成一条链，避免连点两下时后一次读到旧的 base。
 let planSaveChain = Promise.resolve();
-function queuePlanSave(clean) {
+function queuePlanSave(clean, version) {
   if (!api || typeof api.planSave !== 'function') return;
+  const saveVersion = Number(version) || 0;
   const deletes = Array.isArray(state.todoDeleted) ? state.todoDeleted.slice() : [];
   state.todoDeleted = [];
   state.todoSaving = (state.todoSaving || 0) + 1;
@@ -3377,9 +3385,12 @@ function queuePlanSave(clean) {
         return;
       }
       if (Array.isArray(res.items) && Array.isArray(res.conflicts) && res.conflicts.length) {
-        // 文件在别处被改过：以合并结果为准，并让用户看见冲突提示
-        state.todos = res.items.map(normalizeTodo).filter(Boolean);
-        renderTodos();
+        // 文件在别处被改过：以合并结果为准。但如果保存期间用户又改了一笔，
+        // 这次响应已经过期，不能拿它覆盖更新的编辑。
+        if (saveVersion === (state.todoVersion || 0)) {
+          state.todos = res.items.map(normalizeTodo).filter(Boolean);
+          renderTodos();
+        }
         console.warn('[PromptPet] 计划合并冲突：' + res.conflicts.join(', '));
       }
     })
@@ -3413,23 +3424,37 @@ function editTodoDue(anchor, todo) {
   if (!anchor || !anchor.parentElement) return;
   if (anchor.parentElement.querySelector('.todo-due-edit')) return;
   const input = document.createElement('input');
-  input.type = 'datetime-local';
+  // 原本只有日期就只给日期控件，避免「点一下编辑就凭空多出 18:00」
+  input.type = todo.dueHasTime ? 'datetime-local' : 'date';
   input.className = 'todo-due-edit';
   const base = todo.dueAt ? new Date(todo.dueAt) : (() => {
     const d = new Date();
     d.setHours(18, 0, 0, 0);
     return d;
   })();
-  input.value = toLocalInputValue(base);
+  const pad = (n) => String(n).padStart(2, '0');
+  input.value = todo.dueHasTime
+    ? toLocalInputValue(base)
+    : base.getFullYear() + '-' + pad(base.getMonth() + 1) + '-' + pad(base.getDate());
 
   let settled = false;
   const commit = () => {
     if (settled) return;
     settled = true;
     const v = input.value;
-    const ts = v ? new Date(v).getTime() : 0;
-    todo.dueAt = Number.isFinite(ts) ? ts : 0;
-    todo.dueHasTime = Boolean(v);
+    if (!v) {
+      todo.dueAt = 0;
+      todo.dueHasTime = false;
+    } else if (input.type === 'date') {
+      const [y, mo, d] = v.split('-').map(Number);
+      const end = new Date(y, mo - 1, d, 23, 59, 59, 999);
+      todo.dueAt = end.getTime();
+      todo.dueHasTime = false;
+    } else {
+      const ts = new Date(v).getTime();
+      todo.dueAt = Number.isFinite(ts) ? ts : 0;
+      todo.dueHasTime = true;
+    }
     persistTodos();
     renderTodos();
   };
@@ -3569,13 +3594,13 @@ function renderTodos() {
   if (todoDoneCount) todoDoneCount.textContent = String(done.length);
   if (todoCount) {
     todoCount.textContent = pending.length ? `${pending.length} 件` : '做完了';
-    todoCount.title = `未完成 ${pending.length} 件 / 共 ${state.todos.length} 件`;
+    todoCount.title = `未完成 ${pending.length} 件 / 共 ${inMatrix.length} 件`;
   }
   if (todoDone && todoDone.parentElement) {
     todoDone.parentElement.hidden = done.length === 0;
   }
-  // 只有一条任务都没有时才显示空态；「全做完了」应该看到已完成的战绩
-  if (todoEmpty) todoEmpty.hidden = state.todos.length > 0;
+  // 只有一条任务都没有时才显示空态；隐藏的 plan 任务不算「有内容」
+  if (todoEmpty) todoEmpty.hidden = inMatrix.length > 0;
   if (todoDate) {
     const now = new Date();
     todoDate.textContent = (now.getMonth() + 1) + '月' + now.getDate() + '日 · ' + ['周日','周一','周二','周三','周四','周五','周六'][now.getDay()];
@@ -3712,7 +3737,8 @@ function toggleTodo(id) {
     applyMoodEvent('task', { persist: true });
     updateBaseState();
 
-    const allDone = state.todos.length > 0 && state.todos.every((entry) => entry.completed);
+    const visible = state.todos.filter((entry) => entry.source !== 'plan');
+    const allDone = visible.length > 0 && visible.every((entry) => entry.completed);
     if (allDone) {
       // 最后一件：桌宠本体换成九头身欢呼差分，台词走现有对话框
       // 欢呼图按当前模型取：切到 Kimi / GLM 后不该冒出 DS 的立绘
@@ -4045,8 +4071,31 @@ function initTodoDate() {
   todoDueDate.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
+/** 文件里没有 createdAt：同一 id 的任务从本地缓存补回来，重启后每日 5 件不会被重置 */
+function mergeTodoLocalMeta(items) {
+  const before = new Map(state.todos.map((todo) => [String(todo.id), todo]));
+  return items.map(normalizeTodo).filter(Boolean).map((todo) => {
+    const old = before.get(String(todo.id));
+    if (old) {
+      if (!todo.createdAt && old.createdAt) todo.createdAt = old.createdAt;
+      if (!todo.sourceRef && old.sourceRef) todo.sourceRef = old.sourceRef;
+    }
+    return todo;
+  });
+}
+
+function readTodoWeekKey() {
+  if (!hasLocalStorage()) return '';
+  try {
+    return String(store.getItem(TODO_WEEK_STORAGE_KEY) || '');
+  } catch (err) {
+    return '';
+  }
+}
+
 function initTodo() {
   initTodoDate();
+  const cachedWeek = readTodoWeekKey();
   state.todos = readTodos();
   state.todoDeleted = [];
   bindTodoEvents();
@@ -4062,12 +4111,29 @@ function initTodo() {
   }
 
   if (api && typeof api.onPlanChanged === 'function') {
-    api.onPlanChanged((items) => {
-      if (!Array.isArray(items)) return;
+    api.onPlanChanged((payload) => {
+      const items = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.items) ? payload.items : null);
+      if (!items) return;
       // 自己正在写盘时不接广播：否则会把还没落盘的本地编辑吞掉。
       // 写完后文件监听会再发一次，届时再同步。
       if (state.todoSaving > 0) return;
-      state.todos = items.map(normalizeTodo).filter(Boolean);
+      const meta = Array.isArray(payload) ? null : payload;
+      const week = meta && meta.weekKey ? String(meta.weekKey) : '';
+      const weekChanged = Boolean(week && state.planWeekKey && week !== state.planWeekKey);
+      if (week) state.planWeekKey = week;
+      if (meta && Array.isArray(meta.carry)) {
+        state.carry = meta.carry;
+        showCarryBanner();
+      }
+      if (weekChanged && !items.length) {
+        // 换周了，文件是空的：清掉上周缓存，避免 initTodo 把旧任务又写进新周
+        state.todos = [];
+        state.todoDeleted = [];
+        renderTodos();
+        persistTodos();
+        return;
+      }
+      state.todos = mergeTodoLocalMeta(items);
       renderTodos();
     });
   }
@@ -4086,17 +4152,26 @@ function initTodo() {
   api.planLoad()
     .then((res) => {
       if (!res || !res.ok) return;
-      state.planWeekKey = res.weekKey || '';
+      const week = res.weekKey || '';
+      const weekChanged = Boolean(cachedWeek && week && cachedWeek !== week);
+      state.planWeekKey = week;
       state.carry = Array.isArray(res.carry) ? res.carry : [];
       showCarryBanner();
       if (Array.isArray(res.items) && res.items.length) {
         const planIds = readPlanTodoIds();
-        state.todos = res.items.map(normalizeTodo).filter(Boolean).map((t) => {
+        state.todos = mergeTodoLocalMeta(res.items).map((t) => {
           if (planIds.has(String(t.id))) t.source = 'plan';
           return t;
         });
         renderTodos();
         persistTodos(); // 顺手把 localStorage 对齐到文件
+        showStaleBanner();
+      } else if (weekChanged) {
+        // 新的一周，文件还是空的：不要把上周本地缓存复制进来
+        state.todos = [];
+        state.todoDeleted = [];
+        renderTodos();
+        persistTodos();
         showStaleBanner();
       } else if (state.todos.length) {
         persistTodos(); // 老用户第一次升级：本地待办写进本周文件
@@ -5527,7 +5602,7 @@ function readPlanPrefs() {
 /** 过了日期还没勾的段落记一次「没做完」，只记一次。 */
 function markPlanMisses(schedule) {
   if (!schedule) return false;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString('sv-SE');
   let changed = false;
   schedule.days.forEach((day) => {
     if (!day || !day.date || day.date >= today || day.closed) return;
@@ -5608,7 +5683,7 @@ function tryScheduleEdit(text) {
   if (!schedule) return null;
 
   if (/有什么安排|安排是什么|今天.*(安排|计划)|明天.*(安排|计划)|这周.*(安排|计划)/.test(raw) && !/排|改|挪|删/.test(raw)) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Date().toLocaleDateString('sv-SE');
     const day = schedule.days.find((d) => d.date === today) || schedule.days[0];
     if (!day) return '这周还没排。点「选着排」。';
     const list = day.blocks.map((b) => b.start + ' ' + b.task + (b.action ? '（' + b.action.slice(0, 20) + '）' : '')).join('\n');
@@ -5928,8 +6003,14 @@ function renderMailSeen() {
     const tag = document.createElement('span');
     tag.className = 'mail-seen-tag' + (m.actionable ? ' is-action' : '');
     tag.textContent = m.actionable ? '要你做' : '不用动';
-    row.title = (m.from ? m.from + ' · ' : '') + (m.subject || '');
+    row.title = (m.accountLabel ? m.accountLabel + ' · ' : '') + (m.from ? m.from + ' · ' : '') + (m.subject || '');
     row.appendChild(subj);
+    if (m.accountLabel) {
+      const src = document.createElement('span');
+      src.className = 'mail-seen-src';
+      src.textContent = m.accountLabel;
+      row.appendChild(src);
+    }
     row.appendChild(tag);
     mailSeen.appendChild(row);
   });
@@ -5949,29 +6030,102 @@ function syncMailProviderFields() {
   }
 }
 
-function renderMailStatus(status) {
-  const st = status || { connected: false };
-  const connected = Boolean(st.connected);
-  if (mailState) mailState.textContent = connected ? '已连接' : '未连接';
-  if (mailForm) mailForm.hidden = connected;
-  if (mailConnected) mailConnected.hidden = !connected;
-  if (connected) {
-    renderMailSeen();
-    if (st.provider === 'custom' && mailHost && !mailHost.value) mailHost.value = st.host || '';
-    if (mailAddress) {
-      mailAddress.textContent = st.addressMasked
-        ? st.addressMasked + (st.providerLabel ? ' · ' + st.providerLabel : '')
-        : '';
+let mailStatusCache = { connected: false, accounts: [], canAdd: true };
+
+function mailWhen(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  } catch (err) {
+    return '';
+  }
+}
+
+/** 设置页里的账号列表：一行一个邮箱，各自同步 / 断开。 */
+function renderMailAccounts(st) {
+  if (!mailAccountsBox) return;
+  const accounts = (st && st.accounts) || [];
+  mailAccountsBox.textContent = '';
+  if (!accounts.length) {
+    mailAccountsBox.hidden = true;
+    return;
+  }
+  mailAccountsBox.hidden = false;
+  accounts.forEach((acc) => {
+    const row = document.createElement('div');
+    row.className = 'mail-account' + (acc.lastError ? ' is-error' : '');
+
+    const main = document.createElement('div');
+    main.className = 'mail-account-main';
+    const address = document.createElement('b');
+    address.className = 'mail-account-address';
+    address.textContent = acc.addressMasked || '（未知地址）';
+    const meta = document.createElement('small');
+    meta.className = 'mail-account-meta';
+    const bits = [];
+    if (acc.providerLabel) bits.push(acc.providerLabel);
+    bits.push(acc.lastSyncAt ? '上次同步 ' + mailWhen(acc.lastSyncAt) : '还没同步过');
+    if (acc.lastSyncAt) bits.push('读到 ' + (acc.lastCount || 0) + ' 封');
+    meta.textContent = bits.join(' · ');
+    meta.title = '只读最近 ' + (acc.days || 7) + ' 天';
+    main.appendChild(address);
+    main.appendChild(meta);
+    if (acc.lastError) {
+      const err = document.createElement('small');
+      err.className = 'mail-account-error';
+      err.textContent = acc.lastError;
+      main.appendChild(err);
     }
-    if (mailLast) {
-      if (st.lastSyncAt) {
-        const when = new Date(st.lastSyncAt).toLocaleString('zh-CN', { hour12: false });
-        mailLast.textContent = '上次同步：' + when + ' · 读到 ' + (st.lastCount || 0) + ' 封 · 只读最近 ' + (st.days || 7) + ' 天';
-      } else {
-        mailLast.textContent = '还没同步过 · 只读最近 ' + (st.days || 7) + ' 天';
-      }
+
+    const actions = document.createElement('div');
+    actions.className = 'mail-account-actions';
+    const sync = document.createElement('button');
+    sync.type = 'button';
+    sync.className = 'settings-btn';
+    sync.textContent = '同步';
+    sync.addEventListener('click', async () => {
+      sync.disabled = true;
+      sync.textContent = '同步中…';
+      await syncMailAndDraft(false, acc.id);
+      sync.textContent = '同步';
+      sync.disabled = false;
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'settings-danger';
+    remove.textContent = '断开';
+    remove.addEventListener('click', () => onMailDisconnect(acc.id));
+    actions.appendChild(sync);
+    actions.appendChild(remove);
+
+    row.appendChild(main);
+    row.appendChild(actions);
+    mailAccountsBox.appendChild(row);
+  });
+}
+
+function renderMailStatus(status) {
+  const st = status || { connected: false, accounts: [] };
+  const accounts = Array.isArray(st.accounts) ? st.accounts : [];
+  mailStatusCache = Object.assign({ canAdd: true }, st, { accounts: accounts, connected: accounts.length > 0 || Boolean(st.connected) });
+  const connected = mailStatusCache.connected;
+
+  if (mailState) mailState.textContent = connected ? '已连接 ' + accounts.length + ' 个' : '未连接';
+  if (mailConnected) mailConnected.hidden = !connected;
+  renderMailAccounts(mailStatusCache);
+  if (mailSyncBtn) mailSyncBtn.hidden = !connected;
+  if (mailAddBtn) mailAddBtn.hidden = !connected || !mailStatusCache.canAdd;
+  if (mailDisconnectBtn) mailDisconnectBtn.hidden = !connected;
+  if (mailCancelBtn) mailCancelBtn.hidden = !connected;
+  if (mailForm) {
+    if (!connected) {
+      mailForm.hidden = false;
+      mailForm.dataset.open = '1';
+    } else if (mailForm.dataset.open !== '1') {
+      mailForm.hidden = true;
     }
   }
+  renderMailSeen();
 }
 
 async function loadMailStatus() {
@@ -5979,7 +6133,7 @@ async function loadMailStatus() {
   try {
     renderMailStatus(await api.mailStatus());
   } catch (err) {
-    renderMailStatus({ connected: false });
+    renderMailStatus({ connected: false, accounts: [] });
   }
 }
 
@@ -5991,6 +6145,29 @@ function mailConfigFromForm() {
     pass: String((mailPass && mailPass.value) || '').replace(/\s+/g, ''),
     days: Number((mailDays && mailDays.value) || 7),
   };
+}
+
+function onMailAdd() {
+  if (!mailStatusCache.canAdd) {
+    showMailError('最多连 ' + (mailStatusCache.maxAccounts || 5) + ' 个邮箱，先断开一个');
+    return;
+  }
+  showMailError('');
+  if (mailForm) {
+    mailForm.hidden = false;
+    mailForm.dataset.open = '1';
+  }
+  if (mailCancelBtn) mailCancelBtn.hidden = !mailStatusCache.connected;
+  if (mailUser) mailUser.focus();
+}
+
+function onMailCancel() {
+  showMailError('');
+  if (mailPass) mailPass.value = '';
+  if (mailForm) {
+    mailForm.dataset.open = '';
+    mailForm.hidden = mailStatusCache.connected;
+  }
 }
 
 async function onMailTest() {
@@ -6019,6 +6196,9 @@ async function onMailSave() {
     const res = await api.mailConnect(mailConfigFromForm());
     if (res && res.ok) {
       if (mailPass) mailPass.value = '';
+      if (mailUser) mailUser.value = '';
+      if (mailHost) mailHost.value = '';
+      if (mailForm) mailForm.dataset.open = '';
       renderMailStatus(res.status);
     } else {
       showMailError((res && res.message) || '连接失败');
@@ -6088,10 +6268,11 @@ function renderMailDrafts() {
     const bits = [];
     if (d.kind === 'shot') bits.push('截图');
     if (d.from) bits.push(d.from);
+    if (d.accountLabel) bits.push(d.accountLabel);
     const dueText = draftDueText(d);
     const brief = String(d.brief || '').trim();
     if (dueText) bits.push(dueText);
-    meta.textContent = brief || bits.join(' · ');
+    meta.textContent = brief ? brief + (d.accountLabel ? ' · ' + d.accountLabel : '') : bits.join(' · ');
     copy.appendChild(title);
     if (meta.textContent) copy.appendChild(meta);
 
@@ -6162,7 +6343,7 @@ function acceptMailDraft(id, byPet, quadrant) {
       ? quadrant
       : (byPet && Number.isInteger(Number(d.priority)) ? Number(d.priority) : TODO_PRIORITY_DEFAULT),
     source: d.kind === 'shot' ? 'shot' : 'mail',
-    sourceRef: String(d.from || '').slice(0, 60),
+    sourceRef: [d.from, d.accountLabel].filter(Boolean).join(' · ').slice(0, 60),
     planId: '',
   });
   writeMailDrafts(drafts.filter((x) => x.id !== id));
@@ -6251,6 +6432,30 @@ function saveMailInfo(list) {
   return added;
 }
 
+/** 草稿是哪个邮箱来的：优先用模型回填的 account，其次单账号、再按发件人匹配。 */
+function resolveMailSource(item, messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const labels = [];
+  list.forEach((m) => {
+    if (m && m.accountLabel && labels.indexOf(m.accountLabel) < 0) labels.push(m.accountLabel);
+  });
+  const want = String((item && item.account) || '').trim();
+  let label = labels.indexOf(want) >= 0 ? want : '';
+  if (!label && labels.length === 1) label = labels[0];
+  const sender = String((item && item.from) || '').trim();
+  if (!label && sender) {
+    const hit = list.find((m) => String((m && m.from) || '').indexOf(sender) >= 0);
+    if (hit) label = hit.accountLabel || '';
+  }
+  const hit = label ? list.find((m) => m && m.accountLabel === label) : null;
+  const src = hit || (list.length === 1 ? list[0] : null);
+  return {
+    accountLabel: label,
+    accountId: src && src.accountId ? String(src.accountId) : '',
+    src: src,
+  };
+}
+
 function mergeMailDrafts(raw, messages, kind) {
   const list = Array.isArray(raw) ? raw : [];
   const existing = readMailDrafts();
@@ -6285,7 +6490,8 @@ function mergeMailDrafts(raw, messages, kind) {
       }
       if (Number.isFinite(dt.getTime())) dueAt = dt.getTime();
     }
-    const src = messages && messages.length ? messages[0] : null;
+    const origin = kind === 'shot' ? null : resolveMailSource(item, messages);
+    const src = kind === 'shot' ? (messages && messages.length ? messages[0] : null) : (origin && origin.src);
     added.push({
       id: 'm' + now.toString(36) + Math.random().toString(36).slice(2, 5),
       kind: kind === 'shot' ? 'shot' : 'mail',
@@ -6295,6 +6501,8 @@ function mergeMailDrafts(raw, messages, kind) {
       dueAt: dueAt,
       from: String(item.from || (src && src.from) || '').slice(0, 60),
       why: String(item.why || '').slice(0, 80),
+      accountId: origin ? origin.accountId : '',
+      accountLabel: origin ? origin.accountLabel : '',
       createdAt: now,
     });
     if (existing.length + added.length >= 5) break;
@@ -6430,21 +6638,22 @@ async function triageMail(messages) {
   const system = [
     '你是收件箱助理。下面是一批邮件（发件人 / 标题 / 正文前 600 字 / 时间）。',
     '把每封邮件分成三类，输出一个 JSON 对象：',
-    '{"items":[{"kind":"action|event|info","title":"不超过20字","brief":"一句话说清 何时/何地/何人/何事","due":"YYYY-MM-DD HH:mm 或空","priority":0,"from":"谁","why":"一句话"}]}',
+    '{"items":[{"kind":"action|event|info","title":"不超过20字","brief":"一句话说清 何时/何地/何人/何事","due":"YYYY-MM-DD HH:mm 或空","priority":0,"from":"谁","account":"这封邮件来自哪个邮箱，照抄正文的「邮箱：」","why":"一句话"}]}',
     'action = 需要他本人做点什么（催作业、交材料、回复、缴费），会变成待办；',
     'event = 有明确时间的通知（停水停电、会议、考试、讲座、课程调整），会进「固定安排」，不算待办；',
     'info = 只是通知/推荐（老师推荐软件、订阅、系统通知、广告、验证码），不进行动清单。',
     'due 只有 event 和 action 需要；info 留空。brief 要能让用户一眼决定放不放进待办，别超过 45 字。',
     'priority 只给 action：0 重要且紧急，1 重要不紧急，2 不重要但紧急，3 都不占。',
+    'account 必须照抄对应邮件那行的「邮箱：」，不要自己编；分不清就写空字符串。',
     '最多 8 条；不确定就归 info；不要解释、不要 Markdown。',
     '当前日期是 ' + new Date().toLocaleDateString('sv-SE') + '（年份以此为准）。',
   ].join('\n');
 
   const body = messages
-    .slice(0, 12)
-    .map((m, i) => '#' + (i + 1) + ' 发件人：' + m.from + '\n标题：' + m.subject + '\n时间：' + m.date + '\n正文：' + (m.text || '（无正文）'))
+    .slice(0, 16)
+    .map((m, i) => '#' + (i + 1) + ' 邮箱：' + (m.accountLabel || '未标注') + '\n发件人：' + m.from + '\n标题：' + m.subject + '\n时间：' + m.date + '\n正文：' + (m.text || '（无正文）'))
     .join('\n\n')
-    .slice(0, 9000);
+    .slice(0, 12000);
 
   let content = '';
   try {
@@ -6489,37 +6698,43 @@ async function triageMail(messages) {
   return mergeMailDrafts(actions, messages, 'mail');
 }
 
-/** 同步 + 提炼；auto=true 时安静跑，不弹错误。 */
-async function syncMailAndDraft(auto) {
+/** 同步 + 提炼；auto=true 时安静跑，不弹错误。传 id 只同步一个邮箱，不传就全部。 */
+async function syncMailAndDraft(auto, id) {
   if (!api || typeof api.mailSync !== 'function') return { ok: false };
   try {
-    const res = await api.mailSync();
+    const res = await api.mailSync(id ? { id: id } : {});
+    if (res && res.status) renderMailStatus(res.status);
     if (!res || !res.ok) {
       if (!auto) showMailError((res && res.message) || '同步失败');
       return res || { ok: false };
     }
-    renderMailStatus(res.status);
     renderMailDrafts();
     const messages = res.messages || [];
     const added = await triageMail(messages);
-    const mailAdded = added.filter((d) => d.kind !== 'shot');
-    // 「先别记」时连邮件记录也不写；草稿仍然可用，只是不落记忆。
-    if (!state.memoryPause && mailAdded.length && api.mailDigest) {
-      api.mailDigest({ items: mailAdded.map((d) => ({ title: d.title, from: d.from })) }).catch(() => {});
-    }
     const drafts = added.filter((d) => d.kind !== 'shot');
+    // 「先别记」时连邮件记录也不写；草稿仍然可用，只是不落记忆。
+    if (!state.memoryPause && drafts.length && api.mailDigest) {
+      api.mailDigest({
+        items: drafts.map((d) => ({ title: d.title, from: [d.from, d.accountLabel].filter(Boolean).join(' · ') })),
+      }).catch(() => {});
+    }
     const seen = messages.slice(0, 6).map((m) => ({
       from: String(m.from || '').slice(0, 40),
       subject: String(m.subject || '').slice(0, 60),
+      accountLabel: String(m.accountLabel || '').slice(0, 40),
       actionable: drafts.some((d) => d.from && m.from && String(d.from) === String(m.from)),
     }));
     if (seen.length) saveMailSeen(seen);
     renderMailSeen();
     if (mailSyncNote) {
+      const failures = Array.isArray(res.failures) ? res.failures : [];
+      const failText = failures.length
+        ? '；' + failures.map((f) => (f.addressMasked || '') + '：' + (f.message || '没连上')).join('，')
+        : '';
       mailSyncNote.hidden = false;
-      mailSyncNote.textContent = messages.length
+      mailSyncNote.textContent = (messages.length
         ? '这次读到 ' + messages.length + ' 封，' + (drafts.length ? drafts.length + ' 条要你做，已放进「待办」页顶部。' : '都不需要你做。')
-        : '收件箱最近没有新邮件。';
+        : '收件箱最近没有新邮件。') + failText;
     }
     return { ok: true, count: res.count || 0, added: added.length };
   } catch (err) {
@@ -6534,7 +6749,9 @@ async function maybeAutoSyncMail() {
   try {
     const st = await api.mailStatus();
     if (!st || !st.connected) return;
-    if (st.lastSyncAt && Date.now() - st.lastSyncAt < 6 * 3600 * 1000) return;
+    const accounts = Array.isArray(st.accounts) ? st.accounts : [];
+    const due = accounts.some((a) => !a.lastSyncAt || Date.now() - a.lastSyncAt > 6 * 3600 * 1000);
+    if (!due) return;
     await syncMailAndDraft(true);
   } catch (err) {
     /* 安静失败 */
@@ -6544,20 +6761,28 @@ async function maybeAutoSyncMail() {
 async function onMailSync() {
   if (mailSyncBtn) { mailSyncBtn.disabled = true; mailSyncBtn.textContent = '同步中…'; }
   const res = await syncMailAndDraft(false);
-  if (mailSyncBtn) { mailSyncBtn.disabled = false; mailSyncBtn.textContent = '立即同步'; }
+  if (mailSyncBtn) { mailSyncBtn.disabled = false; mailSyncBtn.textContent = '全部同步'; }
   if (res && res.ok) {
     setPanel('settings');
   }
 }
 
-async function onMailDisconnect() {
+/** 断开一个账号或全部；断开后本地不再留它的授权码和「从邮件来」的草稿。 */
+async function onMailDisconnect(id) {
   if (!api || typeof api.mailDisconnect !== 'function') return;
-  if (typeof window.confirm === 'function' && !window.confirm('断开后本地不再保存授权码，邮箱本身不受影响。要断开吗？')) return;
+  const target = id ? mailStatusCache.accounts.find((a) => a.id === id) : null;
+  const msg = id
+    ? '断开 ' + ((target && target.addressMasked) || '这个邮箱') + '？本地不再保存它的授权码，邮箱本身不受影响。'
+    : '全部断开？本地不再保存这些授权码，邮箱本身不受影响。';
+  if (typeof window.confirm === 'function' && !window.confirm(msg)) return;
   try {
-    const res = await api.mailDisconnect();
+    const res = await api.mailDisconnect(id ? { id: id } : {});
     if (res && res.ok) {
-      // 断开就把「从邮件来」的草稿一起清掉：授权码都撤了，别再留着邮件内容。
-      writeMailDrafts([]);
+      if (!id) {
+        writeMailDrafts([]);
+      } else {
+        writeMailDrafts(readMailDrafts().filter((d) => d.accountId !== id));
+      }
       renderMailDrafts();
       renderMailStatus(res.status);
     }
@@ -10248,6 +10473,7 @@ function weekBuckets() {
   const values = [0, 0, 0, 0, 0, 0, 0];
   let total = 0;
   state.todos.forEach((todo) => {
+    if (todo.source === 'plan') return; // 四象限不显示 plan，图表也不该算进去
     if (!todo.completed || !todo.completedAt) return;
     const idx = Math.floor((todo.completedAt - start.getTime()) / 86400000);
     if (idx < 0 || idx > 6) return;
@@ -10274,7 +10500,7 @@ function renderTodayCharts() {
   }
   if (chartWeekNote) chartWeekNote.textContent = week.total ? week.total + ' 件' : '';
 
-  const pending = state.todos.filter((todo) => !todo.completed);
+  const pending = state.todos.filter((todo) => todo.source !== 'plan' && !todo.completed);
   const counts = [0, 0, 0, 0];
   pending.forEach((todo) => {
     const p = todo.priority == null ? TODO_PRIORITY_DEFAULT : todo.priority;

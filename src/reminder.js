@@ -485,7 +485,11 @@ class ReminderScheduler {
 
     this.items.sort((a, b) => a.dueAt - b.dueAt);
     this.scheduleAll();
-    if (expired.length) this.queueFire(expired);
+    if (expired.length) {
+      this.queueFire(expired);
+      // 补发过的过期项从存档里清掉，否则每次重启都会再弹一次
+      this.save();
+    }
 
     return { loaded: this.items.length, fired: expired };
   }

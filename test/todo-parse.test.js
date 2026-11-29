@@ -60,3 +60,19 @@ test('formatDue：今天/明天/日期', () => {
   const later = new Date(2026, 11, 2, 0, 0).getTime();
   assert.equal(formatDue(later, false, NOW), '12-02');
 });
+
+test('非法日期/时刻不吞原文，也不滚到别的日子', () => {
+  const badDate = parse('2月31日交报告', NOW);
+  assert.equal(badDate.dueAt, 0);
+  assert.match(badDate.text, /2月31日/);
+
+  const badClock = parse('明天 25:00 交报告', NOW);
+  const badDay = new Date(badClock.dueAt);
+  assert.equal(badDay.getDate(), 30);
+  assert.equal(badDay.getHours(), 23, '非法时刻只按日期处理，不滚到别的小时');
+  assert.match(badClock.text, /25:00/);
+
+  const badMark = parse('交报告 @2026-02-31 25:00', NOW);
+  assert.equal(badMark.dueAt, 0);
+  assert.match(badMark.text, /@2026-02-31/);
+});

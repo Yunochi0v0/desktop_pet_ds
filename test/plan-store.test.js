@@ -230,3 +230,44 @@ test('planRoot：PET_PLAN_DIR 优先于默认目录', () => {
     else process.env.PET_PLAN_DIR = old;
   }
 });
+
+test('parseDue：非法时分不滚到第二天', () => {
+  assert.equal(P.parseDue('2026-11-30 25:00'), null);
+  assert.equal(P.parseDue('2026-11-30 23:99'), null);
+  assert.equal(P.parseDue('2026-11-30 24:00'), null);
+  assert.ok(P.parseDue('2026-11-30 23:59'));
+});
+
+test('applyChanges：同一 id 出现多次时折叠成一行', () => {
+  const text = [
+    '# 周',
+    '- [ ] 旧的 ^dup001',
+    '- [ ] 另一条 ^dup001',
+    '',
+  ].join('\n');
+  const next = P.applyChanges(text, {
+    upserts: [{ id: 'dup001', text: '改过', done: false, dueAt: 0, dueHasTime: false, priority: 1 }],
+    deletes: [],
+  });
+  assert.equal((next.match(/改过/g) || []).length, 1);
+  assert.doesNotMatch(next, /旧的/);
+  assert.doesNotMatch(next, /另一条/);
+});
+
+test('parseTaskLine：超长文本先截断再算 id，重复解析稳定', () => {
+  const long = '很长的任务'.repeat(80);
+  const line = '- [ ] ' + long;
+  const a = P.parseTaskLine(line, 0);
+  const b = P.parseTaskLine(line, 0);
+  assert.equal(a.text.length, 200);
+  assert.equal(a.id, b.id);
+});
+
+test('merge3：内存删除、磁盘改过 → 保留磁盘那条并报冲突', () => {
+  const base = [{ id: 'a', text: '旧', done: false, dueAt: 0, dueHasTime: false, priority: 1 }];
+  const remote = [{ id: 'a', text: '别人改过', done: false, dueAt: 0, dueHasTime: false, priority: 1 }];
+  const out = P.merge3(base, [], remote);
+  assert.equal(out.items.length, 1);
+  assert.equal(out.items[0].text, '别人改过');
+  assert.deepEqual(out.conflicts, ['a']);
+});

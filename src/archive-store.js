@@ -80,7 +80,10 @@ function maybeArchive(options) {
   const prevMonthDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
   const month = monthKeyOf(prevMonthDate);
 
-  const weeks = weeklyFiles(root).filter((w) => w.month === month);
+  // 当前周可能跨月（例如 12-01 时本周从 11-30 开始），它不是「上个月的历史」，
+  // 不能跟着上个月一起归档，否则当前周文件会凭空消失。
+  const currentWeek = store.isoWeekKey(now);
+  const weeks = weeklyFiles(root).filter((w) => w.month === month && w.key !== currentWeek);
   if (!weeks.length) return { ok: false, code: 'empty' };
 
   const monthFile = path.join(root, '计划', month + '.md');

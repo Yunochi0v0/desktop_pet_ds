@@ -48,3 +48,15 @@ test('cleanupArchive：满一年的归档文件会被删', () => {
   assert.equal(res.removed, 1);
   assert.ok(!fs.existsSync(file));
 });
+
+test('maybeArchive：当前周跨月时不能把当前周归档', () => {
+  const root = tmpRoot();
+  writeWeek(root, '2026-W48', '- [ ] 上周 ^w48');
+  writeWeek(root, '2026-W49', '- [ ] 本周 ^w49');
+  const res = archive.maybeArchive({ root, now: new Date(2026, 11, 1, 10).getTime() });
+  assert.equal(res.ok, true);
+  assert.equal(res.moved, 1);
+  assert.ok(!fs.existsSync(path.join(root, '计划', '2026-W48.md')));
+  assert.ok(fs.existsSync(path.join(root, '计划', '2026-W49.md')), '当前周文件必须还在');
+  assert.ok(fs.existsSync(path.join(root, '归档', '计划', '2026-11', '2026-W48.md')));
+});

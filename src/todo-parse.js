@@ -42,7 +42,18 @@ function startOfDay(ts) {
 }
 
 function endOfDay(ts) {
-  return startOfDay(ts) + 24 * 3600 * 1000 - 1;
+  const d = new Date(ts);
+  d.setHours(23, 59, 59, 999);
+  return d.getTime();
+}
+
+/** 合法的年月日 → 当天 00:00；2 月 31 日这种返回 0 */
+function dayStartOf(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return 0;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return 0;
+  const d = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return 0;
+  return d.getTime();
 }
 
 function weekdayOf(ts) {
@@ -81,15 +92,24 @@ function parse(input, now) {
   m = text.match(DUE_MARK_RE);
   if (m) {
     const [y, mo, d] = m[1].split('-').map(Number);
-    if (m[2]) {
-      const [hh, mm] = m[2].split(':').map(Number);
-      out.dueAt = new Date(y, mo - 1, d, hh, mm, 0, 0).getTime();
-      out.dueHasTime = true;
-    } else {
-      out.dueAt = endOfDay(new Date(y, mo - 1, d).getTime());
-      out.dueHasTime = false;
+    const dayTs = dayStartOf(y, mo, d);
+    if (dayTs) {
+      if (m[2]) {
+        const [hh, mm] = m[2].split(':').map(Number);
+        if (hh >= 0 && hh < 24 && mm >= 0 && mm < 60) {
+          const dt = new Date(dayTs);
+          dt.setHours(hh, mm, 0, 0);
+          out.dueAt = dt.getTime();
+          out.dueHasTime = true;
+          text = text.slice(0, m.index).trim();
+        }
+      } else {
+        out.dueAt = endOfDay(dayTs);
+        out.dueHasTime = false;
+        text = text.slice(0, m.index).trim();
+      }
     }
-    text = text.slice(0, m.index).trim();
+    // 非法日期/时间不吞掉原文，留给用户自己改
   }
 
   // 2) 日期：今天/明天/后天、周几、几月几号、2026-11-30
@@ -117,19 +137,22 @@ function parse(input, now) {
       }
     } else {
       const md = text.match(MONTH_DAY_RE);
+      const iso = md ? null : text.match(ISO_RE);
       if (md) {
         const mo = Number(md[1]);
         const d = Number(md[2]);
         const year = new Date(base).getFullYear();
-        let ts = new Date(year, mo - 1, d).getTime();
-        if (ts < startOfDay(base)) ts = new Date(year + 1, mo - 1, d).getTime();
-        dayTs = startOfDay(ts);
-        explicitDay = true;
-        text = (text.slice(0, md.index) + ' ' + text.slice(md.index + md[0].length)).trim();
-      } else {
-        const iso = text.match(ISO_RE);
-        if (iso) {
-          dayTs = startOfDay(new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).getTime());
+        let ts = dayStartOf(year, mo, d);
+        if (ts && ts < startOfDay(base)) ts = dayStartOf(year + 1, mo, d);
+        if (ts) {
+          dayTs = ts;
+          explicitDay = true;
+          text = (text.slice(0, md.index) + ' ' + text.slice(md.index + md[0].length)).trim();
+        }
+      } else if (iso) {
+        const ts = dayStartOf(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+        if (ts) {
+          dayTs = ts;
           explicitDay = true;
           text = (text.slice(0, iso.index) + ' ' + text.slice(iso.index + iso[0].length)).trim();
         }
@@ -143,7 +166,7 @@ function parse(input, now) {
     const meridiem = clock[1] || '';
     const hour = applyMeridiem(cnNumber(clock[2]), meridiem);
     const minute = clock[3] === '半' ? 30 : clock[3] ? cnNumber(clock[3]) : 0;
-    if (Number.isFinite(hour) && Number.isFinite(minute) && hour <= 24 && minute <= 59) {
+    if (Number.isFinite(hour) && Number.isFinite(minute) && hour >= 0 && hour < 24 && minute >= 0 && minute < 60) {
       if (explicitDay) {
         const dt = new Date(dayTs);
         dt.setHours(hour, minute, 0, 0);

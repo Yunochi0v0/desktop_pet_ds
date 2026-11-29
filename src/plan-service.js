@@ -136,6 +136,26 @@ class PlanService {
     return items;
   }
 
+  /** 清掉「已经取消勾选 / 已经删除」的完成时间，避免同 id 复用时拿到旧时间 */
+  pruneDone(items, extraIds) {
+    const map = this.readDone();
+    const keep = new Set();
+    (Array.isArray(items) ? items : []).forEach((it) => {
+      if (it && it.done && it.id != null) keep.add(String(it.id));
+    });
+    let dirty = false;
+    Object.keys(map).forEach((id) => {
+      if (keep.has(id)) return;
+      // 只清理当前这份列表里明确未完成的，以及本次删掉的；别的周的历史保留
+      const listed = (Array.isArray(items) ? items : []).some((it) => it && String(it.id) === id);
+      const removed = (Array.isArray(extraIds) ? extraIds : []).some((x) => String(x) === id);
+      if (!listed && !removed) return;
+      delete map[id];
+      dirty = true;
+    });
+    if (dirty) this.writeDone(map);
+  }
+
   /** 本周文件；不存在就建模板 */
   load() {
     const week = store.openWeek(null, this.now(), this.root || undefined);
@@ -143,6 +163,7 @@ class PlanService {
     this.file = week.file;
     this.done = null;
     this.base = this.applyDone(week.items);
+    this.pruneDone(this.base, []);
     this.planIds = this.readPlanIds();
     for (const it of this.base) if (this.planIds.has(it.id)) it.source = 'plan';
     this.cleanupDeleted();
@@ -211,30 +232,27 @@ class PlanService {
       return !before || !store.sameItem(before, mine);
     });
 
-    if (gone.length) {
-      const goneSet = new Set(gone);
-      this.archiveDeleted(this.base.filter((it) => goneSet.has(it.id)));
-    }
+    const goneSet = new Set(gone);
+    const goneItems = this.base.filter((it) => goneSet.has(it.id));
     const nextText = store.applyChanges(diskText, { upserts: upserts, deletes: gone });
     const wrote = store.writePlan(this.file, nextText, diskSha);
     if (!wrote.ok) return { ok: false, code: wrote.code || 'io', file: this.file };
 
+    // 只有确实写进文件了才记删除记录；写盘失败（比如冲突）不能留下「已删」假象
+    if (gone.length) this.archiveDeleted(goneItems);
+
     this.applyDone(merged.items);
+    this.pruneDone(merged.items, gone);
     this.base = merged.items;
-    try {
-      const dir = path.dirname(this.file);
-      const keep = new Set();
-      const localById2 = new Map(local.map((it) => [it.id, it]));
-      for (const it of merged.items) {
-        const mine = localById2.get(it.id);
-        const wasPlan = (mine && mine.source === 'plan') || (this.planIds && this.planIds.has(it.id));
-        if (wasPlan && wanted.has(it.id)) keep.add(it.id);
-      }
-      this.planIds = keep;
-      const tmp = path.join(dir, PLAN_TODOS_FILE + '.tmp');
-      fs.writeFileSync(tmp, JSON.stringify([...keep]), 'utf8');
-      fs.renameSync(tmp, path.join(dir, PLAN_TODOS_FILE));
-    } catch (err) {}
+    const keep = new Set();
+    const localById2 = new Map(local.map((it) => [it.id, it]));
+    for (const it of merged.items) {
+      const mine = localById2.get(it.id);
+      const wasPlan = (mine && mine.source === 'plan') || (this.planIds && this.planIds.has(it.id));
+      if (wasPlan && wanted.has(it.id)) keep.add(it.id);
+    }
+    this.planIds = keep;
+    this.writePlanIds(keep);
     return {
       ok: true,
       file: this.file,
@@ -242,6 +260,18 @@ class PlanService {
       items: merged.items.map(toRenderer),
       conflicts: merged.conflicts,
     };
+  }
+
+  writePlanIds(ids) {
+    if (!this.file) return;
+    try {
+      const dir = path.dirname(this.file);
+      const tmp = path.join(dir, PLAN_TODOS_FILE + '.tmp');
+      fs.writeFileSync(tmp, JSON.stringify([...ids]), 'utf8');
+      fs.renameSync(tmp, path.join(dir, PLAN_TODOS_FILE));
+    } catch (err) {
+      // 小账本写不进去不影响主流程
+    }
   }
 
   readPlanIds() {
@@ -266,12 +296,17 @@ class PlanService {
     const pending = this.base.filter((it) => !it.done);
     if (!pending.length) return { ok: true, count: 0 };
     const ids = pending.map((it) => it.id).filter(Boolean);
-    this.archiveDeleted(pending);
     const text = fs.readFileSync(this.file, 'utf8');
     const nextText = store.applyChanges(text, { upserts: [], deletes: ids });
     const wrote = store.writePlan(this.file, nextText, store.sha1(text));
     if (!wrote.ok) return { ok: false, code: wrote.code || 'io', count: 0 };
+    // 写成功了才记删除归档，避免冲突时留下「已删」的假记录
+    this.archiveDeleted(pending);
     this.base = this.base.filter((it) => it.done);
+    const goneSet = new Set(ids.map(String));
+    this.planIds = new Set([...(this.planIds || [])].filter((id) => !goneSet.has(String(id))));
+    this.writePlanIds(this.planIds);
+    this.pruneDone(this.base, ids);
     return { ok: true, count: ids.length };
   }
 
@@ -319,7 +354,12 @@ class PlanService {
 
   current() {
     if (!this.file) this.load();
-    return { file: this.file, weekKey: this.key, dir: store.planRoot() };
+    return {
+      file: this.file,
+      weekKey: this.key,
+      dir: this.root || store.planRoot(),
+      items: this.base.map(toRenderer),
+    };
   }
 
   /** 需要建目录时用 */

@@ -846,12 +846,12 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('mail:connect', cfg || {});
   },
 
-  mailDisconnect() {
-    return ipcRenderer.invoke('mail:disconnect');
+  mailDisconnect(payload) {
+    return ipcRenderer.invoke('mail:disconnect', payload || {});
   },
 
-  mailSync() {
-    return ipcRenderer.invoke('mail:sync');
+  mailSync(payload) {
+    return ipcRenderer.invoke('mail:sync', payload || {});
   },
 
   shotRead() {

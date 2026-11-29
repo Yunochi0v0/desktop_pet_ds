@@ -72,6 +72,7 @@ const { PlanService } = require('./plan-service');
 const expressParams = require('./express-params');
 const todoReminders = require('./todo-reminders');
 const mailService = require('./mail-service');
+const mailAccounts = require('./mail-accounts');
 const shotText = require('./shot-text');
 const weeklyStore = require('./weekly-store');
 const archiveStore = require('./archive-store');
@@ -2445,7 +2446,7 @@ function ensurePlanWatcher(dir) {
           const res = getPlanService().load();
           if (res && res.ok) {
             syncTodoReminders(res.items);
-            broadcastPlan(res.items);
+            broadcastPlan(res.items, { weekKey: res.weekKey, carry: res.carry });
           }
         } catch (err) {
           /* 文件正在被写时读失败，下一次事件再来 */
@@ -2457,12 +2458,17 @@ function ensurePlanWatcher(dir) {
   }
 }
 
-/** 计划变了：把最新列表推给桌宠和「我的计划」窗口，两边不用手动刷新 */
-function broadcastPlan(items) {
+/**
+ * 计划变了：把最新列表推给桌宠和「我的计划」窗口，两边不用手动刷新。
+ * payload 带 weekKey/carry，接收方才能判断「是不是换周了」，而不是把空列表
+ * 当成用户把待办全删了。
+ */
+function broadcastPlan(items, meta) {
+  const payload = Object.assign({ items: Array.isArray(items) ? items : [] }, meta || {});
   for (const w of [mainWindow, planWindow]) {
     if (!w || w.isDestroyed() || w.webContents.isDestroyed()) continue;
     try {
-      w.webContents.send('plan:changed', items);
+      w.webContents.send('plan:changed', payload);
     } catch (err) {
       /* 窗口正在关，忽略 */
     }
@@ -2492,8 +2498,14 @@ function writeExpress(patch) {
   return next;
 }
 
-// —— 邮箱（只读，QQ 首发）—— 凭据进 secret.bin 的 mail:qq 条目，元信息进 userData/mail.json
-const MAIL_SECRET_KEY = 'mail:qq';
+// —— 邮箱（只读，可连多个账号）——
+// 每个账号的授权码进 secret.bin 的 mail:<id> 条目，元信息进 userData/mail.json（v2 的 accounts 列表）。
+// 老版单账号的元信息没有 accounts，凭据键正好是 mail:qq —— 迁移时账号 id 继续叫 qq，密文不用搬。
+const MAIL_SECRET_KEY = mailAccounts.LEGACY_SECRET_KEY;
+// 单账号一次取 12 封；多账号时每个取 8 封，合并后最多 30 封 —— 串行开连接，别撞限流。
+const MAIL_LIMIT_SINGLE = 12;
+const MAIL_LIMIT_MULTI = 8;
+const MAIL_MERGE_CAP = 30;
 
 function mailMetaFile() {
   return path.join(app.getPath('userData'), 'mail.json');
@@ -2514,46 +2526,47 @@ function writeMailMeta(meta) {
   fs.renameSync(tmp, file);
 }
 
-function readMailConfig() {
-  // 开发/测试时可以用环境变量，避免把授权码写进任何文件
-  if (!app.isPackaged && process.env.QQ_IMAP_USER && process.env.QQ_IMAP_PASS) {
-    return { user: process.env.QQ_IMAP_USER, pass: process.env.QQ_IMAP_PASS, days: readMailMeta().days || 7, provider: 'qq' };
+/** 读 meta + 凭据，顺手把老版单账号迁成 v2（内存里），有账号时落一次盘。 */
+function readMailState() {
+  const raw = readMailMeta();
+  const secrets = readSecretEntries();
+  const meta = mailAccounts.migrateMeta(raw, secrets);
+  if (!Array.isArray(raw.accounts) && meta.accounts.length) {
+    try {
+      writeMailMeta(meta);
+    } catch (err) {
+      /* 迁移写不下也能继续用，下次再试 */
+    }
   }
-  const raw = readSecretEntries()[MAIL_SECRET_KEY];
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.user || !parsed.pass) return null;
-    return {
-      user: parsed.user,
-      pass: parsed.pass,
-      days: readMailMeta().days || 7,
-      provider: parsed.provider || 'qq',
-      host: parsed.host || '',
-    };
-  } catch (err) {
-    return null;
-  }
+  return { meta: meta, accounts: mailAccounts.connectedAccounts(meta, secrets) };
 }
 
 function mailStatus() {
-  const cfg = readMailConfig();
-  const meta = readMailMeta();
-  if (!cfg) return { connected: false, addressMasked: '', days: meta.days || 7, provider: 'qq', host: '' };
-  return {
-    connected: true,
-    addressMasked: mailService.maskAddress(cfg.user),
-    days: cfg.days || 7,
-    provider: cfg.provider || 'qq',
-    host: cfg.host || '',
-    providerLabel: mailService.providerLabel(cfg.provider),
-    lastSyncAt: meta.lastSyncAt || 0,
-    lastCount: meta.lastCount || 0,
+  const state = readMailState();
+  const accounts = state.accounts.map((account) => Object.assign(mailAccounts.publicView(account), { connected: true }));
+  // 兼容还没升级的渲染层：connected/addressMasked/lastSyncAt 这些旧字段取最近同步的那个账号。
+  const latest = state.accounts.slice().sort((a, b) => (b.lastSyncAt || 0) - (a.lastSyncAt || 0))[0] || null;
+  const base = {
+    connected: accounts.length > 0,
+    accounts: accounts,
+    maxAccounts: mailAccounts.MAX_ACCOUNTS,
+    canAdd: accounts.length < mailAccounts.MAX_ACCOUNTS,
+    days: state.meta.days || 7,
   };
+  if (!latest) return Object.assign(base, { addressMasked: '', provider: 'qq', host: '' });
+  return Object.assign(base, {
+    addressMasked: mailService.maskAddress(latest.user),
+    days: latest.days,
+    provider: latest.provider,
+    host: latest.host || '',
+    providerLabel: mailService.providerLabel(latest.provider),
+    lastSyncAt: latest.lastSyncAt || 0,
+    lastCount: latest.lastCount || 0,
+  });
 }
 
 ipcMain.handle('mail:status', (event) => {
-  if (!isTrustedSender(event)) return { connected: false };
+  if (!isTrustedSender(event)) return { connected: false, accounts: [] };
   return mailStatus();
 });
 
@@ -2568,47 +2581,119 @@ ipcMain.handle('mail:connect', async (event, cfg) => {
   if (!test.ok) return test;
   const v = mailService.validateConfig(cfg);
   if (!v.ok) return { ok: false, code: v.code, message: mailService.textFor(v.code) };
+  const state = readMailState();
+  const upsert = mailAccounts.upsertAccount(state.meta, {
+    user: v.config.user,
+    provider: v.config.provider,
+    host: v.config.host,
+    days: v.config.days,
+  });
+  if (!upsert.ok) {
+    return {
+      ok: false,
+      code: upsert.code,
+      message: upsert.code === 'limit' ? '最多连 ' + mailAccounts.MAX_ACCOUNTS + ' 个邮箱，先断开一个再加' : mailService.textFor(upsert.code),
+    };
+  }
   const entries = readSecretEntries();
-  entries[MAIL_SECRET_KEY] = JSON.stringify({
+  entries[mailAccounts.secretKeyFor(upsert.account.id)] = JSON.stringify({
     user: v.config.user,
     pass: v.config.pass,
     provider: v.config.provider,
     host: v.config.host,
   });
   if (!writeSecretEntries(entries)) return { ok: false, code: 'io', message: mailService.textFor('io') };
-  writeMailMeta({ days: v.config.days, provider: v.config.provider, connectedAt: Date.now() });
-  return { ok: true, total: test.total, status: mailStatus() };
+  writeMailMeta(upsert.meta);
+  return { ok: true, total: test.total, account: mailAccounts.publicView(upsert.account), status: mailStatus() };
 });
 
-ipcMain.handle('mail:disconnect', (event) => {
+ipcMain.handle('mail:disconnect', (event, payload) => {
   if (!isTrustedSender(event)) return { ok: false };
+  const state = readMailState();
+  const wantId = payload && payload.id ? String(payload.id) : '';
+  const targets = wantId ? state.meta.accounts.filter((a) => a.id === wantId) : state.meta.accounts;
   const entries = readSecretEntries();
-  delete entries[MAIL_SECRET_KEY];
+  for (const account of targets) delete entries[mailAccounts.secretKeyFor(account.id)];
+  // 老版键只可能在「全部断开」时要清；单独断一个别误删 qq 账号的凭据。
+  if (!wantId) delete entries[MAIL_SECRET_KEY];
   writeSecretEntries(entries);
   try {
-    writeMailMeta({});
+    const meta = wantId ? mailAccounts.removeAccount(state.meta, wantId).meta : { version: 2, days: state.meta.days, accounts: [] };
+    writeMailMeta(meta);
   } catch (err) {
     /* 元信息删不掉不影响断开 */
   }
   return { ok: true, status: mailStatus() };
 });
 
-ipcMain.handle('mail:sync', async (event) => {
-  if (!isTrustedSender(event)) return { ok: false, code: 'io', message: '不允许' };
-  const cfg = readMailConfig();
-  if (!cfg) return { ok: false, code: 'auth', message: '还没有连接邮箱' };
-  const res = await mailService.fetchRecent(cfg, { limit: 12 });
-  if (!res.ok) return res;
-  const meta = readMailMeta();
-  meta.lastSyncAt = Date.now();
-  meta.lastCount = res.messages.length;
-  meta.days = cfg.days;
+/** 同步一个账号；失败也返回一条带账号信息的结果，方便逐个账号记 lastError。 */
+async function syncMailAccount(account, limit) {
   try {
-    writeMailMeta(meta);
+    const res = await mailService.fetchRecent(account, { limit: limit });
+    return { account: account, res: res };
+  } catch (err) {
+    return { account: account, res: { ok: false, code: 'network', message: mailService.textFor('network') } };
+  }
+}
+
+ipcMain.handle('mail:sync', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'io', message: '不允许' };
+  const wantId = payload && payload.id ? String(payload.id) : '';
+  const state = readMailState();
+  const accounts = wantId ? state.accounts.filter((a) => a.id === wantId) : state.accounts;
+  if (!accounts.length) {
+    return { ok: false, code: 'auth', message: wantId ? '这个邮箱已经不在列表里了' : '还没有连接邮箱' };
+  }
+  const limit = accounts.length > 1 ? MAIL_LIMIT_MULTI : MAIL_LIMIT_SINGLE;
+  const results = [];
+  for (const account of accounts) {
+    results.push(await syncMailAccount(account, limit));
+  }
+  const messages = mailAccounts.mergeFetched(
+    results.map((r) => ({ account: r.account, ok: r.res.ok, messages: r.res.messages })),
+    MAIL_MERGE_CAP
+  );
+  const now = Date.now();
+  const failures = [];
+  for (const r of results) {
+    const target = state.meta.accounts.find((a) => a.id === r.account.id);
+    if (!target) continue;
+    if (r.res.ok) {
+      target.lastSyncAt = now;
+      target.lastCount = r.res.messages.length;
+      target.lastError = '';
+    } else {
+      target.lastError = r.res.message || mailService.textFor(r.res.code || 'network');
+      failures.push({
+        id: target.id,
+        addressMasked: mailService.maskAddress(target.user),
+        code: r.res.code || '',
+        message: target.lastError,
+      });
+    }
+  }
+  try {
+    writeMailMeta(state.meta);
   } catch (err) {
     /* 元信息写不下不影响这次同步 */
   }
-  return { ok: true, count: res.messages.length, messages: res.messages, status: mailStatus() };
+  if (!results.some((r) => r.res.ok)) {
+    const first = results[0].res;
+    return {
+      ok: false,
+      code: first.code || 'network',
+      message: first.message || mailService.textFor('network'),
+      failures: failures,
+      status: mailStatus(),
+    };
+  }
+  return {
+    ok: true,
+    count: messages.length,
+    messages: messages,
+    failures: failures,
+    status: mailStatus(),
+  };
 });
 
 ipcMain.handle('mail:digest', (event, payload) => {
@@ -2765,12 +2850,30 @@ function syncTodoReminders(items) {
   writeTodoReminderMap(changes.next);
 }
 
+// 超过 7 天的待办第一次 sync 会被 ReminderScheduler 以 too-far 拒绝。
+// 每 6 小时拿当前列表重排一次，进入 7 天窗口后就能自动挂上；也顺便重试
+// 「提醒条数已满」的情况。
+let todoReminderTick = null;
+function ensureTodoReminderTick() {
+  if (todoReminderTick) return;
+  todoReminderTick = setInterval(() => {
+    try {
+      if (!planService) return;
+      syncTodoReminders(planService.current().items);
+    } catch (err) {
+      console.warn('[PromptPet] 待办提醒重排失败：' + err.message);
+    }
+  }, 6 * 3600 * 1000);
+  if (todoReminderTick.unref) todoReminderTick.unref();
+}
+
 ipcMain.handle('plan:load', (event) => {
   if (!isTrustedSender(event)) return { ok: false, code: 'untrusted' };
   try {
     const res = getPlanService().load();
     if (res && res.ok && res.dir) ensurePlanWatcher(path.join(res.dir, '计划'));
     syncTodoReminders(res.items);
+    ensureTodoReminderTick();
     // 每周第一次打开：给上一周补一份周报（本地模板，不调模型）
     if (res.ok) {
       try {
@@ -2798,7 +2901,7 @@ ipcMain.handle('plan:clear-pending', (event) => {
     if (res && res.ok) {
       const cur = svc.current() || { items: [] };
       syncTodoReminders(cur.items);
-      broadcastPlan(cur.items);
+      broadcastPlan(cur.items, { weekKey: cur.weekKey, carry: [] });
     }
     return res;
   } catch (err) {
@@ -2813,7 +2916,7 @@ ipcMain.handle('plan:save', (event, todos, deletes) => {
     const res = getPlanService().save(todos, deletes);
     if (res && res.ok) {
       syncTodoReminders(res.items);
-      broadcastPlan(res.items);
+      broadcastPlan(res.items, { weekKey: res.weekKey });
     }
     return res;
   } catch (err) {
@@ -2906,7 +3009,7 @@ function planDirFor(kind) {
   return paths.plans;
 }
 
-const PLAN_REL_RE = /^[^/\\]+(?:\/[^/\\]+)?\.md$/;
+const PLAN_REL_RE = /^[^/\\]+(?:\/[^/\\]+)*\.md$/;
 
 const WEEKLY_OBS_START = '<!-- pet:obs:start -->';
 const WEEKLY_OBS_END = '<!-- pet:obs:end -->';
@@ -3098,7 +3201,7 @@ ipcMain.handle('plan:files', (event, kind) => {
         const full = path.join(base, name);
         const st = fs.statSync(full);
         if (st.isDirectory()) {
-          if (!rel) walk(full, name);
+          walk(full, rel ? rel + '/' + name : name);
           return;
         }
         if (!/\.md$/.test(name)) return;
