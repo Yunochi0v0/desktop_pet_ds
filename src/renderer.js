@@ -11641,12 +11641,16 @@ const PLAN_HINT_RE = /^(帮我|给我|替我)?\s*(排一下|安排一下|排个�
 const PLAN_JSON_RE = /\{[\s\S]*\}/;
 
 function parsePlanJson(content) {
-  const m = PLAN_JSON_RE.exec(String(content || ''));
+  const raw = String(content || '')
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  const m = PLAN_JSON_RE.exec(raw);
   if (!m) return null;
+  const body = m[0].replace(/,\s*([}\]])/g, '$1');
   try {
-    const obj = JSON.parse(m[0]);
-    if (!obj || !Array.isArray(obj.items)) return null;
-    return obj;
+    const obj = JSON.parse(body);
+    return obj && typeof obj === 'object' ? obj : null;
   } catch (err) {
     return null;
   }
@@ -11697,6 +11701,92 @@ function planDailyCap(ctx) {
   if (avg < 45) return 2;
   if (avg < 65) return 3;
   return TODO_DAILY_LIMIT;
+}
+
+const GENERATE_HINT_RE = /(帮我|给我)\s*(规划|拆|分解|计划)(一下|下)?|(?:把|将).{2,40}(?:拆|分)(?:成|为).{0,8}(?:步骤|计划)/;
+
+/** 「从零拆一份计划」：他说目标和期限，她拆成能勾的步骤，确认后再写成待办。 */
+async function tryGeneratePlan(text) {
+  const raw = String(text || '').trim();
+  if (!GENERATE_HINT_RE.test(raw)) return null;
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return '现在连不上模型，拆不了。';
+
+  const now = Date.now();
+  const ctx = await planContext();
+  const cap = planDailyCap(ctx);
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  const madeToday = state.todos.filter((t) => Number(t.createdAt || 0) >= todayStart.getTime()).length;
+
+  const rules = [
+    '你是桌宠。他给你一个目标、一段话或一件大事，你把它拆成 3—8 个能直接勾掉的具体步骤。',
+    '要求：每步是一个动作（不超过 30 字），有先后顺序；不要写「研究一下」「了解一下」这种空话；',
+    '每天最多 ' + cap + ' 件；今天已经记了 ' + madeToday + ' 件，剩下的往后面几天排；',
+    '不要排进 ' + ctx.quietFrom + '—' + ctx.quietTo + ' 这段免打扰；',
+    ctx.profile ? '你记得的他：' + ctx.profile + '。按他的作息排。' : '',
+    ctx.corrections && ctx.corrections.length ? '他纠正过你：' + ctx.corrections.join('；') + '。' : '',
+    '只输出一个 JSON 对象，不要解释、不要 Markdown：',
+    '{"goal":"一句话复述目标","steps":[{"title":"动作","priority":0,"due":"YYYY-MM-DD HH:mm 或 null","why":"一句话理由"}]}',
+  ].filter(Boolean);
+
+  let res = null;
+  try {
+    res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          { role: 'system', content: rules.join('\n') },
+          { role: 'user', content: '今天是 ' + new Date(now).toLocaleString('zh-CN') + '。\n' + raw },
+        ],
+        stream: false,
+        max_tokens: 1200,
+        temperature: 0.3,
+      },
+    });
+  } catch (err) {
+    return '拆的时候网络断了，再试一次？';
+  }
+  if (!res || res.ok !== true) return '模型那边没回话，等会儿再拆。';
+  const parsed = parsePlanJson(res.content);
+  if (!parsed || !Array.isArray(parsed.steps) || !parsed.steps.length) return '我拆乱了，没看懂自己写的东西。再试一次？';
+
+  const steps = parsed.steps.slice(0, 8).map((it, i) => {
+    const due = it && it.due ? TodoParse.parse(String(it.due), now) : null;
+    return {
+      title: String((it && it.title) || '').trim().slice(0, 60) || '第 ' + (i + 1) + ' 步',
+      priority: Number.isInteger(Number(it && it.priority)) ? Math.max(0, Math.min(3, Number(it.priority))) : 1,
+      dueAt: due && due.dueAt ? due.dueAt : 0,
+      dueHasTime: Boolean(due && due.dueAt && due.dueHasTime),
+      why: String((it && it.why) || '').slice(0, 60),
+    };
+  });
+
+  const lines = steps.map((st, i) => {
+    const when = st.dueAt ? ' · ' + TodoParse.formatDue(st.dueAt, st.dueHasTime) : '';
+    return (i + 1) + '. ' + st.title + when + (st.why ? '（' + st.why + '）' : '');
+  });
+  const preview = (parsed.goal ? parsed.goal + '\n\n' : '') + lines.join('\n') + '\n\n要加成待办吗？';
+  if (typeof window.confirm === 'function' && !window.confirm(preview)) return '好，先不写。';
+
+  const base = Date.now();
+  steps.forEach((st, i) => {
+    state.todos.push({
+      id: (base + i).toString(36) + i,
+      text: st.title,
+      done: false,
+      completed: false,
+      priority: st.priority,
+      createdAt: base,
+      dueAt: st.dueAt,
+      dueHasTime: st.dueHasTime,
+      source: 'plan',
+      sourceRef: parsed.goal || '',
+      planId: '',
+    });
+  });
+  persistTodos();
+  renderTodos();
+  return '拆成了 ' + steps.length + ' 步，加进待办了。\n' + lines.join('\n');
 }
 
 async function tryPlanIntent(text) {
@@ -11859,6 +11949,17 @@ async function onSend() {
 
   // 表达参数：从这句话里找可改的说法，先记着，等他确认再生效（不打断这一轮回复）
   captureExpressHints(text);
+
+  // 「帮我规划一下…」：先把目标拆成步骤、加成待办；不写聊天记忆。
+  const generateReply = await tryGeneratePlan(text);
+  if (seq !== state.sendSeq) return;
+  if (generateReply) {
+    appendMessage('assistant', generateReply);
+    if (readSpeechOn()) speakText(plainForSpeech(generateReply));
+    releaseSendLock();
+    setTag(idleTag());
+    return;
+  }
 
   // 「帮我排一下今天」：先让模型按四象限排，确认后改优先级/截止；不写聊天记忆。
   const planReply = await tryPlanIntent(text);
