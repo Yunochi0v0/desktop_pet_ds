@@ -5745,12 +5745,18 @@ function renderMailDrafts() {
     yes.className = 'mail-draft-yes';
     yes.textContent = '收下';
     yes.addEventListener('click', () => acceptMailDraft(d.id));
+    const split = document.createElement('button');
+    split.type = 'button';
+    split.className = 'mail-draft-split';
+    split.textContent = '拆成步骤';
+    split.addEventListener('click', () => splitMailDraft(d.id));
     const no = document.createElement('button');
     no.type = 'button';
     no.className = 'mail-draft-no';
     no.textContent = '不要';
     no.addEventListener('click', () => dismissMailDraft(d.id));
     actions.appendChild(yes);
+    actions.appendChild(split);
     actions.appendChild(no);
 
     row.appendChild(copy);
@@ -5783,6 +5789,19 @@ function acceptMailDraft(id) {
 
 function dismissMailDraft(id) {
   writeMailDrafts(readMailDrafts().filter((x) => x.id !== id));
+}
+
+/** 邮件/截图只给了一件事时，也可以让她把它拆成几步（确认后才写）。 */
+async function splitMailDraft(id) {
+  const d = readMailDrafts().find((x) => x.id === id);
+  if (!d) return;
+  const text = '帮我规划：' + [d.title, d.why].filter(Boolean).join('；');
+  const reply = await tryGeneratePlan(text);
+  if (reply) {
+    appendMessage('assistant', reply);
+    if (readSpeechOn()) speakText(plainForSpeech(reply));
+  }
+  if (reply && reply.indexOf('拆成了') === 0) dismissMailDraft(id);
 }
 
 /** 把模型给的 {drafts:[…]} 变成本地草稿，过滤重复、限 5 条。 */

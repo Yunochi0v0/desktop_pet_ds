@@ -4974,3 +4974,13 @@ body.is-asleep *::after {
   border-color: rgba(223, 163, 92, 0.45);
   background: linear-gradient(180deg, rgba(255, 246, 232, 0.95), rgba(255, 250, 242, 0.9));
 }
+
+.mail-draft-split {
+  border: 0;
+  background: transparent;
+  color: #4d6bfe;
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
