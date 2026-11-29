@@ -2163,6 +2163,12 @@ async function init() {
   // 3.5) 恢复上次的「放大」状态。必须排在测量之前：
   //      先应用尺寸，再量，第一次打开才不会先按默认大小摆一次再跳。
   applyBubbleExpanded(readBubbleExpanded(), { persist: false });
+  // 防御：上次退出时可能残留了展开态的内联尺寸，但标记又是关的。
+  if (bubble && bubble.dataset.expanded !== 'true') {
+    bubble.style.removeProperty('--bubble-w');
+    bubble.style.removeProperty('--bubble-h');
+    bubble.style.removeProperty('--bubble-max-h');
+  }
 
   // 4) 预先测量气泡尺寸，这样第一次打开时位置就是准的、不会跳
   measureBubble();
@@ -5927,10 +5933,14 @@ function mergeMailDrafts(raw, messages, kind) {
     const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$/.exec(due);
     if (m) {
       let dt = new Date(m[1] + 'T' + (m[2] || '23:59') + ':00');
-      // 截图/邮件里常写「12月3日」不带年份，模型可能猜成过去的年份；
-      // 落到过去就往后滚年，直到在未来（最多滚两年，防脏数据）。
-      for (let i = 0; i < 2 && Number.isFinite(dt.getTime()) && dt.getTime() < Date.now() - 86400000; i += 1) {
-        dt = new Date(dt.getFullYear() + 1, dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes());
+      // 只有截图才补年份：截图里的「12月3日」通常指眼前这个日期，模型可能猜成过去。
+      if (kind !== 'shot') {
+        // 邮件自带日期：已经过去的事不再提醒（例如「明天课调到…」是上周的信）。
+        if (Number.isFinite(dt.getTime()) && dt.getTime() < Date.now() - 86400000) continue;
+      } else {
+        for (let i = 0; i < 2 && Number.isFinite(dt.getTime()) && dt.getTime() < Date.now() - 86400000; i += 1) {
+          dt = new Date(dt.getFullYear() + 1, dt.getMonth(), dt.getDate(), dt.getHours(), dt.getMinutes());
+        }
       }
       if (Number.isFinite(dt.getTime())) dueAt = dt.getTime();
     }
@@ -8930,7 +8940,12 @@ function setPanel(name) {
     bubble.classList.toggle('bubble--todo', isTodo);
     bubble.classList.toggle('bubble--weather', isWeather);
   }
-  if (isTodo) loadTodayExtras();
+  if (isTodo) {
+    loadTodayExtras();
+    // 内容异步填进来后高度会变，重新量一次再摆，否则可能停在屏幕左边
+    requestAnimationFrame(() => { if (typeof reflowBubble === 'function') reflowBubble(); });
+    setTimeout(() => { if (typeof reflowBubble === 'function') reflowBubble(); }, 260);
+  }
 
   const tabsVisible = isChat || isTodo || isWeather;
   if (bubbleTabs) bubbleTabs.hidden = !tabsVisible;
