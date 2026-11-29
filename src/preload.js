@@ -921,6 +921,11 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('plan:open', summary);
   },
 
+  /** 最近几周的完成率（排计划时要看「上次排多了没有」） */
+  weeklyTrend() {
+    return ipcRenderer.invoke('weekly:trend');
+  },
+
   /** 「关于我」在大窗里被改：桌宠这边马上用新版本，不用重启 */
   onProfileChanged(cb) {
     const fn = (_event, payload) => {

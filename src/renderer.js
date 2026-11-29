@@ -11637,7 +11637,7 @@ function tryTodoIntent(text) {
   return null;
 }
 
-const PLAN_HINT_RE = /^(帮我|给我|替我)?\s*(排一下|安排一下|排个计划|规划一下|排一排|安排下|帮我排排)(今天|明天|这周|本周|下周|这些事)?/;
+const PLAN_HINT_RE = /^(帮我|给我|替我)?\s*(排一下|安排一下|排个计划|规划一下|排一排|安排下|帮我排排|排|安排|规划)(今天|明天|这周|本周|下周|这些事)?/;
 const PLAN_JSON_RE = /\{[\s\S]*\}/;
 
 function parsePlanJson(content) {
@@ -11652,6 +11652,53 @@ function parsePlanJson(content) {
   }
 }
 
+/** 排计划要用到的「他这个人」：画像、纠正、最近完成率、免打扰时段 */
+async function planContext() {
+  const ctx = { profile: '', corrections: [], trend: [], quietFrom: '22:00', quietTo: '08:00' };
+  try {
+    ctx.profile = String(state.profile || '').slice(0, 200);
+  } catch (err) {
+    /* 画像读不到就不带 */
+  }
+  try {
+    const list = (typeof Corrections !== 'undefined' && Corrections.recent)
+      ? Corrections.recent(readCorrections(), Date.now(), 7)
+      : [];
+    ctx.corrections = list.map((c) => (c && c.text ? String(c.text).slice(0, 80) : '')).filter(Boolean).slice(0, 4);
+  } catch (err) {
+    /* 没有纠正就算了 */
+  }
+  try {
+    if (api && typeof api.weeklyTrend === 'function') {
+      const res = await api.weeklyTrend();
+      if (res && res.ok && Array.isArray(res.points)) {
+        ctx.trend = res.points.slice(-4).map((p) => ({ week: p.week, pct: p.pct, done: p.done, total: p.total }));
+      }
+    }
+  } catch (err) {
+    /* 趋势读不到就不带 */
+  }
+  try {
+    if (state.express) {
+      ctx.quietFrom = state.express.quietFrom || ctx.quietFrom;
+      ctx.quietTo = state.express.quietTo || ctx.quietTo;
+    }
+  } catch (err) {
+    /* 用默认免打扰 */
+  }
+  return ctx;
+}
+
+function planDailyCap(ctx) {
+  const pts = (ctx && ctx.trend) || [];
+  if (!pts.length) return TODO_DAILY_LIMIT;
+  const avg = pts.reduce((sum, p) => sum + Number(p.pct || 0), 0) / pts.length;
+  // 上周排 10 件只完成 4 件的人，这周不该再排 10 件。
+  if (avg < 45) return 2;
+  if (avg < 65) return 3;
+  return TODO_DAILY_LIMIT;
+}
+
 async function tryPlanIntent(text) {
   const raw = String(text || '').trim();
   if (!PLAN_HINT_RE.test(raw)) return null;
@@ -11659,13 +11706,20 @@ async function tryPlanIntent(text) {
   if (!pending.length) return '现在没有没做完的事，不用排。';
   if (!api || !api.ai || typeof api.ai.complete !== 'function') return '现在连不上模型，排不了。';
 
-  const scope = /明天/.test(raw) ? '明天' : /下周/.test(raw) ? '下周' : '今天';
+  const scopeMatch = /下周/.test(raw) ? '下周' : /这周|本周/.test(raw) ? '这周' : /明天/.test(raw) ? '明天' : '今天';
+  const scope = scopeMatch;
   const now = Date.now();
+  const ctx = await planContext();
+  const cap = planDailyCap(ctx);
   const payload = {
     today: new Date(now).toLocaleString('zh-CN'),
     scope: scope,
-    dailyLimit: TODO_DAILY_LIMIT,
-    tasks: pending.slice(0, 12).map((t) => ({
+    dailyLimit: cap,
+    quiet: ctx.quietFrom + ' — ' + ctx.quietTo,
+    aboutHim: ctx.profile || '',
+    corrections: ctx.corrections,
+    recentCompletion: ctx.trend,
+    tasks: pending.slice(0, 16).map((t) => ({
       id: String(t.id),
       text: t.text,
       due: t.dueAt ? TodoParse.formatDue(t.dueAt, t.dueHasTime) : '',
@@ -11673,13 +11727,21 @@ async function tryPlanIntent(text) {
     })),
   };
 
-  const system = [
+  const rules = [
     '你是桌宠，帮他排' + scope + '要做的事。',
-    '原则：重要且紧急的先做；已过期的往今天挪；今天最多 ' + TODO_DAILY_LIMIT + ' 件；其余排到后面几天或降级。',
+    '原则：重要且紧急的先做；已过期的往今天挪；每天最多 ' + cap + ' 件' + (scope === '这周' || scope === '下周' ? '，把事分到具体某几天' : '') + '；',
+    '不要排进 ' + ctx.quietFrom + '—' + ctx.quietTo + ' 这段免打扰；',
+    ctx.trend && ctx.trend.length
+      ? '他最近几周的完成率是 ' + ctx.trend.map((p) => p.pct + '%').join(' / ') + '：完成率低就少排、留缓冲，别把一周排满。'
+      : '他还刚开始用，第一周别排太满。',
+    ctx.profile ? '你记得的他：' + ctx.profile + '。排的时候必须遵守这里说的作息与偏好。' : '',
+    ctx.profile && /上午/.test(ctx.profile) ? '画像说难事放上午：重要且紧急的任务也排到 09:00—12:00，不要因为「今天先做」就塞到晚上。' : '',
+    ctx.profile && /晚上.*(低|差|不行)/.test(ctx.profile) ? '画像说晚上效率低：18:00 以后不排需要动脑的任务。' : '',
+    ctx.corrections && ctx.corrections.length ? '他纠正过你：' + ctx.corrections.join('；') + '。排的时候按他的说法来。' : '',
     '只输出一个 JSON 对象，不要解释、不要 Markdown：',
     '{"summary":"一句话说为什么这样排","items":[{"id":"原样","priority":0,"due":"YYYY-MM-DD HH:mm 或 null","note":"一句话理由"}]}',
-    '规则：id 必须是输入里有的 id，不要改任务文字，不要新增任务，不要漏掉今天要做的。',
-  ].join('\n');
+    '规则：id 必须是输入里有的 id；不要改任务文字；不要新增任务；' + (scope === '这周' || scope === '下周' ? '要给每条一个具体日期，同一天不超过上限；' : '今天/明天的事给具体时刻或 null。'),
+  ].filter(Boolean);
 
   let res = null;
   try {
@@ -11687,11 +11749,11 @@ async function tryPlanIntent(text) {
       modelId: state.activeModelId,
       body: {
         messages: [
-          { role: 'system', content: system },
+          { role: 'system', content: rules.join('\n') },
           { role: 'user', content: JSON.stringify(payload) },
         ],
         stream: false,
-        max_tokens: 900,
+        max_tokens: 1200,
         temperature: 0.2,
       },
     });
