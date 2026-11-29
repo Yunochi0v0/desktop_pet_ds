@@ -214,6 +214,38 @@ function listDigests(options) {
     .map((n) => ({ day: n.replace(/\.md$/, ''), name: n }));
 }
 
+
+/**
+ * 每日摘要只留最近 N 天（默认 180）：再往前的结论已经在周报/月报里，
+ * 留着只是让上下文和磁盘越来越重。只删按日期命名的摘要，别的文件不碰。
+ */
+function cleanupDigests(options) {
+  const opts = options || {};
+  const root = opts.root || store.planRoot();
+  const keepDays = Number(opts.keepDays) || 180;
+  const now = Number(opts.now) || Date.now();
+  const cutoff = new Date(now - keepDays * 86400000).toISOString().slice(0, 10);
+  const dir = path.join(baseDir(root, opts.model), '对话');
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch (err) {
+    return { ok: true, removed: 0 };
+  }
+  let removed = 0;
+  names.forEach((name) => {
+    if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(name)) return;
+    if (name.slice(0, 10) >= cutoff) return;
+    try {
+      fs.unlinkSync(path.join(dir, name));
+      removed += 1;
+    } catch (err) {
+      /* 删不掉就下次再试 */
+    }
+  });
+  return { ok: true, removed: removed };
+}
+
 function deleteDigest(day, options) {
   const opts = options || {};
   const root = opts.root || store.planRoot();
@@ -310,6 +342,7 @@ module.exports = {
   deleteDigest,
   clearDigests,
   listDigests,
+  cleanupDigests,
   extractDigest,
   digestFile,
   mailFile,

@@ -3012,6 +3012,12 @@ ipcMain.handle('memory:list', (event) => {
   if (!isTrustedSender(event)) return { ok: false, items: [] };
   const root = planStore.planRoot();
   const model = noteMemoryModel('');
+  // 打开记忆页时顺手清一次 180 天前的每日摘要；周报和月报不动。
+  try {
+    memoryStore.cleanupDigests({ root: root, model: model, keepDays: 180 });
+  } catch (err) {
+    /* 清理失败不影响浏览 */
+  }
   const items = memoryStore.listDigests({ root: root, model: model, limit: 60 }).map((item) => {
     const r = memoryStore.readDigest(item.day, { root: root, model: model });
     return { day: item.day, text: r && r.text ? r.text : '' };

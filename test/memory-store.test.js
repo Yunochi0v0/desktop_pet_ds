@@ -101,3 +101,17 @@ test('模型隔离：旧的根目录记忆第一次会被搬进当前模型', ()
   assert.equal(memory.readDigest('2026-11-28', { root, model: 'glm' }).text, '旧摘要');
   assert.ok(!fs.existsSync(path.join(root, '记忆', '关于我.md')), '旧的画像文件应已搬走');
 });
+
+test('cleanupDigests：180 天前的每日摘要删掉，新的和别的文件不动', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-mem-clean-'));
+  memory.writeDigest('2025-01-01', '很旧的一天', { root: root, model: 'ds' });
+  memory.writeDigest('2026-11-29', '最近的一天', { root: root, model: 'ds' });
+  const dir = path.join(memory.baseDir(root, 'ds'), '对话');
+  fs.writeFileSync(path.join(dir, 'notes.md'), '手写的，不该删');
+  const res = memory.cleanupDigests({ root: root, model: 'ds', keepDays: 180, now: Date.UTC(2026, 10, 29) });
+  assert.equal(res.removed, 1);
+  assert.equal(fs.existsSync(memory.digestFile(root, '2025-01-01', 'ds')), false);
+  assert.equal(fs.existsSync(memory.digestFile(root, '2026-11-29', 'ds')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'notes.md')), true);
+  fs.rmSync(root, { recursive: true, force: true });
+});

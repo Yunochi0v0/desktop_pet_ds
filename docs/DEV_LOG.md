@@ -5311,3 +5311,10 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - **截图回落**：没有本机 OCR 时，`shot:read` 把 PNG 以 base64 交回渲染层，
   由当前模型读图；读出的文字仍过一遍密码/验证码拦截，再进草稿。
 - 测试：`test/privacy.test.js` 3 项、`test/corrections.test.js` 3 项；`npm test` **486/0**。
+
+## 2026-11-29 · 每日对话摘要保留 180 天
+
+- `memory-store.cleanupDigests({root, model, keepDays})`：只删 `对话/YYYY-MM-DD.md` 里 180 天前的，
+  手写文件和当天的都保留；`memory:list` 打开时顺手跑一次。
+- 再往前的结论已经在周报和月报里，每日摘要留着只会让记忆越来越重。
+- 测试：`test/memory-store.test.js` 加 1 项（旧删、新留、别的文件不动）；`npm test` **487/0**。
