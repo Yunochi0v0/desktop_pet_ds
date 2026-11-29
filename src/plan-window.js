@@ -618,6 +618,31 @@ async function loadFiles(kind) {
       el.fileList.appendChild(li);
       return;
     }
+    if (kind === 'plans') {
+      const clear = document.createElement('li');
+      clear.className = 'clear-all';
+      clear.textContent = '清空本周未完成（先归档）…';
+      clear.addEventListener('click', async () => {
+        const n = Array.isArray(state.items)
+          ? state.items.filter((it) => !it.completed).length
+          : 0;
+        if (!n) {
+          setStatus('本周没有未完成的', 1600);
+          return;
+        }
+        if (!window.confirm('把本周没做完的 ' + n + ' 条都清掉？会先存进归档，30 天内还能翻。')) return;
+        const res = await api.clearPending();
+        if (res && res.ok) {
+          await load();
+          loadFiles('plans');
+          setStatus('清空了 ' + (res.count || 0) + ' 条', 2000);
+        } else {
+          setStatus('没清掉，稍后再试', 2200);
+        }
+      });
+      el.fileList.appendChild(clear);
+    }
+
     if (kind === 'memory') {
       const clear = document.createElement('li');
       clear.className = 'clear-all';

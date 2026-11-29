@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('planAPI', {
   save: (todos, deletes) => ipcRenderer.invoke('plan:save', todos, deletes),
   reveal: () => ipcRenderer.invoke('plan:reveal'),
   files: (kind) => ipcRenderer.invoke('plan:files', kind),
+  clearPending: () => ipcRenderer.invoke('plan:clear-pending'),
   read: (kind, name) => ipcRenderer.invoke('plan:read', kind, name),
   summary: () => ipcRenderer.invoke('plan:summary'),
   trend: () => ipcRenderer.invoke('weekly:trend'),

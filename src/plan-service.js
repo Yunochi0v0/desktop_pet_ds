@@ -230,6 +230,24 @@ class PlanService {
     return path.join(root, '归档', '计划', '删除记录', day + '.md');
   }
 
+  /**
+   * 一键清空本周未完成：先把每一条写进删除归档（30 天内可翻），再从文件里删掉。
+   * 已完成的条目不碰。
+   */
+  clearPending() {
+    this.ensure();
+    const pending = this.base.filter((it) => !it.done);
+    if (!pending.length) return { ok: true, count: 0 };
+    const ids = pending.map((it) => it.id).filter(Boolean);
+    this.archiveDeleted(pending);
+    const text = fs.readFileSync(this.file, 'utf8');
+    const nextText = store.applyChanges(text, { upserts: [], deletes: ids });
+    const wrote = store.writePlan(this.file, nextText, store.sha1(text));
+    if (!wrote.ok) return { ok: false, code: wrote.code || 'io', count: 0 };
+    this.base = this.base.filter((it) => it.done);
+    return { ok: true, count: ids.length };
+  }
+
   archiveDeleted(items) {
     if (!Array.isArray(items) || !items.length) return;
     const now = this.now();

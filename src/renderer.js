@@ -647,6 +647,9 @@ const FAVOR_STORAGE_KEY = 'favor';
 /** 发给模型的上下文：最近 5 轮 = 最多 10 条（需求指定，防 Token 爆炸） */
 const HISTORY_INJECT_LIMIT = 10;
 /** 本地最多留 20 轮：够翻回去看，也不会让 localStorage 无限膨胀 */
+const CORRECTIONS_KEY = 'pet_corrections';
+const PRIVACY_OK_KEY = 'pet_privacy_ok';
+
 const HISTORY_STORE_LIMIT = 40;
 /** 好感度是「后台数值」：只在 state/localStorage 里流转，界面上永远不显示 */
 // 数值范围与档位在 affection.js（纯函数，带单测）。
@@ -5469,6 +5472,7 @@ async function distillMemory() {
       '3. 寒暄、一次性的情绪、没有信息量的对话不要记；',
       '4. profile 是长期稳定的认识，不要写这一段里的临时情绪；',
       '5. digest 要把「今天已有的摘要」和这段对话合起来写成 100—200 字的当天摘要：只留结论、约定、情绪线索，不引用原话，不写寒暄；没有新内容就原样保留已有摘要。',
+      '6. 别人的隐私（别人的病、收入、家庭矛盾、住址、感情）不要记，除非他明确说要你记；',
     ].join('\n');
 
     const res = await api.ai.complete({
@@ -5478,7 +5482,7 @@ async function distillMemory() {
           { role: 'system', content: system },
           {
             role: 'user',
-            content: (todayDigest ? '今天已有的摘要：\n' + todayDigest + '\n\n最近这段对话：\n' : '') + transcript,
+            content: (correctionsSystemBlock() ? correctionsSystemBlock() + '\n\n' : '') + (todayDigest ? '今天已有的摘要：\n' + todayDigest + '\n\n最近这段对话：\n' : '') + transcript,
           },
         ],
         stream: false,
@@ -5492,6 +5496,17 @@ async function distillMemory() {
     const content = typeof res.content === 'string' ? res.content : '';
     const parsed = parseDistillJson(content);
     if (!parsed) return false;
+
+    // 第三方隐私：摘要/画像里出现别人的称谓，先问一句再落盘。
+    const thirdParty = (typeof window !== 'undefined' && window.Privacy)
+      ? window.Privacy.thirdPartyNames([parsed.digest || '', parsed.profile || ''].concat(
+          (Array.isArray(parsed.episodes) ? parsed.episodes : []).map(function (e) { return e && e.text ? e.text : ''; })
+        ).join(' '))
+      : [];
+    if (thirdParty.length && !privacyAllowedToday(thirdParty)) {
+      state.episodePending = 0;
+      return false;
+    }
 
     const episodes = Array.isArray(parsed.episodes)
       ? parsed.episodes.slice(0, EPISODE_PER_DISTILL)
@@ -5832,6 +5847,34 @@ async function triageShot(text) {
   return added.length;
 }
 
+/** 没有本机 OCR 时的兜底：把图交给当前模型，让它把字读出来。 */
+async function visionReadText(base64) {
+  if (!api || !api.ai || typeof api.ai.complete !== 'function' || !base64) return '';
+  try {
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '把这张截图里的文字原样读出来，只输出文字，不要解释、不要 Markdown。看不清的字不要猜。' },
+              { type: 'image_url', image_url: { url: 'data:image/png;base64,' + base64 } },
+            ],
+          },
+        ],
+        stream: false,
+        max_tokens: 800,
+        temperature: 0,
+      },
+    });
+    if (!res || res.ok !== true) return '';
+    return String(res.content || '').replace(/```[\s\S]*?```/g, '').trim();
+  } catch (err) {
+    return '';
+  }
+}
+
 async function onReadShot() {
   if (!api || typeof api.shotRead !== 'function') return;
   if (shotBtn) { shotBtn.disabled = true; shotBtn.textContent = '识别中…'; }
@@ -5839,6 +5882,22 @@ async function onReadShot() {
   try {
     const res = await api.shotRead();
     if (!res || !res.ok) {
+      if (res && res.code === 'no-ocr' && res.image) {
+        setShotNote('没有本机 OCR，改用模型读图…');
+        const text = await visionReadText(res.image);
+        if (!text) {
+          setShotNote('模型也没读出字，可以换一张图，或稍后再试');
+          return;
+        }
+        if (/(密码|验证码|password|captcha|otp)/i.test(text)) {
+          setShotNote('这张图里有密码或验证码，先不读');
+          return;
+        }
+        setShotNote('读到了，正在挑要做的…');
+        const n = await triageShot(text);
+        setShotNote(n ? '找到 ' + n + ' 条，收下才进待办' : '没找到需要你做的事');
+        return;
+      }
       setShotNote((res && res.message) || '这张图没读出东西');
       return;
     }
@@ -6150,7 +6209,8 @@ async function maybeWriteWeeklyObservation() {
   const system = [
     '你是桌宠的记忆整理器。根据上周周报的数字和每天的对话摘要，补 3—4 行观察。',
     '规则：用「你」称呼他；只归纳，不逐条复述摘要，不引用原话；每行一句，不超过 40 字；',
-    '不重复周报里已经写过的数字；不确定就不写；直接输出 3—4 行文本，不要标题、不要 Markdown、不要解释。',
+    '不重复周报里已经写过的数字；不确定就不写；如果这周他纠正过你，用一句承认并改，不要辩解；',
+    '直接输出 3—4 行文本，不要标题、不要 Markdown、不要解释。',
   ].join('\n');
 
   try {
@@ -6159,7 +6219,11 @@ async function maybeWriteWeeklyObservation() {
       body: {
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: '周报：\n' + report + '\n\n每天的摘要：\n' + (digestText || '（这周没留摘要）') },
+          {
+            role: 'user',
+            content: '周报：\n' + report + '\n\n每天的摘要：\n' + (digestText || '（这周没留摘要）') +
+              (correctionsSystemBlock() ? '\n\n' + correctionsSystemBlock() : ''),
+          },
         ],
         stream: false,
         max_tokens: 240,
@@ -10078,6 +10142,58 @@ async function speakEvent(kind, options) {
  *   4. system 尾注 —— 用自然语言要求「答多细」，和上面的硬参数互补
  * 单独抽成函数是为了能在测试里直接断言请求体，而不是靠肉眼看网络面板。
  */
+/**
+ * 纠正：用户说「不是这样 / 你记错了」时留一条，下一次整理记忆和周报观察都带上。
+ */
+function readCorrections() {
+  try {
+    const raw = store.getItem(CORRECTIONS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function writeCorrections(list) {
+  try {
+    store.setItem(CORRECTIONS_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+  } catch (err) {
+    /* 存不下就算了，不挡聊天 */
+  }
+}
+
+function correctionsSystemBlock() {
+  if (typeof window === 'undefined' || !window.Corrections) return '';
+  const list = window.Corrections.recent(readCorrections(), Date.now(), 14);
+  if (!list.length) return '';
+  const lines = list.slice(-4).map(function (t) { return '「' + t + '」'; }).join('、');
+  return '【他纠正过你】' + lines + '。这些以他的说法为准，别再说旧的。';
+}
+
+/**
+ * 第三方隐私：摘要里出现别人的称谓时，一天问一次「要不要连别人的事一起记」。
+ * 答过就按当天的答案执行，不再反复打扰。
+ */
+function privacyAllowedToday(names) {
+  const day = todayDigestKey();
+  let memo = null;
+  try {
+    memo = JSON.parse(store.getItem(PRIVACY_OK_KEY) || 'null');
+  } catch (err) {
+    memo = null;
+  }
+  if (memo && memo.day === day) return memo.allow !== false;
+  const who = (names || []).slice(0, 3).join('、');
+  const ok = window.confirm('这段记忆里提到了「' + who + '」，要连别人的事一起记吗？');
+  try {
+    store.setItem(PRIVACY_OK_KEY, JSON.stringify({ day: day, allow: ok }));
+  } catch (err) {
+    /* 记不住就下次再问 */
+  }
+  return ok;
+}
+
 function buildPayload(text, depthKey, opts) {
   const isEvent = Boolean(opts && opts.event);
   const cfg = DEPTHS[normalizeDepth(depthKey)] || DEPTHS[DEFAULT_DEPTH];
@@ -10099,6 +10215,7 @@ function buildPayload(text, depthKey, opts) {
     tensionSystemBlock(),
     moodSystemBlock(currentMood()),
     memorySystemBlock(text),
+    correctionsSystemBlock(),
     typeof ExpressParams === 'object' ? ExpressParams.systemBlock(state.express) : '',
     sceneSystemBlock(),
     isEvent ? eventSystemBlock(opts.event) : '',
@@ -11508,6 +11625,10 @@ async function onSend() {
   wakeUp();
 
   appendMessage('user', text);
+  // 纠正也要留一笔：下一次整理记忆和周报观察都带上，别继续按老说法记。
+  if (typeof window !== 'undefined' && window.Corrections && window.Corrections.isCorrection(text)) {
+    writeCorrections(window.Corrections.add(readCorrections(), text, Date.now()));
+  }
   // 每日小结：只数「用户说了几句」，她回几句不参与统计
   bumpDaily('chats');
   bubbleInput.value = '';

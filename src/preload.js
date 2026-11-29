@@ -65,6 +65,8 @@ const SCOPED_KEYS = new Set([
   'pet_daily_prev',
   'pet_summary_invited',
   'pet_game_streak',
+  'pet_corrections',
+  'pet_privacy_ok',
 ]);
 
 function scopedKey(key) {

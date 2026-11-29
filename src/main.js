@@ -2682,7 +2682,14 @@ ipcMain.handle('shot:read', async (event) => {
   }
   const bin = findMacOcr();
   if (!bin) {
-    return { ok: false, code: 'no-ocr', message: '找不到本机 OCR 组件，重新安装一次应用试试' };
+    // 没有本机 OCR 时把图交回渲染层，由当前模型看一眼；模型不支持图片会自然失败。
+    return {
+      ok: false,
+      code: 'no-ocr',
+      message: '这台机器没有本机 OCR，试试让模型读图',
+      image: image.toPNG().toString('base64'),
+      mime: 'image/png',
+    };
   }
   const tmp = path.join(os.tmpdir(), 'pet-shot-' + Date.now() + '.png');
   try {
@@ -2776,6 +2783,24 @@ ipcMain.handle('plan:load', (event) => {
   } catch (err) {
     console.warn('[PromptPet] 计划读取失败：' + err.message);
     return { ok: false, code: 'io', items: [] };
+  }
+});
+
+
+ipcMain.handle('plan:clear-pending', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'untrusted' };
+  try {
+    const svc = getPlanService();
+    const res = svc.clearPending();
+    if (res && res.ok) {
+      const cur = svc.current() || { items: [] };
+      syncTodoReminders(cur.items);
+      broadcastPlan(cur.items);
+    }
+    return res;
+  } catch (err) {
+    console.warn('[PromptPet] 清空计划失败：' + err.message);
+    return { ok: false, code: 'io' };
   }
 });
 
