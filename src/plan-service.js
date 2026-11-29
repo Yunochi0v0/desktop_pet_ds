@@ -1,0 +1,123 @@
+// =============================================================================
+// Prompt Pet · 计划服务（主进程侧）
+//
+// 把 plan-store 的纯逻辑接到「本周文件 + 渲染层待办数组」之间：
+//   · load()  取本周文件；文件空就返回空数组（由渲染层决定要不要迁移老数据）
+//   · save()  三方合并后只改任务行，写盘前比对 sha
+//
+// 渲染层的老结构是 { id, text, completed }，文件里是 { id, text, done }；
+// 转换只在这一层做，两边互不污染。
+// =============================================================================
+
+'use strict';
+
+const store = require('./plan-store');
+
+function toStore(todo) {
+  const t = store.normalizeTodo({
+    id: todo && todo.id != null ? String(todo.id) : '',
+    text: todo && todo.text,
+    done: todo && todo.done != null ? todo.done : todo && todo.completed,
+    createdAt: todo && todo.createdAt,
+    completedAt: todo && todo.completedAt,
+    dueAt: todo && todo.dueAt,
+    dueHasTime: todo && todo.dueHasTime,
+    priority: todo && todo.priority,
+    source: todo && todo.source,
+    sourceRef: todo && todo.sourceRef,
+    planId: todo && todo.planId,
+  });
+  return t;
+}
+
+/** 文件里的条目 → 渲染层结构（兼容 completed 字段） */
+function toRenderer(item) {
+  return {
+    id: item.id,
+    text: item.text,
+    completed: Boolean(item.done),
+    createdAt: item.createdAt || 0,
+    completedAt: item.completedAt || 0,
+    dueAt: item.dueAt || 0,
+    dueHasTime: Boolean(item.dueHasTime),
+    priority: item.priority == null ? store.PRIORITY_DEFAULT : item.priority,
+    source: item.source || 'manual',
+    sourceRef: item.sourceRef || '',
+    planId: item.planId || '',
+  };
+}
+
+class PlanService {
+  constructor(options) {
+    const opts = options || {};
+    this.now = typeof opts.now === 'function' ? opts.now : () => Date.now();
+    this.root = opts.root || '';
+    this.key = '';
+    this.file = '';
+    this.base = [];
+  }
+
+  /** 本周文件；不存在就建模板 */
+  load() {
+    const week = store.openWeek(null, this.now(), this.root || undefined);
+    this.key = week.key;
+    this.file = week.file;
+    this.base = week.items;
+    return {
+      ok: true,
+      weekKey: week.key,
+      file: week.file,
+      dir: week.paths.root,
+      created: week.created,
+      items: week.items.map(toRenderer),
+    };
+  }
+
+  /**
+   * @param {Array} todos 渲染层的完整待办数组
+   * @param {Array<string>} deletes 本次删除的 id
+   * @returns {{ok:boolean, code?:string, items?:Array, conflicts?:Array, file?:string, weekKey?:string}}
+   */
+  save(todos, deletes) {
+    if (!this.file) this.load();
+
+    const disk = store.readPlan(this.file);
+    const diskText = disk.missing ? store.newPlanText(this.key, this.now()) : disk.text;
+    const diskSha = disk.missing ? store.sha1('') : disk.sha;
+
+    const local = (Array.isArray(todos) ? todos : []).map(toStore).filter((t) => t.text);
+    const merged = store.merge3(this.base, local, disk.items);
+
+    const wanted = new Set(merged.items.map((it) => it.id));
+    const gone = disk.items.filter((it) => !wanted.has(it.id)).map((it) => it.id);
+    for (const id of Array.isArray(deletes) ? deletes : []) {
+      const key = String(id);
+      if (!wanted.has(key)) gone.push(key);
+    }
+
+    const nextText = store.applyChanges(diskText, { upserts: merged.items, deletes: gone });
+    const wrote = store.writePlan(this.file, nextText, diskSha);
+    if (!wrote.ok) return { ok: false, code: wrote.code || 'io', file: this.file };
+
+    this.base = merged.items;
+    return {
+      ok: true,
+      file: this.file,
+      weekKey: this.key,
+      items: merged.items.map(toRenderer),
+      conflicts: merged.conflicts,
+    };
+  }
+
+  current() {
+    if (!this.file) this.load();
+    return { file: this.file, weekKey: this.key, dir: store.planRoot() };
+  }
+
+  /** 需要建目录时用 */
+  ensure() {
+    return store.ensureDirs(this.root || undefined);
+  }
+}
+
+module.exports = { PlanService, toStore, toRenderer };

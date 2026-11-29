@@ -3384,6 +3384,27 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   font-variant-numeric: tabular-nums;
 }
 
+.todo-plan {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(238, 241, 255, 0.8);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.todo-plan:hover {
+  background: rgba(255, 255, 255, 0.13);
+  color: #fff;
+}
+
 .todo-close {
   flex: 0 0 auto;
   width: 24px;
@@ -3551,6 +3572,30 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
   background: rgba(255, 255, 255, 0.085);
   border-color: rgba(255, 255, 255, 0.08);
 }
+
+/* P0 四象限：左侧色点只提示轻重缓急，不改勾选与文案 */
+.todo-item {
+  position: relative;
+  padding-left: 17px;
+}
+
+.todo-item::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 14px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--todo-dot, #8b93a1);
+}
+
+.todo-item--p0 { --todo-dot: #f05a5a; }
+.todo-item--p1 { --todo-dot: #5b9bf5; }
+.todo-item--p2 { --todo-dot: #f0a33a; }
+.todo-item--p3 { --todo-dot: #8b93a1; }
+
+.todo-item--done::before { opacity: 0.3; }
 
 .todo-check {
   flex: 0 0 auto;

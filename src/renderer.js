@@ -306,6 +306,7 @@ const todoForm = document.getElementById('todo-form');
 const todoInput = document.getElementById('todo-input');
 const todoAdd = document.getElementById('todo-add');
 const todoClose = document.getElementById('todo-close');
+const todoPlanBtn = document.getElementById('todo-plan');
 const todoCount = document.getElementById('todo-count');
 const todoPending = document.getElementById('todo-pending');
 const todoDone = document.getElementById('todo-done');
@@ -795,6 +796,8 @@ const EPISODE_RECALL_MIN_SCORE = 0.18;
 const TODO_STORAGE_KEY = 'pet_todos';
 /** 单条任务最长 120 字：和 input 的 maxlength 保持一致，防手改 storage 塞长文 */
 const TODO_MAX_LEN = 120;
+// P0：四象限优先级，0 重要且紧急 / 1 重要不紧急 / 2 不重要但紧急 / 3 都不占
+const TODO_PRIORITY_DEFAULT = 1;
 /** 完成一件：桌宠切到欢呼差分，持续 4.2 秒 */
 const TODO_CHEER_MS = 4200;
 /** 全部完成：欢呼久一点，够看清最后一下 */
@@ -3100,12 +3103,23 @@ function normalizeTodo(entry) {
   if (!entry || typeof entry !== 'object') return null;
   const text = typeof entry.text === 'string' ? entry.text.trim() : '';
   if (!text) return null;
-  const rawId = Number(entry.id);
-  const id = Number.isFinite(rawId) && rawId > 0 ? Math.floor(rawId) : Date.now();
+  // id 在文件里可能是 sha1 短串（手写行 / 别的设备生成），一律当字符串用
+  const rawId = entry.id == null ? '' : String(entry.id).trim();
+  const id = /^[0-9a-zA-Z-]{1,16}$/.test(rawId) ? rawId : String(Date.now());
+  const dueAt = Number(entry.dueAt);
+  const priority = Number(entry.priority);
   return {
     id,
     text: text.slice(0, TODO_MAX_LEN),
-    completed: entry.completed === true,
+    completed: entry.completed === true || entry.done === true,
+    createdAt: Number.isFinite(Number(entry.createdAt)) ? Number(entry.createdAt) : 0,
+    completedAt: Number.isFinite(Number(entry.completedAt)) ? Number(entry.completedAt) : 0,
+    dueAt: Number.isFinite(dueAt) && dueAt > 0 ? dueAt : 0,
+    dueHasTime: entry.dueHasTime === true,
+    priority: priority >= 0 && priority <= 3 ? Math.floor(priority) : TODO_PRIORITY_DEFAULT,
+    source: typeof entry.source === 'string' ? entry.source : 'manual',
+    sourceRef: typeof entry.sourceRef === 'string' ? entry.sourceRef : '',
+    planId: typeof entry.planId === 'string' ? entry.planId : '',
   };
 }
 
@@ -3125,7 +3139,8 @@ function readTodos() {
     const todo = normalizeTodo(entry);
     if (!todo) return;
     // 手改 storage 可能造出重复 id，删除时会一次删两条 —— 这里直接修好
-    while (seen.has(todo.id)) todo.id += 1;
+    let n = seen.size;
+    while (seen.has(todo.id)) todo.id = String(todo.id).slice(0, 12) + '-' + n++;
     seen.add(todo.id);
     out.push(todo);
   });
@@ -3134,30 +3149,68 @@ function readTodos() {
 
 /** 写待办；返回是否真的落盘。任何增删改都必须走这里 */
 function persistTodos() {
-  if (!hasLocalStorage()) return false;
   const clean = state.todos.map(normalizeTodo).filter(Boolean);
-  try {
-    store.setItem(TODO_STORAGE_KEY, JSON.stringify(clean));
-    return true;
-  } catch (err) {
-    console.warn('[PromptPet] 待办写入失败（storage 已满或被禁用）', err);
-    return false;
+  let saved = false;
+  if (hasLocalStorage()) {
+    try {
+      store.setItem(TODO_STORAGE_KEY, JSON.stringify(clean));
+      saved = true;
+    } catch (err) {
+      console.warn('[PromptPet] 待办写入失败（storage 已满或被禁用）', err);
+    }
   }
+  // localStorage 只是缓存；真正的记录在本周 md 里（P0）
+  queuePlanSave(clean);
+  return saved;
+}
+
+// 写文件是异步的：串成一条链，避免连点两下时后一次读到旧的 base。
+let planSaveChain = Promise.resolve();
+function queuePlanSave(clean) {
+  if (!api || typeof api.planSave !== 'function') return;
+  const deletes = Array.isArray(state.todoDeleted) ? state.todoDeleted.slice() : [];
+  state.todoDeleted = [];
+  planSaveChain = planSaveChain
+    .catch(() => {})
+    .then(() => api.planSave(clean, deletes))
+    .then((res) => {
+      if (!res || !res.ok) {
+        // 写失败：把删除请求放回队列，下次一起重试
+        state.todoDeleted = deletes.concat(state.todoDeleted || []);
+        return;
+      }
+      if (Array.isArray(res.items) && Array.isArray(res.conflicts) && res.conflicts.length) {
+        // 文件在别处被改过：以合并结果为准，并让用户看见冲突提示
+        state.todos = res.items.map(normalizeTodo).filter(Boolean);
+        renderTodos();
+        console.warn('[PromptPet] 计划合并冲突：' + res.conflicts.join(', '));
+      }
+    })
+    .catch(() => {
+      state.todoDeleted = deletes.concat(state.todoDeleted || []);
+    });
 }
 
 /** 新 id：需求要求 Date.now()，同毫秒连加两条时 +1 撞开，保证唯一 */
 function makeTodoId() {
-  let id = Date.now();
-  const used = new Set(state.todos.map((todo) => todo.id));
-  while (used.has(id)) id += 1;
+  let n = Date.now();
+  let id = String(n);
+  const used = new Set(state.todos.map((todo) => String(todo.id)));
+  while (used.has(id)) id = String(++n);
   return id;
 }
 
 /** 生成一条任务 DOM。⚠️ 任务文字只用 textContent，绝不拼 innerHTML */
 function createTodoItem(todo) {
   const item = document.createElement('li');
-  item.className = 'todo-item' + (todo.completed ? ' todo-item--done' : '');
+  item.className = 'todo-item' + (todo.completed ? ' todo-item--done' : '')
+    + ' todo-item--p' + (todo.priority == null ? TODO_PRIORITY_DEFAULT : todo.priority);
   item.dataset.id = String(todo.id);
+  if (todo.dueAt) {
+    const d = new Date(todo.dueAt);
+    item.dataset.due = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+      + '-' + String(d.getDate()).padStart(2, '0');
+  }
 
   const check = document.createElement('button');
   check.type = 'button';
@@ -3201,10 +3254,22 @@ function createTodoItem(todo) {
   return item;
 }
 
+/** 四象限 → 截止时间 → 创建时间；没有截止的排在同象限最后 */
+function compareTodo(a, b) {
+  const pa = a.priority == null ? TODO_PRIORITY_DEFAULT : a.priority;
+  const pb = b.priority == null ? TODO_PRIORITY_DEFAULT : b.priority;
+  if (pa !== pb) return pa - pb;
+  const da = a.dueAt || Infinity;
+  const db = b.dueAt || Infinity;
+  if (da !== db) return da - db;
+  return (a.createdAt || 0) - (b.createdAt || 0);
+}
+
 /** 全量重渲染。数据一变就调用它，界面永远不会和 state 不一致 */
 function renderTodos() {
-  const pending = state.todos.filter((todo) => !todo.completed);
-  const done = state.todos.filter((todo) => todo.completed);
+  const pending = state.todos.filter((todo) => !todo.completed).sort(compareTodo);
+  const done = state.todos.filter((todo) => todo.completed)
+    .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
 
   if (todoPending) {
     const frag = document.createDocumentFragment();
@@ -3273,9 +3338,16 @@ function addTodo(source) {
     id: makeTodoId(),
     text: value,
     completed: false,
+    createdAt: Date.now(),
+    completedAt: 0,
+    dueAt: 0,
+    dueHasTime: false,
+    priority: TODO_PRIORITY_DEFAULT,
+    source: 'manual',
+    sourceRef: '',
+    planId: '',
   });
   persistTodos();
-  renderTodos();
   renderTodos();
   markActive();
   wakeUp(); // 睡着时加任务也要有反应，不然气泡对着抱枕说话
@@ -3292,11 +3364,12 @@ function addTodo(source) {
  * 扣分只会让用户不敢改错别字）。
  */
 function toggleTodo(id) {
-  const todo = state.todos.find((entry) => entry.id === id);
+  const todo = state.todos.find((entry) => String(entry.id) === String(id));
   if (!todo) return false;
 
   const wasCompleted = todo.completed;
   todo.completed = !todo.completed;
+  todo.completedAt = todo.completed ? Date.now() : 0;
   persistTodos();
   renderTodos();
   markActive();
@@ -3324,8 +3397,10 @@ function toggleTodo(id) {
 }
 
 function deleteTodo(id) {
-  const index = state.todos.findIndex((entry) => entry.id === id);
+  const index = state.todos.findIndex((entry) => String(entry.id) === String(id));
   if (index < 0) return false;
+  state.todoDeleted = Array.isArray(state.todoDeleted) ? state.todoDeleted : [];
+  state.todoDeleted.push(String(state.todos[index].id));
   state.todos.splice(index, 1);
   persistTodos();
   renderTodos();
@@ -3472,6 +3547,14 @@ function bindTodoEvents() {
     });
   }
 
+  if (todoPlanBtn) {
+    todoPlanBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (api && typeof api.planOpen === 'function') api.planOpen();
+    });
+  }
+
   if (todoClose) {
     todoClose.addEventListener('click', (event) => {
       event.preventDefault();
@@ -3489,8 +3572,26 @@ function bindTodoEvents() {
  */
 function initTodo() {
   state.todos = readTodos();
+  state.todoDeleted = [];
   bindTodoEvents();
   renderTodos();
+
+  // 文件是唯一事实来源：能读到就以文件为准，读不到再把本地缓存迁过去
+  if (!api || typeof api.planLoad !== 'function') return;
+  api.planLoad()
+    .then((res) => {
+      if (!res || !res.ok) return;
+      if (Array.isArray(res.items) && res.items.length) {
+        state.todos = res.items.map(normalizeTodo).filter(Boolean);
+        renderTodos();
+        persistTodos(); // 顺手把 localStorage 对齐到文件
+      } else if (state.todos.length) {
+        persistTodos(); // 老用户第一次升级：本地待办写进本周文件
+      }
+    })
+    .catch((err) => {
+      console.warn('[PromptPet] 计划文件读取失败，先用本地缓存', err);
+    });
 }
 
 // -----------------------------------------------------------------------------
@@ -8339,9 +8440,22 @@ function openDailySummary() {
   if (!Daily) return false;
   loadDailyDay();
   renderDailySummary();
+  persistDailyJournal();
   if (!state.bubbleOpen) openBubble();
   setPanel('summary');
   return true;
+}
+
+/**
+ * 小结看一眼就落一份日记（P0）。
+ * 自动块只写数字，不写聊天原文；同一天再看一次只是覆盖自己那块。
+ */
+function persistDailyJournal() {
+  if (!Daily || !dailyDay) return;
+  if (!api || typeof api.journalWrite !== 'function') return;
+  const data = Daily.buildSummary(dailyDay, Date.now());
+  if (!data || data.empty) return;
+  api.journalWrite({ date: data.date, weekday: data.weekday, rows: data.rows }).catch(() => {});
 }
 
 /** 收起小结：回到聊天视图，而不是把气泡整个关掉 */

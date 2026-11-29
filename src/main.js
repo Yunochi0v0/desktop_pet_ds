@@ -68,6 +68,8 @@ const {
   parse: parseReminder,
   formatClock,
 } = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
+const { PlanService } = require('./plan-service'); // P0：计划文件（待办唯一事实来源）
+const journalStore = require('./journal-store'); // P0：日记落盘与 14 天清理
 
 // -----------------------------------------------------------------------------
 // 打包相关：应用名与 PATH
@@ -162,6 +164,8 @@ const PET_SIZE = 192;
 const INDEX_HTML = path.join(__dirname, 'index.html');
 const PRELOAD_JS = path.join(__dirname, 'preload.js');
 const MODEL_CENTER_HTML = path.join(__dirname, 'model-center.html');
+const PLAN_HTML = path.join(__dirname, 'plan-window.html');
+const PLAN_PRELOAD = path.join(__dirname, 'plan-window-preload.js');
 const MODEL_CENTER_PRELOAD = path.join(__dirname, 'model-center-preload.js');
 
 /** @type {BrowserWindow | null} */
@@ -179,7 +183,7 @@ function isTrustedSender(event) {
   // 允许它调用白名单通道。
   // 2026-11-28：只比对窗口对象还不够 —— 窗口被拖进来的页面导航后仍是同一个
   // BrowserWindow，preload 会继续注入。导航锁必须同时存在（见 lockLocalWindow）。
-  return win === mainWindow || win === modelCenterWindow;
+  return win === mainWindow || win === modelCenterWindow || win === planWindow;
 }
 
 /**
@@ -1674,6 +1678,47 @@ function createModelCenterWindow() {
 //
 // ⚠️ tray 必须存成模块级变量：Electron 的 Tray 一旦被 GC，图标会凭空消失。
 // -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
+// P0：「我的计划」窗口
+//
+// 与桌宠共用同一份本周 md；这里只做四象限浏览/勾选/改象限，不做富文本编辑。
+// 窗口只读得到计划目录，别的路径一律拒绝（见 plan:read 的名字白名单）。
+// -----------------------------------------------------------------------------
+let planWindow = null;
+
+function openPlanWindow() {
+  if (planWindow && !planWindow.isDestroyed()) {
+    planWindow.show();
+    planWindow.focus();
+    return planWindow;
+  }
+
+  planWindow = new BrowserWindow({
+    width: 880,
+    height: 700,
+    minWidth: 720,
+    minHeight: 540,
+    title: '我的计划',
+    show: false,
+    backgroundColor: '#14121a',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: PLAN_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  lockLocalWindow(planWindow);
+  planWindow.loadFile(PLAN_HTML);
+  planWindow.once('ready-to-show', () => planWindow.show());
+  planWindow.on('closed', () => {
+    planWindow = null;
+  });
+  return planWindow;
+}
+
 function togglePetWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow();
@@ -2329,6 +2374,181 @@ function handleReminderTry(rawText) {
 
   return { matched: false, reply: '' };
 }
+
+// -----------------------------------------------------------------------------
+// P0：计划文件（本周 md）
+//
+// 渲染层仍持有一份待办数组当即时视图；落盘走这里，文件才是唯一事实来源。
+// IPC 里只传结构化的待办，不传原文，避免把聊天内容顺手写进计划。
+// -----------------------------------------------------------------------------
+let planService = null;
+function getPlanService() {
+  if (!planService) planService = new PlanService();
+  return planService;
+}
+
+// 待办到点提醒：桌宠自己的提醒器只管「记着并叫醒」，这里把有截止的待办
+// 挂上去，完成/删除/改期时按 id 撤掉。映射单独存一份，重启后不会重复挂。
+function todoReminderFile() {
+  return path.join(app.getPath('userData'), 'todo-reminders.json');
+}
+
+function readTodoReminderMap() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(todoReminderFile(), 'utf8'));
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function writeTodoReminderMap(map) {
+  try {
+    fs.writeFileSync(todoReminderFile(), JSON.stringify(map), 'utf8');
+  } catch (err) {
+    console.warn('[PromptPet] 待办提醒映射写入失败：' + err.message);
+  }
+}
+
+function syncTodoReminders(items) {
+  if (!Array.isArray(items)) return;
+  const r = initReminders();
+  const map = readTodoReminderMap();
+  const now = Date.now();
+  const keep = new Set();
+
+  for (const it of items) {
+    if (!it || it.id == null) continue;
+    const id = String(it.id);
+    const due = Number(it.dueAt) || 0;
+    if (it.completed || !due || due <= now) {
+      if (map[id]) {
+        r.cancel(map[id]);
+        delete map[id];
+      }
+      continue;
+    }
+    keep.add(id);
+    if (map[id]) continue;
+    const res = r.add('待办：' + String(it.text || '').slice(0, 60), due);
+    if (res && res.ok && res.item) map[id] = res.item.id;
+  }
+
+  for (const id of Object.keys(map)) {
+    if (!keep.has(id)) {
+      r.cancel(map[id]);
+      delete map[id];
+    }
+  }
+  writeTodoReminderMap(map);
+}
+
+ipcMain.handle('plan:load', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'untrusted' };
+  try {
+    const res = getPlanService().load();
+    syncTodoReminders(res.items);
+    return res;
+  } catch (err) {
+    console.warn('[PromptPet] 计划读取失败：' + err.message);
+    return { ok: false, code: 'io', items: [] };
+  }
+});
+
+ipcMain.handle('plan:save', (event, todos, deletes) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'untrusted' };
+  try {
+    const res = getPlanService().save(todos, deletes);
+    if (res && res.ok) syncTodoReminders(res.items);
+    return res;
+  } catch (err) {
+    console.warn('[PromptPet] 计划写入失败：' + err.message);
+    return { ok: false, code: 'io' };
+  }
+});
+
+ipcMain.handle('journal:write', (event, summary) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  const src = summary && typeof summary === 'object' ? summary : {};
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(src.date || '') ? src.date : '';
+  const weekday = typeof src.weekday === 'string' ? src.weekday.slice(0, 4) : '';
+  const rows = Array.isArray(src.rows)
+    ? src.rows
+        .filter((r) => r && typeof r.label === 'string' && r.value != null)
+        .slice(0, 20)
+        .map((r) => ({ label: r.label.slice(0, 20), value: String(r.value).slice(0, 120) }))
+    : [];
+  try {
+    const res = journalStore.writeDaily({ date: date, weekday: weekday, rows: rows });
+    // 每次写日记顺手做一次清理：文件不多，成本可以忽略
+    journalStore.cleanup();
+    return res;
+  } catch (err) {
+    console.warn('[PromptPet] 日记写入失败：' + err.message);
+    return { ok: false, code: 'io' };
+  }
+});
+
+ipcMain.handle('plan:open', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  openPlanWindow();
+  return { ok: true };
+});
+
+/** 计划目录下的 md 列表；kind 只认 plans / journal / memory */
+function planDirFor(kind) {
+  const paths = getPlanService().ensure();
+  if (kind === 'journal') return paths.journal;
+  if (kind === 'memory') return paths.memory;
+  return paths.plans;
+}
+
+const PLAN_FILE_RE = /^[^/\\]+?\.md$/;
+
+ipcMain.handle('plan:files', (event, kind) => {
+  if (!isTrustedSender(event)) return { ok: false, items: [] };
+  try {
+    const dir = planDirFor(kind);
+    const items = fs
+      .readdirSync(dir)
+      .filter((name) => PLAN_FILE_RE.test(name))
+      .map((name) => {
+        const st = fs.statSync(path.join(dir, name));
+        return { name: name, mtime: st.mtimeMs };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    return { ok: true, dir: dir, items: items };
+  } catch (err) {
+    console.warn('[PromptPet] 计划目录读取失败：' + err.message);
+    return { ok: false, items: [] };
+  }
+});
+
+ipcMain.handle('plan:read', (event, kind, name) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (typeof name !== 'string' || !PLAN_FILE_RE.test(name)) return { ok: false, code: 'name' };
+  try {
+    const dir = planDirFor(kind);
+    const file = path.join(dir, name);
+    if (path.dirname(path.resolve(file)) !== path.resolve(dir)) return { ok: false, code: 'path' };
+    if (!fs.existsSync(file)) return { ok: false, code: 'missing' };
+    return { ok: true, text: fs.readFileSync(file, 'utf8'), file: file };
+  } catch (err) {
+    return { ok: false, code: 'io' };
+  }
+});
+
+ipcMain.handle('plan:reveal', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, code: 'untrusted' };
+  try {
+    const cur = getPlanService().ensure();
+    shell.showItemInFolder(cur.plans);
+    return { ok: true, file: cur.plans, dir: cur.root };
+  } catch (err) {
+    console.warn('[PromptPet] 打开计划文件夹失败：' + err.message);
+    return { ok: false, code: 'io' };
+  }
+});
 
 ipcMain.handle('pet:reminder-try', (event, text) => {
   if (!isTrustedSender(event)) return { matched: false, reply: '' };

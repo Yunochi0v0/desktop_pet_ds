@@ -1,0 +1,13 @@
+// 「我的计划」窗口的 preload：只开计划相关的通道。
+// 这个窗口拿不到 Key、记忆和任意文件读写 —— 只能看计划目录里的 md。
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('planAPI', {
+  load: () => ipcRenderer.invoke('plan:load'),
+  save: (todos, deletes) => ipcRenderer.invoke('plan:save', todos, deletes),
+  reveal: () => ipcRenderer.invoke('plan:reveal'),
+  files: (kind) => ipcRenderer.invoke('plan:files', kind),
+  read: (kind, name) => ipcRenderer.invoke('plan:read', kind, name),
+});

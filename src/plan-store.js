@@ -24,7 +24,7 @@ const TODO_MAX_LEN = 200;
 const PRIORITY_DEFAULT = 1;
 
 /** 周文件里认的三种尾部标记 */
-const ID_RE = /\s+\^([0-9a-zA-Z-]{3,16})\s*$/;
+const ID_RE = /\s+\^([0-9a-zA-Z-]{1,16})\s*$/;
 const DUE_RE = /\s+@(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?\s*$/;
 const PRIO_RE = /\s+!([0-3])\s*$/;
 
@@ -503,8 +503,8 @@ function writePlan(file, text, expectedSha) {
 }
 
 /** 取（或建）本周文件；返回 { file, text, sha, items, created } */
-function openWeek(key, now) {
-  const paths = ensureDirs();
+function openWeek(key, now, root) {
+  const paths = ensureDirs(root);
   const k = key || isoWeekKey(now);
   const file = path.join(paths.plans, k + '.md');
   const read = readPlan(file);

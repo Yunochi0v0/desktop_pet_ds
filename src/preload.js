@@ -819,6 +819,32 @@ contextBridge.exposeInMainWorld('petAPI', {
   resolvePath(rawPath, baseDir, sourcePath) {
     return ipcRenderer.invoke('sys-resolve-path', rawPath, baseDir, sourcePath);
   },
+
+  // ---- P0：计划文件（本周 md） ----
+  /** 读本周计划；文件不存在时主进程会建模板 */
+  planLoad() {
+    return ipcRenderer.invoke('plan:load');
+  },
+
+  /** 写回待办；todos 是完整数组，deletes 是本次删掉的 id */
+  planSave(todos, deletes) {
+    return ipcRenderer.invoke('plan:save', todos, deletes);
+  },
+
+  /** 在 Finder / 资源管理器里定位计划文件夹 */
+  planReveal() {
+    return ipcRenderer.invoke('plan:reveal');
+  },
+
+  /** 打开「我的计划」窗口 */
+  planOpen() {
+    return ipcRenderer.invoke('plan:open');
+  },
+
+  /** 把当天小结写进日记文件（自动块，不碰用户写的内容） */
+  journalWrite(summary) {
+    return ipcRenderer.invoke('journal:write', summary);
+  },
 });
 
 // -----------------------------------------------------------------------------

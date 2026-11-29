@@ -4960,3 +4960,13 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `src/hall/session-store.js` 的 `readDetail()` 改为 async，zstd 解压从 `zstdDecompressSync` 换成 promisify 后的 `zlib.zstdDecompress`，不再在主进程事件循环里同步解压整份长日志。
 - `src/hall/main.js` 的 `hall:session-detail` 改为 async + await；缓存命中/文件缺失仍按原样返回。
 - 验证：`npm test` 396/0；`node --check` session-store / hall main 通过。
+
+## 2026-11-29 · P0：计划文件成为待办唯一事实来源
+
+- 新增 `src/plan-store.js`：本周 md 的解析 / 渲染 / 三方合并（`merge3`）/ sha 校验写盘，非任务行一个字节不动；ISO 周、`@截止`、`!0..!3` 四象限、`^id`。
+- 新增 `src/plan-service.js`：`load/save` 把渲染层数组与本周文件接起来，渲染层继续用 `completed`，文件里存 `done`。
+- `src/main.js`：`plan:load` / `plan:save` / `plan:reveal` / `plan:files` / `plan:read` / `plan:open`，全部走 `isTrustedSender`；`plan:save` / `plan:load` 顺手用 `syncTodoReminders()` 把有 `dueAt` 的待办挂到现有 `ReminderScheduler`，完成/删除/改期按 id 撤销。
+- 新增「我的计划」窗口：`src/plan-window.html` + `plan-window.js` + `plan-window-preload.js`，四象限 2×2、点色点换象限、归档/日记/关于我三个页签、右上角「打开文件夹」。
+- 渲染层：`normalizeTodo` 补 `dueAt/dueHasTime/priority/source/...`，id 统一成字符串；`persistTodos` 除 localStorage 外串行写本周文件；`deleteTodo` 记删除队列；待办头部加「我的计划」入口；未完成按 象限→截止→创建时间 排序，左侧色点标轻重缓急。
+- 新增 `src/journal-store.js`：小结写 `日记/YYYY-MM-DD.md` 的自动块（保留块外文字），14 天挪进 `归档/日记/`，再 30 天真删；`openDailySummary()` 时落一份。
+- 验证：`npm test` **429/0**（新增 plan-store 21、plan-service 6、journal-store 6）；`node --check` main / renderer / preload / plan-window 通过。**未跑 `npm start`**：本会话沙箱禁止 Electron 写 `~/Library/Application Support`，桌面点选与窗口验收待下一次手工。
