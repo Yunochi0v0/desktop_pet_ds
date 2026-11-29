@@ -40,7 +40,6 @@
   function linkedTodo(block, day, item) {
     if (!item) return false;
     if (block && block.todoId && String(block.todoId) === String(item.id)) return true;
-    if (item.source !== 'plan') return false;
     var due = Number(item.dueAt);
     var start = blockStart(day, block);
     if (!due || !start || Math.abs(due - start) > 5 * 60000) return false;
@@ -65,12 +64,16 @@
     }
     var values = [0, 0, 0, 0, 0, 0, 0];
     var total = 0;
-    function add(ts) {
+    var blockTotal = 0;
+    var todoTotal = 0;
+    function add(ts, kind) {
       if (!ts) return;
       var idx = keys.indexOf(dateKey(ts));
       if (idx < 0) return;
       values[idx] += 1;
       total += 1;
+      if (kind === 'block') blockTotal += 1;
+      else todoTotal += 1;
     }
 
     var doneBlocks = [];
@@ -78,18 +81,18 @@
       (day && Array.isArray(day.blocks) ? day.blocks : []).forEach(function (block) {
         if (!block || !block.done) return;
         doneBlocks.push({ day: day, block: block, ts: blockDoneAt(day, block) });
-        add(doneBlocks[doneBlocks.length - 1].ts);
+        add(doneBlocks[doneBlocks.length - 1].ts, 'block');
       });
     });
 
     (Array.isArray(items) ? items : []).forEach(function (item) {
       if (!item || !item.completed || !item.completedAt) return;
-      if (item.source === 'plan' && doneBlocks.some(function (entry) {
+      if (doneBlocks.some(function (entry) {
         return linkedTodo(entry.block, entry.day, item);
       })) {
         return; // 时间块已经算过一次
       }
-      add(Number(item.completedAt));
+      add(Number(item.completedAt), 'todo');
     });
 
     var todayKey = dateKey(base.getTime());
@@ -101,7 +104,7 @@
       sum += values[j];
       cum.push(j <= todayIdx ? sum : null);
     }
-    return { values: values, total: total, todayIdx: todayIdx, cum: cum, start: start };
+    return { values: values, total: total, blockTotal: blockTotal, todoTotal: todoTotal, todayIdx: todayIdx, cum: cum, start: start };
   }
 
   return { buckets: buckets, startOfWeek: startOfWeek, dateKey: dateKey };

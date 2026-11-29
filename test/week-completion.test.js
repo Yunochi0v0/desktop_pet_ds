@@ -58,3 +58,25 @@ test('本周之外的完成不计入', () => {
   const res = WeekCompletion.buckets(items, schedule, now);
   assert.equal(res.total, 0);
 });
+
+test('手动待办和时间块文本/时间相同时也只算一次', () => {
+  const schedule = {
+    days: [{ date: '2026-11-25', blocks: [{ start: '10:00', task: '写作业', done: true, doneAt: ts(2026, 11, 25, 10, 30) }] }],
+  };
+  const items = [{ id: 'm1', source: 'manual', completed: true, completedAt: ts(2026, 11, 25, 10, 30), dueAt: ts(2026, 11, 25, 10, 0), text: '写作业' }];
+  const res = WeekCompletion.buckets(items, schedule, now);
+  assert.equal(res.total, 1);
+  assert.equal(res.blockTotal, 1);
+  assert.equal(res.todoTotal, 0);
+});
+
+test('返回计划段数和待办件数，便于拆开显示', () => {
+  const schedule = {
+    days: [{ date: '2026-11-25', blocks: [{ start: '10:00', task: '写作业', done: true, doneAt: ts(2026, 11, 25, 10, 30) }] }],
+  };
+  const items = [{ id: 't1', source: 'manual', completed: true, completedAt: ts(2026, 11, 26, 9, 0), text: '别的事' }];
+  const res = WeekCompletion.buckets(items, schedule, now);
+  assert.equal(res.total, 2);
+  assert.equal(res.blockTotal, 1);
+  assert.equal(res.todoTotal, 1);
+});

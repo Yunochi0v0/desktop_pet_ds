@@ -2439,7 +2439,10 @@ function ensurePlanWatcher(dir) {
   }
   planWatchedDir = dir;
   try {
-    planWatcher = fs.watch(dir, { persistent: false }, () => {
+    planWatcher = fs.watch(dir, { persistent: false }, (event, filename) => {
+      // 只关心本周计划文件。安排表、归档、.plan-todos 的变化不该触发
+      // 「重新读计划并广播」—— 否则勾一次时间块会把内存里刚同步的待办冲掉。
+      if (filename && !/^\d{4}-W\d{2}\.md$/.test(String(filename))) return;
       clearTimeout(planWatchTimer);
       planWatchTimer = setTimeout(() => {
         try {

@@ -157,7 +157,7 @@ function render() {
   }
 
   const week = weekBuckets(state.items);
-  renderStats(pending.length, week.total);
+  renderStats(pending.length, week);
   renderCharts(pending, week);
   renderTrend();
   if (!el.note.value && state.note) el.note.value = state.note;
@@ -329,7 +329,7 @@ function renderTask(item) {
   return li;
 }
 
-function renderStats(pending, done) {
+function renderStats(pending, week) {
   el.stats.textContent = '';
   const rows = state.summary && Array.isArray(state.summary.rows) ? state.summary.rows : [];
   if (!rows.length) {
@@ -352,7 +352,14 @@ function renderStats(pending, done) {
       el.stats.appendChild(box);
     });
   }
-  el.todoLine.textContent = '待办 ' + pending + ' 件未完成 · 本周完成 ' + done + ' 件';
+  const total = week && typeof week === 'object' ? (Number(week.total) || 0) : (Number(week) || 0);
+  const parts = [];
+  if (week && typeof week === 'object') {
+    if (week.blockTotal) parts.push('计划 ' + week.blockTotal + ' 段');
+    if (week.todoTotal) parts.push('待办 ' + week.todoTotal + ' 件');
+  }
+  el.todoLine.textContent = '待办 ' + pending + ' 件未完成 · 本周完成 ' + total + ' 件'
+    + (parts.length ? '（' + parts.join(' · ') + '）' : '');
 }
 
 /** 本周每天完成、累计完成、还没做的四象限占比（待办 + 时间块） */
@@ -452,7 +459,7 @@ function renderCharts(pending, week) {
 
 function renderWeekCharts() {
   const pending = state.items.filter((item) => !item.completed);
-  renderStats(pending.length, weekBuckets(state.items).total);
+  renderStats(pending.length, weekBuckets(state.items));
   renderCharts(pending);
 }
 
@@ -909,6 +916,14 @@ async function load() {
       state.weekKey = res.weekKey || '';
       state.file = res.file || '';
     }
+    // 本地时间表丢了（清过缓存）时，从安排 Markdown 恢复完成状态。
+    if (!readSchedule() && state.weekKey && api.scheduleRead && window.ScheduleFormat) {
+      const file = await api.scheduleRead(state.weekKey);
+      const parsed = file && file.ok ? window.ScheduleFormat.parse(file.text, state.weekKey) : null;
+      if (parsed) {
+        try { localStorage.setItem('pet_schedule', JSON.stringify(parsed)); } catch (err) { /* 忽略 */ }
+      }
+    }
   } catch (err) {
     setStatus('计划没读出来', 2600);
   }
@@ -924,7 +939,7 @@ async function loadSummary() {
       renderHead();
       renderStats(
         state.items.filter((it) => !it.completed).length,
-        weekBuckets(state.items).total
+        weekBuckets(state.items)
       );
     }
   } catch (err) {
@@ -1010,17 +1025,12 @@ function startEditBlock(card, day, block, schedule) {
 }
 
 function persistSchedule(schedule) {
+  if (!schedule.weekKey) schedule.weekKey = state.weekKey || '';
   try { localStorage.setItem('pet_schedule', JSON.stringify(schedule)); } catch (err) {}
-  const lines = ['# 本周安排 · ' + schedule.weekKey, '', '> ' + (schedule.summary || ''), ''];
-  schedule.days.forEach((day) => {
-    if (!day || !day.date) return;
-    lines.push('## ' + day.date.slice(5) + ' ' + WEEKDAY_CN[new Date(day.date + 'T12:00:00').getDay()]);
-    day.blocks.forEach((b) => {
-      lines.push('- ' + b.start + (b.end ? '–' + b.end : '') + ' ' + String(b.task).slice(0, 60) + (b.action ? ' · ' + String(b.action).slice(0, 80) : ''));
-    });
-    lines.push('');
-  });
-  if (api && api.scheduleSave) api.scheduleSave(lines.join('\n'), schedule.weekKey).catch(() => {});
+  const text = (window.ScheduleFormat && typeof window.ScheduleFormat.serialize === 'function')
+    ? window.ScheduleFormat.serialize(schedule)
+    : '';
+  if (text && api && api.scheduleSave) api.scheduleSave(text, schedule.weekKey).catch(() => {});
 }
 
 function readLongPlan() {

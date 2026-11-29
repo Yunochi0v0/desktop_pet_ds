@@ -2323,7 +2323,13 @@ async function init() {
     });
   }
   if (api && typeof api.onSchedule === 'function') {
-    api.onSchedule(() => { renderTodayPlan(); renderTodayCharts(); });
+    api.onSchedule(() => {
+      const schedule = readSchedule();
+      if (schedule) syncTodosFromSchedule(schedule);
+      renderTodayPlan();
+      renderTodayCharts();
+      renderTodos();
+    });
   }
   if (mailProvider) mailProvider.addEventListener('change', syncMailProviderFields);
   syncMailProviderFields();
@@ -3726,6 +3732,7 @@ function toggleTodo(id) {
   todo.completed = !todo.completed;
   todo.completedAt = todo.completed ? Date.now() : 0;
   persistTodos();
+  syncScheduleFromTodo(todo);
   renderTodos();
   markActive();
   wakeUp();
@@ -10406,7 +10413,10 @@ async function loadTodayExtras() {
       }
     } catch (err) {}
   }
-  if (bootSchedule && markPlanMisses(bootSchedule)) saveSchedule(bootSchedule);
+  if (bootSchedule) {
+    if (markPlanMisses(bootSchedule)) saveSchedule(bootSchedule);
+    syncTodosFromSchedule(bootSchedule);
+  }
   if (Daily) {
     loadDailyDay();
     const data = dailyDay ? Daily.buildSummary(dailyDay, Date.now()) : null;
@@ -10480,7 +10490,12 @@ function renderTodayCharts() {
       ? PetCharts.bar(week.values, { highlight: week.todayIdx })
       : '<p class="chart-empty">这周还没有完成的计划或任务</p>';
   }
-  if (chartWeekNote) chartWeekNote.textContent = week.total ? week.total + ' 件' : '';
+  if (chartWeekNote) {
+    const parts = [];
+    if (week.blockTotal) parts.push('计划 ' + week.blockTotal + ' 段');
+    if (week.todoTotal) parts.push('待办 ' + week.todoTotal + ' 件');
+    chartWeekNote.textContent = parts.join(' · ');
+  }
 
   const pending = state.todos.filter((todo) => todo.source !== 'plan' && !todo.completed);
   const counts = [0, 0, 0, 0];
@@ -12641,34 +12656,89 @@ function scheduleEveningCheck() {
   setInterval(tick, 60000);
 }
 
+/** 时间块和待办互相对应：优先 todoId，老数据按开始时间 ±5 分钟 + 文本前缀兜底。 */
+function blockMatchesTodo(block, day, todo) {
+  if (!block || !todo || !day || !day.date) return false;
+  if (block.todoId && String(block.todoId) === String(todo.id)) return true;
+  const start = new Date(day.date + 'T' + (block.start || '09:00') + ':00').getTime();
+  if (!start || !todo.dueAt || Math.abs(Number(todo.dueAt) - start) > 5 * 60000) return false;
+  const task = String(block.task || '').trim();
+  const text = String(todo.text || '').trim();
+  if (!task || !text) return false;
+  return text === task || text.indexOf(task + '：') === 0 || text.indexOf(task) === 0;
+}
+
+function todoForBlock(block, day) {
+  return state.todos.find((todo) => blockMatchesTodo(block, day, todo)) || null;
+}
+
+function blockForTodo(todo) {
+  const schedule = readSchedule();
+  if (!schedule) return null;
+  for (const day of schedule.days) {
+    for (const block of day.blocks) {
+      if (blockMatchesTodo(block, day, todo)) return { schedule, day, block };
+    }
+  }
+  return null;
+}
+
+/** 时间块勾了 → 关联待办也勾上；显式 todoId 取消时同步取消。 */
+function syncTodosFromSchedule(schedule) {
+  if (!schedule || state.scheduleSyncing) return false;
+  let changed = false;
+  state.scheduleSyncing = true;
+  try {
+    schedule.days.forEach((day) => {
+      (day.blocks || []).forEach((block) => {
+        const todo = todoForBlock(block, day);
+        if (!todo) return;
+        const explicit = block.todoId && String(block.todoId) === String(todo.id);
+        // 只有计划生成的待办（或明确绑定 todoId 的）跟着时间块走；
+        // 用户自己的手动待办不因为同名就被自动勾掉。
+        if (todo.source !== 'plan' && !explicit) return;
+        if (block.done && !todo.completed) {
+          todo.completed = true;
+          todo.completedAt = Number(block.doneAt) || Date.now();
+          changed = true;
+        } else if (!block.done && todo.completed && block.todoId && String(block.todoId) === String(todo.id)) {
+          todo.completed = false;
+          todo.completedAt = 0;
+          changed = true;
+        }
+      });
+    });
+    if (changed) persistTodos();
+  } finally {
+    state.scheduleSyncing = false;
+  }
+  return changed;
+}
+
+/** 待办勾了 → 对应时间块也勾上（只改显式 todoId 或文本/时间匹配到的那一块）。 */
+function syncScheduleFromTodo(todo) {
+  if (!todo || state.scheduleSyncing) return false;
+  const hit = blockForTodo(todo);
+  if (!hit) return false;
+  const { schedule, block } = hit;
+  if (Boolean(block.done) === Boolean(todo.completed)) return false;
+  state.scheduleSyncing = true;
+  try {
+    block.done = !!todo.completed;
+    block.doneAt = todo.completed ? (Number(todo.completedAt) || Date.now()) : 0;
+    if (block.done) block.todoId = String(todo.id);
+    commitSchedule(schedule);
+  } finally {
+    state.scheduleSyncing = false;
+  }
+  return true;
+}
+
 function scheduleFromMarkdown(text, weekKey) {
-  const lines = String(text || '').split('\n');
-  const days = [];
-  let summary = '';
-  let day = null;
-  const year = (String(weekKey || '').match(/^(\d{4})/) || [])[1] || String(new Date().getFullYear());
-  lines.forEach((line) => {
-    const raw = line.trim();
-    if (raw.startsWith('> ')) { summary = raw.slice(2).trim(); return; }
-    const dh = raw.match(/^## (\d{2})-(\d{2})/);
-    if (dh) {
-      // 跨年那周：W01 可能含去年 12 月，W53 可能含明年 1 月；按离今天最近的那一年算。
-      let y = Number(year) || new Date().getFullYear();
-      const probe = new Date(y + '-' + dh[1] + '-' + dh[2] + 'T12:00:00');
-      if (probe.getMonth() === 11 && new Date().getMonth() === 0) y -= 1;
-      else if (probe.getMonth() === 0 && new Date().getMonth() === 11) y += 1;
-      day = { date: y + '-' + dh[1] + '-' + dh[2], blocks: [] };
-      days.push(day);
-      return;
-    }
-    const mb = raw.match(/^- (\d{2}:\d{2})(?:–(\d{2}:\d{2}))?\s+([^·]*?)(?: · (.*))?$/);
-    if (mb && day) {
-      day.blocks.push({ start: mb[1], end: mb[2] || '', task: mb[3].trim(), action: (mb[4] || '').trim() });
-    }
-  });
-  const kept = days.filter((d) => d.blocks.length);
-  if (!kept.length) return null;
-  return { weekKey: weekKey, summary: summary, days: kept, createdAt: Date.now() };
+  if (window.ScheduleFormat && typeof window.ScheduleFormat.parse === 'function') {
+    return window.ScheduleFormat.parse(text, weekKey);
+  }
+  return null;
 }
 
 function readSchedule() {
@@ -12816,9 +12886,10 @@ function renderTodayPlan() {
           b.done = box.checked;
           b.doneAt = b.done ? Date.now() : 0;
           recordPlanEvent(b.task, day.date, b.done);
-          saveSchedule(schedule);
-          renderTodayPlan();
+          syncTodosFromSchedule(schedule);
+          commitSchedule(schedule);
           renderTodayCharts();
+          renderTodos();
         });
         row.appendChild(box);
       }
@@ -12939,20 +13010,13 @@ function scheduleBrief(schedule) {
 
 /** 写进计划文件 + 两窗同步。 */
 function commitSchedule(schedule) {
+  if (!schedule.weekKey) schedule.weekKey = weekKeyLocal(new Date());
   saveSchedule(schedule);
   renderTodayPlan();
-  const lines = ['# 本周安排 · ' + schedule.weekKey, '', '> ' + (schedule.summary || ''), ''];
-  schedule.days.forEach((day) => {
-    if (!day || !day.date || !Array.isArray(day.blocks) || !day.blocks.length) return;
-    const d = new Date(day.date + 'T12:00:00');
-    lines.push('## ' + day.date.slice(5) + ' ' + WEEKDAY_CN[d.getDay()]);
-    day.blocks.slice(0, 8).forEach((b) => {
-      if (!b || !b.start || !b.task) return;
-      lines.push('- ' + b.start + (b.end ? '–' + b.end : '') + ' ' + String(b.task).slice(0, 60) + (b.action ? ' · ' + String(b.action).slice(0, 80) : ''));
-    });
-    lines.push('');
-  });
-  if (api.scheduleSave) api.scheduleSave(lines.join('\n'), schedule.weekKey).catch(() => {});
+  const text = (window.ScheduleFormat && typeof window.ScheduleFormat.serialize === 'function')
+    ? window.ScheduleFormat.serialize(schedule)
+    : '';
+  if (text && api.scheduleSave) api.scheduleSave(text, schedule.weekKey).catch(() => {});
 }
 
 async function generateSchedule(opts) {
