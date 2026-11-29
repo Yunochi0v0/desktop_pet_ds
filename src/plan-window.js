@@ -448,10 +448,28 @@ function renderHead() {
 
 // ---------------------------------------------------------------- 操作
 
-function addItem(text, priority) {
+let hintTimer = 0;
+function setHint(text) {
+  const el = document.getElementById('quick-hint');
+  if (!el) return;
+  el.textContent = text || '';
+  el.hidden = !text;
+  clearTimeout(hintTimer);
+  if (text) hintTimer = setTimeout(() => { el.hidden = true; }, 4500);
+}
+
+function addItem(text, priority, requireDue) {
   const parsed = window.TodoParse ? window.TodoParse.parse(text) : null;
   const clean = String((parsed && parsed.text) || text).trim();
   if (!clean) return;
+  const dueAt = parsed && parsed.dueAt ? parsed.dueAt : 0;
+  const noDue = document.getElementById('quick-no-due');
+  if (requireDue && !dueAt && !(noDue && noDue.checked)) {
+    setHint('写上时间再存，比如「明天下午三点」；实在没有就勾「无截止」。');
+    return;
+  }
+  if (requireDue && noDue) noDue.checked = false;
+  setHint('');
   const today = new Date().toDateString();
   const todays = state.items.filter((it) => it.createdAt && new Date(it.createdAt).toDateString() === today).length;
   if (todays >= 5 && !window.confirm('今天已经记了 5 件了，还要再加一件吗？')) return;
@@ -460,7 +478,7 @@ function addItem(text, priority) {
     text: clean,
     completed: false,
     createdAt: Date.now(),
-    dueAt: parsed && parsed.dueAt ? parsed.dueAt : 0,
+    dueAt: dueAt,
     dueHasTime: Boolean(parsed && parsed.dueHasTime),
     priority: priority == null ? (parsed && parsed.priority != null ? parsed.priority : 1) : priority,
     source: 'manual',
@@ -893,7 +911,7 @@ function bind() {
   el.add.addEventListener('click', () => {
     const text = el.quick.value.trim();
     if (!text) return;
-    addItem(text, null);
+    addItem(text, null, true);
     el.quick.value = '';
     el.quick.focus();
   });

@@ -327,6 +327,8 @@ const todoPanel = document.getElementById('todo-panel');
 const todoSay = document.getElementById('todo-say');
 const todoForm = document.getElementById('todo-form');
 const todoInput = document.getElementById('todo-input');
+const todoNoDue = document.getElementById('todo-no-due');
+const todoHint = document.getElementById('todo-hint');
 const todoAdd = document.getElementById('todo-add');
 const todoClose = document.getElementById('todo-close');
 const todoPlanBtn = document.getElementById('todo-plan');
@@ -3554,8 +3556,17 @@ function toggleTodoPanel() {
   else openTodoPanel();
 }
 
+let todoHintTimer = 0;
+function showTodoHint(text) {
+  if (!todoHint) return;
+  todoHint.textContent = text;
+  todoHint.hidden = false;
+  clearTimeout(todoHintTimer);
+  todoHintTimer = setTimeout(() => { todoHint.hidden = true; }, 4500);
+}
+
 /** 新增一条任务；成功返回 true（空字符串 / 纯空格不算） */
-function addTodo(source) {
+function addTodo(source, opts) {
   const value = String(source == null ? '' : source).trim().slice(0, TODO_MAX_LEN);
   if (!value) return false;
 
@@ -3565,6 +3576,14 @@ function addTodo(source) {
   const dueAt = parsed && parsed.dueAt ? parsed.dueAt : 0;
   const dueHasTime = Boolean(parsed && parsed.dueHasTime);
   const priority = parsed && parsed.priority != null ? parsed.priority : TODO_PRIORITY_DEFAULT;
+  const noDue = Boolean(opts && opts.noDue) || Boolean(todoNoDue && todoNoDue.checked);
+
+  // 新任务要带时间：否则提醒挂不上，四象限也只能瞎放
+  if (!dueAt && !noDue) {
+    showTodoHint('写上时间再存，比如「明天下午三点」；实在没有就勾「没有截止时间」。');
+    if (todoInput) todoInput.focus();
+    return false;
+  }
 
   // 每天最多记 5 件：超了先问一句，别把一天排成一堵墙
   const today = new Date().toDateString();
@@ -3586,6 +3605,8 @@ function addTodo(source) {
     sourceRef: '',
     planId: '',
   });
+  if (todoNoDue) todoNoDue.checked = false;
+  if (todoHint) todoHint.hidden = true;
   persistTodos();
   renderTodos();
   markActive();

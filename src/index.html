@@ -824,13 +824,20 @@
                   class="todo-input"
                   type="text"
                   maxlength="120"
-                  placeholder="加一件要做的，回车保存"
+                  placeholder="写一件要做的，带上时间，比如：明天下午三点交周报"
                   aria-label="新任务内容"
                   autocomplete="off"
                   spellcheck="false"
                 />
                 <button id="todo-add" class="todo-add" type="submit">添加</button>
               </form>
+              <div class="todo-nodue-row">
+                <label class="todo-nodue">
+                  <input id="todo-no-due" type="checkbox" />
+                  没有截止时间
+                </label>
+                <span id="todo-hint" class="todo-hint" hidden></span>
+              </div>
 
               <div class="todo-tools">
                 <button id="todo-shot" class="todo-shot" type="button" title="读剪贴板里的截图，挑出要做的">从截图读</button>

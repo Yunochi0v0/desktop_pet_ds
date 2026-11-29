@@ -28,13 +28,18 @@
         class="quick"
         type="text"
         maxlength="200"
-        placeholder="加一件要做的，回车就写进本周计划…"
+        placeholder="写一件要做的，带上时间，比如：明天下午三点交周报"
         aria-label="新任务"
         autocomplete="off"
         spellcheck="false"
         autofocus
       />
       <button id="add" class="primary" type="button">添加</button>
+      <label class="quick-nodue">
+        <input id="quick-no-due" type="checkbox" />
+        无截止
+      </label>
+      <span id="quick-hint" class="quick-hint" hidden></span>
     </div>
 
     <main class="layout">

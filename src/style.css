@@ -4984,3 +4984,26 @@ body.is-asleep *::after {
   padding: 2px 4px;
   cursor: pointer;
 }
+
+.todo-nodue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 2px;
+  min-height: 14px;
+}
+
+.todo-nodue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #7b8aa6;
+  cursor: pointer;
+}
+
+.todo-hint {
+  font-size: 10.5px;
+  color: #d08a2c;
+}

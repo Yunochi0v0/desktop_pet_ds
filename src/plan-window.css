@@ -905,3 +905,24 @@ textarea {
   padding-top: 6px;
   border-top: 1px dashed var(--line);
 }
+
+.quick-nodue {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--mute);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quick-hint {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: #c9832a;
+  padding-left: 2px;
+}
+
+.add-row {
+  flex-wrap: wrap;
+}
