@@ -2310,6 +2310,9 @@ async function init() {
 
   if (planMake) planMake.addEventListener('click', startPlanPicker);
   if (planAuto) planAuto.addEventListener('click', startAutoPlan);
+  if (api && typeof api.onSchedule === 'function') {
+    api.onSchedule(() => { renderTodayPlan(); });
+  }
   if (mailProvider) mailProvider.addEventListener('change', syncMailProviderFields);
   syncMailProviderFields();
   if (mailTestBtn) mailTestBtn.addEventListener('click', onMailTest);
@@ -10012,6 +10015,8 @@ function persistDailyJournal() {
  * 数字还是 Daily 算，图表只吃 state.todos，日记落到当天的 md。
  */
 function loadTodayExtras() {
+  const bootSchedule = readSchedule();
+  if (bootSchedule && markPlanMisses(bootSchedule)) saveSchedule(bootSchedule);
   if (Daily) {
     loadDailyDay();
     const data = dailyDay ? Daily.buildSummary(dailyDay, Date.now()) : null;
@@ -12172,6 +12177,7 @@ function readSchedule() {
 
 function saveSchedule(schedule) {
   try { store.setItem(SCHEDULE_KEY, JSON.stringify(schedule)); } catch (err) {}
+  if (api && typeof api.notifySchedule === 'function') api.notifySchedule().catch(() => {});
 }
 
 function planRangeText(schedule) {

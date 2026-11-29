@@ -47,6 +47,7 @@ const el = {
   planDays: document.getElementById('week-plan-days'),
   planRange: document.getElementById('week-plan-range'),
   planMake: document.getElementById('week-plan-make'),
+  planRefresh: document.getElementById('week-plan-refresh'),
 };
 
 const state = {
@@ -948,6 +949,10 @@ function startEditBlock(card, day, block, schedule) {
   time.className = 'week-edit-time';
   time.type = 'time';
   time.value = block.start || '19:00';
+  const end = document.createElement('input');
+  end.className = 'week-edit-time';
+  end.type = 'time';
+  end.value = block.end || '';
   const act = document.createElement('input');
   act.className = 'week-edit-act';
   act.type = 'text';
@@ -961,12 +966,15 @@ function startEditBlock(card, day, block, schedule) {
   no.textContent = '取消';
   ok.addEventListener('click', () => {
     block.start = time.value || block.start;
+    block.end = end.value || block.end;
+    if (block.end && block.end < block.start) block.end = '';
     block.action = act.value.trim().slice(0, 120);
     persistSchedule(schedule);
     renderWeekPlan();
   });
   no.addEventListener('click', () => renderWeekPlan());
   form.appendChild(time);
+  form.appendChild(end);
   form.appendChild(act);
   form.appendChild(ok);
   form.appendChild(no);
@@ -1112,6 +1120,9 @@ function bind() {
   });
 
   el.reveal.addEventListener('click', () => api.reveal());
+  if (el.planRefresh) {
+    el.planRefresh.addEventListener('click', () => renderWeekPlan());
+  }
   if (el.planMake) {
     el.planMake.addEventListener('click', async () => {
       try {

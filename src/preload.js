@@ -907,6 +907,14 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /** 把模型排好的周安排写到「计划/安排-YYYY-Www.md」 */
+  notifySchedule() {
+    return ipcRenderer.invoke('plan:schedule-sync');
+  },
+  onSchedule(cb) {
+    ipcRenderer.on('plan:schedule-changed', () => {
+      try { cb(); } catch (err) {}
+    });
+  },
   scheduleSave(text, weekKey) {
     return ipcRenderer.invoke('plan:write-schedule', String(weekKey || ''), String(text || ''));
   },

@@ -3115,6 +3115,13 @@ ipcMain.handle('plan:files', (event, kind) => {
 });
 
 // 周安排：模型排好的时间表落到「计划/安排-YYYY-Www.md」，大窗「计划」页能直接翻。
+ipcMain.handle('plan:schedule-sync', (event) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (planWindow && !planWindow.isDestroyed()) planWindow.webContents.send('plan:schedule-changed');
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plan:schedule-changed');
+  return { ok: true };
+});
+
 ipcMain.handle('plan:write-schedule', (event, weekKey, text) => {
   if (!isTrustedSender(event)) return { ok: false };
   const key = String(weekKey || '');
@@ -3128,6 +3135,8 @@ ipcMain.handle('plan:write-schedule', (event, weekKey, text) => {
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, body, 'utf8');
     fs.renameSync(tmp, file);
+    if (planWindow && !planWindow.isDestroyed()) planWindow.webContents.send('plan:schedule-changed');
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('plan:schedule-changed');
     return { ok: true, file: file };
   } catch (err) {
     return { ok: false, code: 'io' };

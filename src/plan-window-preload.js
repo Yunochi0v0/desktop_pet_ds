@@ -18,7 +18,7 @@ contextBridge.exposeInMainWorld('planAPI', {
   onChanged: (cb) => ipcRenderer.on('plan:changed', (_event, items) => cb(items)),
   onSchedule: (cb) => ipcRenderer.on('plan:schedule-changed', () => cb()),
   requestSchedule: () => ipcRenderer.invoke('plan:open-picker'),
-  scheduleSave: (text, weekKey) => ipcRenderer.invoke('plan:schedule-save', text, weekKey),
+  scheduleSave: (text, weekKey) => ipcRenderer.invoke('plan:write-schedule', text, weekKey),
   memoryList: () => ipcRenderer.invoke('memory:list'),
   digestDelete: (day) => ipcRenderer.invoke('memory:digest-delete', String(day == null ? '' : day)),
   digestClear: () => ipcRenderer.invoke('memory:digest-clear'),
