@@ -906,6 +906,11 @@ contextBridge.exposeInMainWorld('petAPI', {
     return ipcRenderer.invoke('plan:reveal');
   },
 
+  /** 把模型排好的周安排写到「计划/安排-YYYY-Www.md」 */
+  scheduleSave(text, weekKey) {
+    return ipcRenderer.invoke('plan:write-schedule', String(weekKey || ''), String(text || ''));
+  },
+
   /** 读当天的日记（自动小结块与随手记分开返回） */
   journalDay() {
     return ipcRenderer.invoke('journal:day');

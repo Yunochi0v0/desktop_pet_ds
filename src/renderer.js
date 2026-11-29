@@ -5852,18 +5852,12 @@ function renderMailDrafts() {
     yes.className = 'mail-draft-yes';
     yes.textContent = '收下';
     yes.addEventListener('click', () => acceptMailDraft(d.id));
-    const split = document.createElement('button');
-    split.type = 'button';
-    split.className = 'mail-draft-split';
-    split.textContent = '拆成步骤';
-    split.addEventListener('click', () => splitMailDraft(d.id));
     const no = document.createElement('button');
     no.type = 'button';
     no.className = 'mail-draft-no';
     no.textContent = '不要';
     no.addEventListener('click', () => dismissMailDraft(d.id));
     actions.appendChild(yes);
-    actions.appendChild(split);
     actions.appendChild(no);
 
     row.appendChild(copy);
@@ -11939,6 +11933,94 @@ async function tryGeneratePlan(text) {
   return '拆成了 ' + steps.length + ' 步，加进待办了。\n' + lines.join('\n');
 }
 
+const SCHEDULE_HINT_RE = /(帮我|给我)?\s*(安排|排一下|排一排|排个计划|规划)(一下|下)?/;
+const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+/** 「帮我安排这周」：把手上所有任务和时间凑成一张时间表，而不是拆单件事。 */
+async function tryScheduleIntent(text) {
+  const raw = String(text || '').trim();
+  if (!SCHEDULE_HINT_RE.test(raw)) return null;
+  const pending = state.todos.filter((t) => !t.completed);
+  const drafts = readMailDrafts();
+  if (pending.length + drafts.length < 2) return null; // 只有一件时交给单件拆解
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return '现在连不上模型，排不了。';
+
+  const now = new Date();
+  const days = [];
+  for (let i = 0; i < 7; i += 1) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    days.push({
+      date: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
+      weekday: WEEKDAY_CN[d.getDay()],
+    });
+  }
+  const ctx = await planContext();
+  const cap = planDailyCap(ctx);
+  const items = pending.slice(0, 16).map((t) => ({
+    text: t.text,
+    due: t.dueAt ? TodoParse.formatDue(t.dueAt, t.dueHasTime) : '',
+    priority: t.priority,
+    source: t.source || 'manual',
+  })).concat(drafts.map((d) => ({
+    text: d.title,
+    due: d.dueAt ? TodoParse.formatDue(d.dueAt, false) : '',
+    priority: 1,
+    source: 'draft',
+  })));
+
+  const payload = { today: days[0].date, days: days, dailyLimit: cap, quiet: ctx.quietFrom + '—' + ctx.quietTo, aboutHim: ctx.profile || '', corrections: ctx.corrections || [], recentCompletion: ctx.trend || [], tasks: items };
+  const rules = [
+    '你是他的桌宠。把下面这些事排成未来 7 天的时间表，不是拆解某一件。',
+    '每件事要落到具体日期和起止时刻，写清那一段时间具体做什么（例如「读题、列提纲」「背 30 个单词」「复习第 3 章」）。',
+    '截止日期前必须做完；考试/论文这类大任务要提前留出复习或写作时间，可以拆成几次。',
+    '同一天总时长不超过 3 小时，每天最多 ' + cap + ' 段；' + (ctx.quietFrom ? '不要排进 ' + ctx.quietFrom + '—' + ctx.quietTo + ' 免打扰。' : ''),
+    ctx.profile ? '你记得的他：' + ctx.profile + '。遵守他的作息。' : '第一周别排太满。',
+    ctx.corrections && ctx.corrections.length ? '他纠正过你：' + ctx.corrections.join('；') : '',
+    '只输出 JSON，不要解释：',
+    '{"summary":"一句话说明先做什么、为什么","days":[{"date":"YYYY-MM-DD","blocks":[{"start":"19:00","end":"19:45","task":"任务名","action":"这一段具体做什么","type":"work"}]}]}',
+    'task 只能来自输入的 tasks（可略改短），action 可以自行安排学习步骤。',
+  ].filter(Boolean);
+
+  let res = null;
+  try {
+    res = await api.ai.complete({ modelId: state.activeModelId, body: { messages: [{ role: 'system', content: rules.join('\n') }, { role: 'user', content: JSON.stringify(payload) }], stream: false, max_tokens: 1600, temperature: 0.3 } });
+  } catch (err) { return '排的时候网络断了，再试一次？'; }
+  if (!res || res.ok !== true) return '模型那边没回话，等会儿再排。';
+  const plan = parsePlanJson(res.content);
+  if (!plan || !Array.isArray(plan.days)) return '我排乱了，没看懂自己写的东西。再试一次？';
+
+  const weekKey = weekKeyLocal(now);
+  const lines = ['# 本周安排 · ' + weekKey, '', '> ' + (plan.summary || ''), ''];
+  const reply = [];
+  plan.days.forEach((day) => {
+    if (!day || !day.date || !Array.isArray(day.blocks) || !day.blocks.length) return;
+    const d = new Date(day.date + 'T12:00:00');
+    const head = day.date.slice(5) + ' ' + WEEKDAY_CN[d.getDay()];
+    const blocks = day.blocks.slice(0, 6).filter((b) => b && b.start && b.task);
+    if (!blocks.length) return;
+    lines.push('## ' + head);
+    blocks.forEach((b) => {
+      const span = b.start + (b.end ? '–' + b.end : '');
+      lines.push('- ' + span + ' ' + String(b.task).slice(0, 40) + (b.action ? ' · ' + String(b.action).slice(0, 60) : ''));
+    });
+    lines.push('');
+    reply.push(head + '：' + blocks.map((b) => b.start + ' ' + String(b.task).slice(0, 18)).join('；'));
+  });
+  if (!reply.length) return '这周好像没什么要排的。';
+
+  if (api.scheduleSave) api.scheduleSave(lines.join('\n'), weekKey).catch(() => {});
+  return (plan.summary ? plan.summary + '\n\n' : '') + reply.join('\n') + '\n\n已存进「计划 → 安排-' + weekKey + '.md」，要改就说哪一段。';
+}
+
+function weekKeyLocal(date) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+  return d.getUTCFullYear() + '-W' + String(week).padStart(2, '0');
+}
+
 async function tryPlanIntent(text) {
   const raw = String(text || '').trim();
   if (!PLAN_HINT_RE.test(raw)) return null;
@@ -12099,6 +12181,17 @@ async function onSend() {
 
   // 表达参数：从这句话里找可改的说法，先记着，等他确认再生效（不打断这一轮回复）
   captureExpressHints(text);
+
+  // 「帮我安排这周」：多件事排成一张时间表；不写聊天记忆。
+  const scheduleReply = await tryScheduleIntent(text);
+  if (seq !== state.sendSeq) return;
+  if (scheduleReply) {
+    appendMessage('assistant', scheduleReply);
+    if (readSpeechOn()) speakText(plainForSpeech(scheduleReply));
+    releaseSendLock();
+    setTag(idleTag());
+    return;
+  }
 
   // 「帮我规划一下…」：先把目标拆成步骤、加成待办；不写聊天记忆。
   const generateReply = await tryGeneratePlan(text);
