@@ -5208,3 +5208,13 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - `mac-ocr` 未加进依赖（用户自己 `npm i -g mac-ocr`，没有就提示）；打包版以后可以把
   universal binary 放进 resources。
 - `npm test` **468/0**（新增 shot-text 3 项）。
+
+## 2026-11-29 · 撤销授权码实测 + mac-ocr 随包内置
+
+- 用户手动关闭 IMAP 后，用旧授权码重试：`mailTest` 与 `mailSync` 都返回
+  「授权码不对，或 IMAP 服务没开」（code `auth`），没有崩溃。撤销路径闭环。
+- `mac-ocr`（universal binary，2.4MB）vendor 到 `vendor/mac-ocr/`，附 MIT LICENSE；
+  `package.json` 的 `build.mac.extraResources` 把它放到 `resources/mac-ocr`。
+- `findMacOcr()` 查找顺序：`MAC_OCR_PATH` → 打包后的 `process.resourcesPath/mac-ocr`
+  → 开发时的 `vendor/mac-ocr/mac-ocr` → Homebrew / npm 全局。dev 与打包版都不再要求用户装。
+- 实测：用 vendored 二进制识别「请在周五前把报告发给张老师」，`shot:read` 返回 13 字。

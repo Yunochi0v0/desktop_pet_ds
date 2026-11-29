@@ -2585,6 +2585,8 @@ ipcMain.handle('mail:digest', (event, payload) => {
 function findMacOcr() {
   const candidates = [
     process.env.MAC_OCR_PATH,
+    app.isPackaged ? path.join(process.resourcesPath, 'mac-ocr') : '',
+    path.join(__dirname, '..', 'vendor', 'mac-ocr', 'mac-ocr'),
     '/opt/homebrew/bin/mac-ocr',
     '/usr/local/bin/mac-ocr',
     path.join(os.homedir(), '.npm-global', 'bin', 'mac-ocr'),
@@ -2640,7 +2642,7 @@ ipcMain.handle('shot:read', async (event) => {
   }
   const bin = findMacOcr();
   if (!bin) {
-    return { ok: false, code: 'no-ocr', message: '没装 mac-ocr，先在终端运行 npm i -g mac-ocr' };
+    return { ok: false, code: 'no-ocr', message: '找不到本机 OCR 组件，重新安装一次应用试试' };
   }
   const tmp = path.join(os.tmpdir(), 'pet-shot-' + Date.now() + '.png');
   try {

@@ -44,7 +44,13 @@
       "extendInfo": {
         "LSUIElement": true,
         "NSHighResolutionCapable": true
-      }
+      },
+      "extraResources": [
+        {
+          "from": "vendor/mac-ocr/mac-ocr",
+          "to": "mac-ocr"
+        }
+      ]
     },
     "win": {
       "icon": "build/icon.ico",
