@@ -5421,3 +5421,8 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 修 bug：大窗改了安排却不落盘（preload 调错了 IPC 名 `plan:schedule-save`，主进程是 `plan:write-schedule`）。
 - 修 bug：小窗排的计划在大窗不刷新。现在任何一次安排变更都会广播 `plan:schedule-changed`，两个窗口即时重画；大窗「本周安排」还加了「刷新」按钮兜底。
 - 自查另修：错过结算改在启动时也跑一次（不再只在打开待办时）；大窗改时间补上结束时间，并保证 end ≥ start。
+
+## 2026-11-29 · 修复「排不了」
+
+- 原因：`buildSchedule` 里先用了 `prefs`（周末过滤）后声明，触发 `ReferenceError: Cannot access 'prefs' before initialization`，整个排程中断。
+- 修法：把 `const prefs = readPlanPrefs()` 提到日期循环之前。复测：点「让她自己排」能出确认卡（14 段），控制台无异常。

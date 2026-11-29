@@ -12292,6 +12292,7 @@ async function buildSchedule(opts) {
   if (!todos.length && !drafts.length) return { ok: false, error: '现在没有要做的事，先记两件再来排。' };
   if (!api || !api.ai || typeof api.ai.complete !== 'function') return { ok: false, error: '现在连不上模型，排不了。' };
 
+  const prefs = readPlanPrefs();
   const now = new Date();
   const days = [];
   for (let i = 0; i < 7; i += 1) {
@@ -12303,7 +12304,6 @@ async function buildSchedule(opts) {
     });
   }
   const ctx = await planContext();
-  const prefs = readPlanPrefs();
   const cap = prefs.cap || planDailyCap(ctx);
   const items = todos.map((t) => ({ id: String(t.id), text: t.text, due: t.dueAt ? TodoParse.formatDue(t.dueAt, t.dueHasTime) : '', priority: t.priority }))
     .concat(drafts.map((d) => ({ id: 'draft:' + d.id, text: d.title, due: d.dueAt ? TodoParse.formatDue(d.dueAt, false) : '', priority: 1 })));
