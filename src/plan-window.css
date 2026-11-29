@@ -1048,3 +1048,17 @@ textarea {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.week-plan-long {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--mute);
+}
+
+.week-day-head { cursor: pointer; }
+.week-day.is-open { flex-basis: 210px; }
+.week-block { position: relative; }
+.week-check { margin: 2px 4px 0 0; accent-color: var(--accent); }
+.week-block.is-done .week-block-task { text-decoration: line-through; opacity: .55; }
+.week-del { position: absolute; right: -2px; top: 2px; border: 0; background: transparent; color: var(--mute); font-size: 12px; cursor: pointer; }
+.week-del:hover { color: #e2705f; }

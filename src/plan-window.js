@@ -58,6 +58,7 @@ const state = {
   noteTimer: null,
   noteSaving: false,
   drawerKind: 'journal',
+  openPlanDay: '',
   openTimer: null,
 };
 
@@ -932,10 +933,41 @@ function readSchedule() {
   }
 }
 
+function persistSchedule(schedule) {
+  try { localStorage.setItem('pet_schedule', JSON.stringify(schedule)); } catch (err) {}
+  const lines = ['# 本周安排 · ' + schedule.weekKey, '', '> ' + (schedule.summary || ''), ''];
+  schedule.days.forEach((day) => {
+    if (!day || !day.date) return;
+    lines.push('## ' + day.date.slice(5) + ' ' + WEEKDAY_CN[new Date(day.date + 'T12:00:00').getDay()]);
+    day.blocks.forEach((b) => {
+      lines.push('- ' + b.start + (b.end ? '–' + b.end : '') + ' ' + String(b.task).slice(0, 60) + (b.action ? ' · ' + String(b.action).slice(0, 80) : ''));
+    });
+    lines.push('');
+  });
+  if (api && api.scheduleSave) api.scheduleSave(lines.join('\n'), schedule.weekKey).catch(() => {});
+}
+
+function readLongPlan() {
+  try {
+    const v = JSON.parse(localStorage.getItem('pet_long_plan') || 'null');
+    return v && Array.isArray(v.phases) && v.phases.length ? v : null;
+  } catch (err) { return null; }
+}
+
 function renderWeekPlan() {
   if (!el.planDays) return;
   const schedule = readSchedule();
   el.planDays.textContent = '';
+  const long = readLongPlan();
+  if (long) {
+    const wk = Math.max(1, Math.min(long.totalWeeks || 1, Math.floor((Date.now() - long.startAt) / 604800000) + 1));
+    let acc = 0; let phase = long.phases[long.phases.length - 1];
+    for (const p of long.phases) { acc += Number(p.weeks) || 1; if (wk <= acc) { phase = p; break; } }
+    const line = document.createElement('p');
+    line.className = 'week-plan-long';
+    line.textContent = '长计划：' + long.goal + ' · 第 ' + wk + '/' + long.totalWeeks + ' 周 · ' + (phase ? phase.name : '');
+    el.planDays.appendChild(line);
+  }
   if (!schedule || !schedule.days.length) {
     if (el.planRange) el.planRange.textContent = '';
     const p = document.createElement('p');
@@ -950,18 +982,38 @@ function renderWeekPlan() {
     el.planRange.textContent = a + ' — ' + b;
   }
   const todayKey = new Date().toISOString().slice(0, 10);
+  const openDay = state.openPlanDay || '';
   schedule.days.forEach((day) => {
     if (!day || !Array.isArray(day.blocks) || !day.blocks.length) return;
+    const open = openDay === day.date;
     const card = document.createElement('div');
-    card.className = 'week-day' + (day.date === todayKey ? ' is-today' : '');
+    card.className = 'week-day' + (day.date === todayKey ? ' is-today' : '') + (open ? ' is-open' : '');
     const d = new Date(day.date + 'T12:00:00');
     const head = document.createElement('div');
     head.className = 'week-day-head';
-    head.textContent = day.date.slice(5) + ' ' + WEEKDAY_CN[d.getDay()] + (day.date === todayKey ? ' · 今天' : '');
+    const doneCount = day.blocks.filter((b) => b.done).length;
+    head.textContent = day.date.slice(5) + ' ' + WEEKDAY_CN[d.getDay()] + (day.date === todayKey ? ' · 今天' : '')
+      + ' · ' + doneCount + '/' + day.blocks.length;
+    head.addEventListener('click', () => {
+      state.openPlanDay = open ? '' : day.date;
+      renderWeekPlan();
+    });
     card.appendChild(head);
-    day.blocks.forEach((b) => {
+    (open ? day.blocks : day.blocks.slice(0, 1)).forEach((b) => {
       const row = document.createElement('div');
-      row.className = 'week-block';
+      row.className = 'week-block' + (b.done ? ' is-done' : '');
+      if (open) {
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.className = 'week-check';
+        box.checked = !!b.done;
+        box.addEventListener('change', () => {
+          b.done = box.checked;
+          persistSchedule(schedule);
+          renderWeekPlan();
+        });
+        row.appendChild(box);
+      }
       const time = document.createElement('span');
       time.className = 'week-block-time';
       time.textContent = b.start + (b.end ? '–' + b.end : '');
@@ -974,6 +1026,19 @@ function renderWeekPlan() {
       row.appendChild(time);
       row.appendChild(task);
       if (b.action) row.appendChild(act);
+      if (open) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'week-del';
+        del.textContent = '×';
+        del.addEventListener('click', () => {
+          day.blocks = day.blocks.filter((x) => x !== b);
+          if (!day.blocks.length) schedule.days = schedule.days.filter((x) => x !== day);
+          persistSchedule(schedule);
+          renderWeekPlan();
+        });
+        row.appendChild(del);
+      }
       card.appendChild(row);
     });
     el.planDays.appendChild(card);

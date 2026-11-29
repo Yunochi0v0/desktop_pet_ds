@@ -5257,3 +5257,16 @@ body.is-asleep *::after {
 }
 .plan-block--pick { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
 .plan-block--pick input { margin-top: 3px; accent-color: #4d6bfe; }
+
+.plan-day-head { width: 100%; text-align: left; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
+.plan-block.is-done .plan-copy b { text-decoration: line-through; opacity: .55; }
+.plan-check { margin: 2px 0 0; accent-color: #4d6bfe; }
+.plan-del { margin-left: auto; border: 0; background: transparent; color: #a6b0c4; font-size: 14px; cursor: pointer; }
+.plan-del:hover { color: #e2705f; }
+.plan-more { border: 0; background: transparent; color: #4d6bfe; font: inherit; font-size: 10.5px; padding: 2px 0 0; cursor: pointer; }
+
+.plan-long {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  color: #6b7a96;
+}
