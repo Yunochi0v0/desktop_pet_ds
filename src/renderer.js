@@ -158,7 +158,10 @@ let currentModelId = (activeModelAtBoot && activeModelAtBoot.id) || 'ds';
  */
 function modelArtFor(tier, face) {
   const table = (state && state.modelArt) || (activeModelAtBoot && activeModelAtBoot.artResolved) || {};
-  const pack = table[tier] || table.high || {};
+  // 轻量档只有一张 pot（字符串），不是表情包；欢呼等状态回落到标准档，
+  // 不能把字符串当对象查，否则会退回不对的 pet-high.png。
+  const tierPack = table[tier];
+  const pack = (tierPack && typeof tierPack === 'object') ? tierPack : (table.high || {});
   return pack[face] || pack.pot || './assets/pet-high.png';
 }
 
@@ -881,11 +884,7 @@ const TODO_QUADRANTS = ['重要且紧急', '重要不紧急', '不重要但紧�
 const TODO_CHEER_MS = 4200;
 /** 全部完成：欢呼久一点，够看清最后一下 */
 const TODO_CHEER_ALL_MS = 6400;
-/** [MANUAL] 完成一件的欢呼差分（Q 版，和需求给的第一张图一致） */
-// 兜底常量：modelArtFor 取不到时才会用到（正常路径已按当前模型取图）
-const TODO_SPRITE_DONE = './assets/pet-cheer.png';
-/** [MANUAL] 全部完成的欢呼差分（九头身，和需求给的第二张图一致） */
-const TODO_SPRITE_ALL = './assets/pet-max-cheer.png';
+// 待办/计划完成的欢呼图统一走 modelArtFor(当前档位, 'cheer')，不再写死 Q 版。
 /** 每勾选完成一件 +2 好感（需求指定；只在未完成 → 完成时加） */
 const TODO_FAVOR_PER_TASK = 2;
 /** 待办页顶部旁白停留时长：够读完一句，又不会一直占着列表空间 */
@@ -3752,10 +3751,10 @@ function toggleTodo(id) {
     if (allDone) {
       // 最后一件：桌宠本体换成九头身欢呼差分，台词走现有对话框
       // 欢呼图按当前模型取：切到 Kimi / GLM 后不该冒出 DS 的立绘
-      showTodoCheer(modelArtFor('max', 'cheer'), TODO_CHEER_ALL_MS);
+      showTodoCheer(modelArtFor(state.depth, 'cheer'), TODO_CHEER_ALL_MS);
       showTodoDialog(TODO_LINES.allDone);
     } else {
-      showTodoCheer(modelArtFor('high', 'cheer'), TODO_CHEER_MS);
+      showTodoCheer(modelArtFor(state.depth, 'cheer'), TODO_CHEER_MS);
       showTodoDialog(TODO_LINES.done);
     }
   }
@@ -3778,9 +3777,9 @@ function deleteTodo(id) {
  * 待办欢呼：把「指定差分」临时按在桌宠身上，优先级高于牌局 / 番茄钟。
  *
  * 为什么不直接 showCheer()：
- *   showCheer 会按当前深度选图（标准 Q 版 / 极致九头身），但需求要求
- *   「完成一件 = Q 版、全部完成 = 九头身」这两张固定差分，不能随档位漂。
- *   所以这里只负责把 src 钉住，计时和重绘仍复用 showCheer 的窗口。
+ *   showCheer 只按表情包选图；待办/计划完成要按「当前模型 + 当前档位」
+ *   取该档位的 cheer 差分（标准 Q 版 / 极致九头身 / Kimi / GLM 各自一套）。
+ *   所以这里把 src 钉住，计时和重绘仍复用 showCheer 的窗口。
  */
 function showTodoCheer(src, ms) {
   const span = Number(ms) > 0 ? Number(ms) : TODO_CHEER_MS;
@@ -3796,7 +3795,7 @@ function showTodoCheer(src, ms) {
 function celebratePlanBlock() {
   if (state.planCheerGuard && nowMs() < state.planCheerGuard) return;
   state.planCheerGuard = nowMs() + 1600;
-  showTodoCheer(modelArtFor('high', 'cheer'), TODO_CHEER_MS);
+  showTodoCheer(modelArtFor(state.depth, 'cheer'), TODO_CHEER_MS);
 }
 
 /**
@@ -7737,7 +7736,7 @@ function usesFacePack(depth) {
  * 这张图是方图，CSS 用 object-fit: contain 缩进轻量档画框即可。
  */
 function currentSpriteSrc(face, depth) {
-  // 待办完成窗口：强制用需求指定的 Q 版 / 九头身欢呼图，不随深度漂
+  // 待办完成窗口：用当前模型、当前档位的欢呼图，不跨档错用
   if (state.todoCheerSrc && nowMs() < state.todoCheerUntil) {
     return state.todoCheerSrc;
   }

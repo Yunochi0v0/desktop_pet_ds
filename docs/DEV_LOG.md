@@ -5513,4 +5513,5 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 修 `showTodoCheer()` 只设状态不重画的问题：勾掉任务时桌宠可能停在旧图，要等下一次无关状态变化才看到欢呼。现在设置完立即 `updateBaseState()`，四象限任务完成立刻切 Q 版/九头身欢呼。
 - 每日计划也接入欢呼：主窗口勾时间块直接欢呼；计划窗口勾选后由主进程在 `plan:write-schedule` 里比较前后 `[x]` 数量，带 `{celebrate:true}` 广播给主窗口，主窗补一段 4.2 秒 Q 版欢呼。主窗口本地勾选用 1.6 秒 guard 防止 IPC 再叠一次。
 - 该广播仍兼容旧的无 payload 调用；计划窗口收到 payload 直接忽略。
-- `npm test` **518/0**；`node --check` 通过。CDP 实测：待办/天气右上角齿轮可见且能进设置；勾四象限任务桌宠切 `pet-max-cheer.png`；主窗勾今日时间块切 `pet-cheer.png`；计划窗勾同一块，主窗在 0.6 秒内切到 `pet-cheer.png`。
+- 欢呼图改为按「当前模型 + 当前档位」取：DS 极致用 `pet-max-cheer.png`，标准用 `pet-cheer.png`，Kimi / GLM 各自取自己的 `max-cheer` / `high-cheer`；轻量档回落到标准档欢呼，不再跨档错用。
+- `npm test` **518/0**；`node --check` 通过。CDP 实测：待办/天气右上角齿轮可见且能进设置；DS 极致下勾四象限任务，桌宠切 `pet-max-cheer.png`（修复前固定取 `pet-cheer.png`）；主窗勾今日时间块切当前档欢呼；计划窗勾同一块，主窗在 0.6 秒内切到当前档欢呼。
