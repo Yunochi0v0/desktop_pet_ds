@@ -68,7 +68,8 @@ const {
   parse: parseReminder,
   formatClock,
 } = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
-const { PlanService } = require('./plan-service'); // P0：计划文件（待办唯一事实来源）
+const { PlanService } = require('./plan-service');
+const weeklyStore = require('./weekly-store'); // P0：计划文件（待办唯一事实来源）
 const journalStore = require('./journal-store'); // P0：日记落盘与 14 天清理
 
 // -----------------------------------------------------------------------------
@@ -2460,6 +2461,14 @@ ipcMain.handle('plan:load', (event) => {
   try {
     const res = getPlanService().load();
     syncTodoReminders(res.items);
+    // 每周第一次打开：给上一周补一份周报（本地模板，不调模型）
+    if (res.ok) {
+      try {
+        weeklyStore.maybeWrite({ root: res.dir, now: Date.now() });
+      } catch (err) {
+        console.warn('[PromptPet] 周报写入失败：' + err.message);
+      }
+    }
     return res;
   } catch (err) {
     console.warn('[PromptPet] 计划读取失败：' + err.message);
