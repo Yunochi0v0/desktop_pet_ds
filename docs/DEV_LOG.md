@@ -5515,3 +5515,14 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 该广播仍兼容旧的无 payload 调用；计划窗口收到 payload 直接忽略。
 - 欢呼图改为按「当前模型 + 当前档位」取：DS 极致用 `pet-max-cheer.png`，标准用 `pet-cheer.png`，Kimi / GLM 各自取自己的 `max-cheer` / `high-cheer`；轻量档回落到标准档欢呼，不再跨档错用。
 - `npm test` **518/0**；`node --check` 通过。CDP 实测：待办/天气右上角齿轮可见且能进设置；DS 极致下勾四象限任务，桌宠切 `pet-max-cheer.png`（修复前固定取 `pet-cheer.png`）；主窗勾今日时间块切当前档欢呼；计划窗勾同一块，主窗在 0.6 秒内切到当前档欢呼。
+
+## 2026-11-29 · 恢复 GitHub Actions 双平台构建
+
+- 恢复 `.github/workflows/build.yml`：顶层 `contents: read`，windows / macos job 各自 `contents: write`，两个 job 都先跑 `npm test`。
+- 第一次跑暴露 4 个跨平台测试问题：DS 人格 CRLF 比对、删除记录用 UTC 构造本地时间、两处路径没按平台 normalize；测试改为换行归一、本地时间构造、`path.resolve` / `path.join` 比较。
+- `macos-14` runner 已不可用，改用 `macos-15`。
+- electron-builder 在 CI 里默认尝试发布，Windows 构建完包后因没有 `GH_TOKEN` 失败；三个构建命令都加 `--publish never`，产物交给 `upload-artifact`。
+- macOS 的 zip 由 electron-builder 内置 7zip 压缩时会卡住数分钟，改为 `--mac dir` 后用系统 `ditto` 打包；macOS 产物从 dmg+zip 收敛为 arm64 zip。
+- 最终 `Build` run [46271616543](https://github.com/Yunochi0v0/desktop_pet_ds/actions/runs/46271616543) 双平台通过：`windows-build`（setup + portable）与 `macos-build`（arm64 zip）均已上传 artifact；tag push 时仍会自动挂到 Release。
+- `npm test` 518/0。
+
