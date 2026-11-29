@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const path = require('node:path');
 const sync = require('../src/hall/sync-profile');
 
 const DESKTOP_PATCH = `# desktop
@@ -70,8 +71,8 @@ test('web profile 的 package.json 对齐桌面版的 bundles 与依赖', () => 
 
 test('profile 路径跟着 DSH_HOME 走', () => {
   const paths = sync.profilePaths('desktop', { DSH_HOME: '/tmp/custom-dsh' });
-  assert.equal(paths.dir, '/tmp/custom-dsh/profiles/desktop');
-  assert.equal(sync.profilePaths('web', {}).dir.endsWith('/.dsh/profiles/web'), true);
+  assert.equal(paths.dir, path.resolve('/tmp/custom-dsh', 'profiles', 'desktop'));
+  assert.equal(sync.profilePaths('web', {}).dir.endsWith(path.join('.dsh', 'profiles', 'web')), true);
 });
 
 test('没有桌面版配置时给一句能看懂的话，而不是抛异常', async () => {

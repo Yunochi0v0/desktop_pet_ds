@@ -20,7 +20,8 @@ function rendererSystemPrompt() {
 
 test('PRESET_PERSONA.ds 与桌宠的 SYSTEM_PROMPT 一致', () => {
   const P = require('../src/model-presets');
-  assert.equal(P.PRESET_PERSONA.ds, rendererSystemPrompt(),
+  const normalize = (text) => String(text).replace(/\r\n/g, '\n');
+  assert.equal(normalize(P.PRESET_PERSONA.ds), normalize(rendererSystemPrompt()),
     'DS 人格两份不一致：改 src/renderer.js 的 SYSTEM_PROMPT 时，'
     + '同步改 src/model-presets.js 的 DS_PERSONA');
 });

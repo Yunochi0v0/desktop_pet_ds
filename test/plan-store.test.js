@@ -224,7 +224,7 @@ test('planRoot：PET_PLAN_DIR 优先于默认目录', () => {
   const old = process.env.PET_PLAN_DIR;
   process.env.PET_PLAN_DIR = '/tmp/x-plan';
   try {
-    assert.equal(P.planRoot(), '/tmp/x-plan');
+    assert.equal(P.planRoot(), path.resolve('/tmp/x-plan'));
   } finally {
     if (old == null) delete process.env.PET_PLAN_DIR;
     else process.env.PET_PLAN_DIR = old;

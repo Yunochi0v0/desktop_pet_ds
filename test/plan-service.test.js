@@ -144,7 +144,7 @@ test('删除：先进 30 天的删除记录，不是直接消失', () => {
   const { svc, root } = make('2026-11-29T10:00:00');
   const first = svc.load();
   const items = first.items.concat([
-    { id: 'del1', text: '被删掉的一条', completed: false, dueAt: Date.UTC(2026, 11, 1, 2), dueHasTime: true, priority: 0 },
+    { id: 'del1', text: '被删掉的一条', completed: false, dueAt: new Date(2026, 11, 1, 10, 0).getTime(), dueHasTime: true, priority: 0 },
   ]);
   assert.equal(svc.save(items, []).ok, true);
   assert.equal(svc.save(first.items, ['del1']).ok, true);
