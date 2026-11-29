@@ -2529,6 +2529,7 @@ function readMailConfig() {
       pass: parsed.pass,
       days: readMailMeta().days || 7,
       provider: parsed.provider || 'qq',
+      host: parsed.host || '',
     };
   } catch (err) {
     return null;
@@ -2538,12 +2539,13 @@ function readMailConfig() {
 function mailStatus() {
   const cfg = readMailConfig();
   const meta = readMailMeta();
-  if (!cfg) return { connected: false, addressMasked: '', days: meta.days || 7, provider: 'qq' };
+  if (!cfg) return { connected: false, addressMasked: '', days: meta.days || 7, provider: 'qq', host: '' };
   return {
     connected: true,
     addressMasked: mailService.maskAddress(cfg.user),
     days: cfg.days || 7,
     provider: cfg.provider || 'qq',
+    host: cfg.host || '',
     providerLabel: mailService.providerLabel(cfg.provider),
     lastSyncAt: meta.lastSyncAt || 0,
     lastCount: meta.lastCount || 0,
@@ -2571,6 +2573,7 @@ ipcMain.handle('mail:connect', async (event, cfg) => {
     user: v.config.user,
     pass: v.config.pass,
     provider: v.config.provider,
+    host: v.config.host,
   });
   if (!writeSecretEntries(entries)) return { ok: false, code: 'io', message: mailService.textFor('io') };
   writeMailMeta({ days: v.config.days, provider: v.config.provider, connectedAt: Date.now() });

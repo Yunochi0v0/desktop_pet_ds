@@ -261,6 +261,8 @@ const mailConnected = document.getElementById('mail-connected');
 const mailAddress = document.getElementById('mail-address');
 const mailLast = document.getElementById('mail-last');
 const mailProvider = document.getElementById('mail-provider');
+const mailHostRow = document.getElementById('mail-host-row');
+const mailHost = document.getElementById('mail-host');
 const mailUser = document.getElementById('mail-user');
 const mailPass = document.getElementById('mail-pass');
 const mailDays = document.getElementById('mail-days');
@@ -2274,6 +2276,8 @@ async function init() {
     });
   }
 
+  if (mailProvider) mailProvider.addEventListener('change', syncMailProviderFields);
+  syncMailProviderFields();
   if (mailTestBtn) mailTestBtn.addEventListener('click', onMailTest);
   if (shotBtn) shotBtn.addEventListener('click', onReadShot);
   // 截图识字用 macOS 的 Vision（mac-ocr 是 Mach-O），Windows 上没有，先不露按钮。
@@ -5676,6 +5680,20 @@ function renderMailSeen() {
   });
 }
 
+function syncMailProviderFields() {
+  const custom = Boolean(mailProvider && mailProvider.value === 'custom');
+  if (mailHostRow) mailHostRow.hidden = !custom;
+  const userHint = mailUser && mailUser.closest('.setting-row') && mailUser.closest('.setting-row').querySelector('small');
+  if (userHint) userHint.textContent = custom ? '学校 / 公司邮箱地址' : '你的QQ号@qq.com';
+  const passHint = mailPass && mailPass.closest('.setting-row') && mailPass.closest('.setting-row').querySelector('small');
+  if (passHint) passHint.textContent = custom ? '客户端专用密码或授权码' : '16 位，不是登录密码';
+  const guide = document.querySelector('.mail-guide');
+  if (guide) guide.hidden = custom;
+  if (mailUser && !mailUser.value) {
+    mailUser.placeholder = custom ? 'you@school.edu.cn' : (mailProvider && mailProvider.value === '163' ? 'you@163.com' : '12345@qq.com');
+  }
+}
+
 function renderMailStatus(status) {
   const st = status || { connected: false };
   const connected = Boolean(st.connected);
@@ -5684,6 +5702,7 @@ function renderMailStatus(status) {
   if (mailConnected) mailConnected.hidden = !connected;
   if (connected) {
     renderMailSeen();
+    if (st.provider === 'custom' && mailHost && !mailHost.value) mailHost.value = st.host || '';
     if (mailAddress) {
       mailAddress.textContent = st.addressMasked
         ? st.addressMasked + (st.providerLabel ? ' · ' + st.providerLabel : '')
@@ -5712,6 +5731,7 @@ async function loadMailStatus() {
 function mailConfigFromForm() {
   return {
     provider: (mailProvider && mailProvider.value) || 'qq',
+    host: String((mailHost && mailHost.value) || '').trim(),
     user: String((mailUser && mailUser.value) || '').trim(),
     pass: String((mailPass && mailPass.value) || '').replace(/\s+/g, ''),
     days: Number((mailDays && mailDays.value) || 7),

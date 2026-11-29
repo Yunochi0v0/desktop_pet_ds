@@ -35,3 +35,13 @@ test('provider：163 / iCloud 换 host，标签可读', () => {
   assert.equal(mail.providerLabel('icloud'), 'iCloud 邮箱');
   assert.equal(mail.providerLabel('unknown'), 'QQ 邮箱');
 });
+
+test('custom：自填学校 IMAP 地址，去协议/路径', () => {
+  const c = mail.normalizeConfig({ provider: 'custom', host: ' imaps://imap.xxx.edu.cn/imap ', user: 'a@xxx.edu.cn', pass: '12345678' });
+  assert.equal(c.host, 'imap.xxx.edu.cn');
+  assert.equal(c.provider, 'custom');
+  const bad = mail.validateConfig({ provider: 'custom', host: '', user: 'a@xxx.edu.cn', pass: '12345678' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.code, 'host');
+  assert.equal(mail.providerLabel('custom'), '学校 / 其他邮箱');
+});

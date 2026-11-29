@@ -13,6 +13,7 @@ const PROVIDERS = {
   qq: { host: 'imap.qq.com', port: 993, label: 'QQ 邮箱' },
   '163': { host: 'imap.163.com', port: 993, label: '163 邮箱' },
   icloud: { host: 'imap.mail.me.com', port: 993, label: 'iCloud 邮箱' },
+  custom: { host: '', port: 993, label: '学校 / 其他邮箱' },
 };
 
 const ERR_TEXT = {
@@ -20,6 +21,7 @@ const ERR_TEXT = {
   network: '连不上服务器，检查网络',
   tls: '加密握手失败，换个网络再试',
   folder: '找不到收件箱',
+  host: '填一下邮箱服务器的 IMAP 地址，比如 imap.xxx.edu.cn',
   rate: '试太频繁，等一分钟',
   io: '本地存不下凭据',
 };
@@ -39,6 +41,14 @@ function classifyError(err) {
   return 'network';
 }
 
+/** 只留主机名：允许 imap.xxx.edu.cn，去掉协议/路径/空格。 */
+function cleanHost(value) {
+  const raw = String(value == null ? '' : value).trim().toLowerCase();
+  if (!raw) return '';
+  const host = raw.replace(/^imaps?:\/\//, '').split('/')[0].split('@').pop();
+  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host) ? host : '';
+}
+
 function normalizeConfig(cfg) {
   const c = cfg || {};
   const user = String(c.user == null ? '' : c.user).trim();
@@ -46,8 +56,9 @@ function normalizeConfig(cfg) {
   const days = Math.max(1, Math.min(30, Number(c.days) || 7));
   const provider = PROVIDERS[c.provider] ? c.provider : 'qq';
   const preset = PROVIDERS[provider];
+  const host = provider === 'custom' ? cleanHost(c.host) : preset.host;
   return {
-    host: preset.host,
+    host: host,
     port: preset.port,
     secure: true,
     provider: provider,
@@ -61,6 +72,7 @@ function normalizeConfig(cfg) {
 function validateConfig(cfg) {
   const c = normalizeConfig(cfg);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.user)) return { ok: false, code: 'address' };
+  if (!c.host) return { ok: false, code: 'host' };
   if (c.pass.length < 8) return { ok: false, code: 'auth' };
   return { ok: true, config: c };
 }
