@@ -1759,6 +1759,9 @@ const state = {
   hitPadding: 6, // 命中判定容差（px），让球的边缘更好点
   margin: { right: 40, bottom: 80 }, // 初始位置距离屏幕右下的距离
   bubbleOpen: false, // 气泡是否展开
+  // 表达参数：只影响「怎么说」，不影响人格；四个旋钮的默认值在 express-params.js
+  express: (typeof ExpressParams === 'object' ? ExpressParams.normalize(null) : null),
+  expressPending: [], // 还没确认的观察（聊天里说「话短点」这类）
   moreOpen: false, // Phase 3.36：「其他」抽屉是否展开（纯显示层，不进 panel）
   bubblePos: { x: 0, y: 0 }, // 气泡左上角坐标
   bubbleSize: { w: BUBBLE_FALLBACK.w, h: BUBBLE_FALLBACK.h }, // 气泡实测尺寸
@@ -2176,6 +2179,8 @@ async function init() {
       speakEvent('absence', { scene: '主人隔了很久才回来，你终于又见到他' }).catch(() => {});
     }, 6000);
   }
+  loadExpress().catch(() => {});
+
   // 周报观察：等开机动画和模型连接稳定后再发，失败静默
   setTimeout(() => {
     maybeWriteWeeklyObservation().catch(() => {});
@@ -5348,6 +5353,121 @@ async function distillMemory() {
   } finally {
     state.distilling = false;
   }
+}
+
+// —— 表达参数：聊天里说出「话短点」「以后叫我阿鱼」这类话时，先记成一条待确认，
+//    他点「好」才写进 express.json 并影响之后的注入。不点就一直放着，不会偷偷改。 ——
+
+function loadExpressPending() {
+  try {
+    const raw = JSON.parse(store.getItem('pet_express_pending') || '[]');
+    return Array.isArray(raw) ? raw.filter((x) => x && x.key && x.label).slice(-4) : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveExpressPending() {
+  try {
+    store.setItem('pet_express_pending', JSON.stringify(state.expressPending.slice(-4)));
+  } catch (err) {
+    /* 存不下就只留在内存里 */
+  }
+}
+
+function captureExpressHints(text) {
+  if (typeof ExpressParams !== 'object') return;
+  const found = ExpressParams.observe(text);
+  if (!found.length) return;
+  const pending = state.expressPending.slice();
+  for (const item of found) {
+    if (state.express && state.express[item.key] === item.value) continue;
+    if (pending.some((p) => p.key === item.key && p.value === item.value)) continue;
+    pending.push({
+      id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      key: item.key,
+      value: item.value,
+      label: item.label,
+      reason: item.reason || '',
+    });
+  }
+  state.expressPending = pending.slice(-4);
+  saveExpressPending();
+  renderExpressSuggest();
+}
+
+function renderExpressSuggest() {
+  const box = document.getElementById('express-suggest');
+  if (!box) return;
+  box.textContent = '';
+  if (!state.expressPending.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  for (const item of state.expressPending) {
+    const card = document.createElement('div');
+    card.className = 'express-card';
+
+    const copy = document.createElement('div');
+    copy.className = 'express-copy';
+    const main = document.createElement('b');
+    main.textContent = item.label;
+    const why = document.createElement('small');
+    why.textContent = item.reason ? '（' + item.reason + '）' : '';
+    copy.appendChild(main);
+    copy.appendChild(why);
+
+    const actions = document.createElement('div');
+    actions.className = 'express-actions';
+    const yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'express-yes';
+    yes.textContent = '好';
+    yes.addEventListener('click', () => acceptExpress(item, true));
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'express-no';
+    no.textContent = '不用';
+    no.addEventListener('click', () => acceptExpress(item, false));
+    actions.appendChild(yes);
+    actions.appendChild(no);
+
+    card.appendChild(copy);
+    card.appendChild(actions);
+    box.appendChild(card);
+  }
+}
+
+async function acceptExpress(item, ok) {
+  state.expressPending = state.expressPending.filter((x) => x.id !== item.id);
+  saveExpressPending();
+  if (!ok) {
+    renderExpressSuggest();
+    return;
+  }
+  if (!api || typeof api.expressSet !== 'function') return;
+  const patch = {};
+  patch[item.key] = item.value;
+  try {
+    const res = await api.expressSet(patch);
+    if (res && res.ok && res.express) state.express = ExpressParams.normalize(res.express);
+  } catch (err) {
+    /* 失败就保持原样，下次再说 */
+  }
+  renderExpressSuggest();
+}
+
+async function loadExpress() {
+  if (!api || typeof api.expressGet !== 'function') return;
+  state.expressPending = loadExpressPending();
+  try {
+    const p = await api.expressGet();
+    state.express = (typeof ExpressParams === 'object' ? ExpressParams.normalize(p) : p);
+  } catch (err) {
+    /* 读不到就用默认值 */
+  }
+  renderExpressSuggest();
 }
 
 /**
@@ -9258,6 +9378,8 @@ function eventSystemBlock(kind) {
  */
 async function speakEvent(kind, options) {
   const opts = options || {};
+  // 「少主动」时，事件类搭话一律不开口；到点提醒不归这里管，不受影响
+  if (state.express && state.express.proactive === 0) return null;
   if (!eventCooled(kind)) return null;
   if (state.sending) return null;
   if (!api || !api.ai || typeof api.ai.complete !== 'function') return null;
@@ -9320,6 +9442,7 @@ function buildPayload(text, depthKey, opts) {
     tensionSystemBlock(),
     moodSystemBlock(currentMood()),
     memorySystemBlock(text),
+    typeof ExpressParams === 'object' ? ExpressParams.systemBlock(state.express) : '',
     sceneSystemBlock(),
     isEvent ? eventSystemBlock(opts.event) : '',
     `【本次回答的详细程度】${cfg.style}`,
@@ -10747,6 +10870,9 @@ async function onSend() {
     state.sending = false;
     updateSendState();
   };
+
+  // 表达参数：从这句话里找可改的说法，先记着，等他确认再生效（不打断这一轮回复）
+  captureExpressHints(text);
 
   // 待办口语指令：问今天几件 / 挪期 / 删 / 勾掉。命中就不进模型，避免污染聊天记忆。
   const todoReply = tryTodoIntent(text);

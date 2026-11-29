@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('planAPI', {
   files: (kind) => ipcRenderer.invoke('plan:files', kind),
   read: (kind, name) => ipcRenderer.invoke('plan:read', kind, name),
   summary: () => ipcRenderer.invoke('plan:summary'),
+  trend: () => ipcRenderer.invoke('weekly:trend'),
   day: () => ipcRenderer.invoke('journal:day'),
   note: (text) => ipcRenderer.invoke('journal:note', text),
   onChanged: (cb) => ipcRenderer.on('plan:changed', (_event, items) => cb(items)),

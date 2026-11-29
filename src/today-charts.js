@@ -93,7 +93,8 @@
     const o = opts || {};
     const raw = Array.isArray(values) ? values : [];
     const nums = raw.map((n) => (n == null ? null : Number(n)));
-    const max = Math.max(1, ...nums.filter((n) => Number.isFinite(n)));
+    const autoMax = Math.max(1, ...nums.filter((n) => Number.isFinite(n)));
+    const max = Number.isFinite(Number(o.max)) && Number(o.max) > 0 ? Number(o.max) : autoMax;
     const n = Math.max(1, nums.length - 1);
     const stepX = W / n;
 

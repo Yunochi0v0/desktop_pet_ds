@@ -451,6 +451,8 @@
 
             <p class="settings-note">好感由日常对话的语气累积，清聊天和情节记忆不会把它归零；它没有进度条，只作为她说话时的参考。</p>
 
+            <div id="express-suggest" class="express-suggest" hidden></div>
+
             <label class="setting-row memory-auto-row">
               <input type="checkbox" id="memory-auto" checked />
               <span>
@@ -980,6 +982,7 @@
     <script src="today-charts.js"></script>
     <script src="todo-parse.js"></script>
     <script src="daily-summary.js"></script>
+  <script src="express-params.js"></script>
     <!-- 工作台胶囊的文案/优先级：纯函数，单测里直接 require -->
     <script src="hall-chip-content.js"></script>
     <!-- 亲密度 / 心结：纯函数，单测里直接 require（必须在 renderer.js 之前） -->

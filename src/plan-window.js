@@ -152,6 +152,7 @@ function render() {
 
   renderStats(pending.length, done.length);
   renderCharts(pending);
+  renderTrend();
   if (!el.note.value && state.note) el.note.value = state.note;
 }
 
@@ -369,6 +370,32 @@ function weekBuckets(items) {
     cum.push(i <= todayIdx ? sum : null);
   }
   return { values: values, total: total, todayIdx: todayIdx, cum: cum };
+}
+
+/** 最近 8 周完成率：读每周周报里的「完成 N/M（P%）」，画一条小折线。 */
+async function renderTrend() {
+  const box = document.getElementById('win-trend');
+  const note = document.getElementById('win-trend-note');
+  if (!box) return;
+  let points = [];
+  try {
+    const res = await api.trend();
+    points = res && Array.isArray(res.points) ? res.points : [];
+  } catch (err) {
+    points = [];
+  }
+  if (!points.length) {
+    box.innerHTML = '<div class="chart-empty">还没有第二周的周报</div>';
+    if (note) note.textContent = '';
+    return;
+  }
+  const values = points.map((p) => p.pct);
+  box.innerHTML = PetCharts.line(values, { label: '最近 8 周完成率', max: 100 });
+  if (note) {
+    note.textContent = values.length > 1
+      ? values[values.length - 1] + '%（上周 ' + values[values.length - 2] + '%）'
+      : values[0] + '%';
+  }
 }
 
 function renderCharts(pending) {

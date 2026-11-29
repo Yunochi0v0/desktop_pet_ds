@@ -832,6 +832,14 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /** 在 Finder / 资源管理器里定位计划文件夹 */
+  expressGet() {
+    return ipcRenderer.invoke('express:get');
+  },
+
+  expressSet(patch) {
+    return ipcRenderer.invoke('express:set', patch || {});
+  },
+
   weeklyPending() {
     return ipcRenderer.invoke('weekly:pending');
   },

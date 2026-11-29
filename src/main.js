@@ -69,6 +69,7 @@ const {
   formatClock,
 } = require('./reminder'); // [AI-GEN] Phase 5.1：延时提醒
 const { PlanService } = require('./plan-service');
+const expressParams = require('./express-params');
 const weeklyStore = require('./weekly-store');
 const archiveStore = require('./archive-store');
 const memoryStore = require('./memory-store');
@@ -2426,6 +2427,52 @@ function broadcastPlan(items) {
   }
 }
 
+// 表达参数：四个旋钮（主动/长度/免打扰/称呼），存 userData/express.json。
+// 它只影响「怎么说」，不影响人格；读写都走 IPC，渲染层不直接碰文件。
+function expressFile() {
+  return path.join(app.getPath('userData'), 'express.json');
+}
+
+function readExpress() {
+  try {
+    return expressParams.normalize(JSON.parse(fs.readFileSync(expressFile(), 'utf8')));
+  } catch (err) {
+    return expressParams.normalize(null);
+  }
+}
+
+function writeExpress(patch) {
+  const next = expressParams.normalize(Object.assign(readExpress(), patch || {}));
+  const file = expressFile();
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+  return next;
+}
+
+ipcMain.handle('express:get', (event) => {
+  if (!isTrustedSender(event)) return expressParams.normalize(null);
+  return readExpress();
+});
+
+ipcMain.handle('express:set', (event, patch) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  if (!patch || typeof patch !== 'object') return { ok: false, code: 'patch' };
+  try {
+    const next = writeExpress(patch);
+    // 改完参数后，待办提醒按新的免打扰时段重排一次
+    try {
+      const cur = planService ? planService.current() : null;
+      if (cur && Array.isArray(cur.items)) syncTodoReminders(cur.items);
+    } catch (err) {
+      /* 提醒重排失败不影响保存 */
+    }
+    return { ok: true, express: next };
+  } catch (err) {
+    return { ok: false, code: 'io' };
+  }
+});
+
 function syncTodoReminders(items) {
   if (!Array.isArray(items)) return;
   const r = initReminders();
@@ -2446,7 +2493,9 @@ function syncTodoReminders(items) {
     }
     keep.add(id);
     if (map[id]) continue;
-    const res = r.add('待办：' + String(it.text || '').slice(0, 60), due);
+    // 落在免打扰时段里的到点提醒，顺延到时段结束
+    const at = expressParams.deferOutOfQuiet(due, readExpress());
+    const res = r.add('待办：' + String(it.text || '').slice(0, 60), at);
     if (res && res.ok && res.item) map[id] = res.item.id;
   }
 
@@ -2585,6 +2634,38 @@ const PLAN_REL_RE = /^[^/\\]+(?:\/[^/\\]+)?\.md$/;
 
 const WEEKLY_OBS_START = '<!-- pet:obs:start -->';
 const WEEKLY_OBS_END = '<!-- pet:obs:end -->';
+
+ipcMain.handle('weekly:trend', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, points: [] };
+  try {
+    const root = planStore.planRoot();
+    const dir = path.join(root, '日记');
+    const list = [];
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch (err) {
+      names = [];
+    }
+    for (const name of names) {
+      const m = /^(\d{4}-W\d{2})-周报\.md$/.exec(name);
+      if (!m) continue;
+      let text = '';
+      try {
+        text = fs.readFileSync(path.join(dir, name), 'utf8');
+      } catch (err) {
+        continue;
+      }
+      const hit = /完成\s*(\d+)\s*\/\s*(\d+)（(\d+)%）/.exec(text);
+      if (!hit) continue;
+      list.push({ week: m[1], done: Number(hit[1]), total: Number(hit[2]), pct: Number(hit[3]) });
+    }
+    list.sort((a, b) => (a.week < b.week ? -1 : a.week > b.week ? 1 : 0));
+    return { ok: true, points: list.slice(-8) };
+  } catch (err) {
+    return { ok: false, points: [] };
+  }
+});
 
 ipcMain.handle('weekly:pending', (event) => {
   if (!isTrustedSender(event)) return { ok: false };

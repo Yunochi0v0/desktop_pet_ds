@@ -4665,3 +4665,66 @@ body.is-asleep *::after {
 .carry-keep:hover {
   background: #ffffff;
 }
+
+/* 表达参数：等待确认的小卡片（设置页） */
+.express-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+
+.express-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(77, 107, 254, 0.22);
+  border-radius: 10px;
+  background: rgba(77, 107, 254, 0.07);
+}
+
+.express-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: #26324a;
+}
+
+.express-copy b {
+  font-weight: 600;
+}
+
+.express-copy small {
+  color: #7b8aa6;
+  font-size: 10px;
+}
+
+.express-actions {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.express-actions button {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.express-yes {
+  background: #4d6bfe;
+  color: #ffffff;
+}
+
+.express-no {
+  background: transparent;
+  border-color: rgba(120, 150, 210, 0.35);
+  color: #5d6b85;
+}
