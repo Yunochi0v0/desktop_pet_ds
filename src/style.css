@@ -5084,3 +5084,155 @@ body.is-asleep *::after {
   color: #d0742c;
   font-weight: 600;
 }
+
+/* 待办页里的「本周安排」栏 */
+.today-plan {
+  margin: 2px 0 8px;
+  padding: 9px 10px;
+  border: 1px solid rgba(120, 150, 210, 0.16);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.plan-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.plan-head b {
+  font-size: 11.5px;
+  color: #26324a;
+}
+
+.plan-range {
+  flex: 1;
+  font-size: 10px;
+  color: #8b98b0;
+}
+
+.plan-make {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid rgba(77, 107, 254, 0.28);
+  border-radius: 999px;
+  background: rgba(77, 107, 254, 0.08);
+  color: #4d6bfe;
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.plan-empty {
+  margin: 2px 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #8b98b0;
+}
+
+.plan-day + .plan-day {
+  margin-top: 6px;
+}
+
+.plan-day-head {
+  font-size: 10px;
+  color: #8b98b0;
+  margin-bottom: 2px;
+}
+
+.plan-day-head.is-today {
+  color: #4d6bfe;
+  font-weight: 600;
+}
+
+.plan-block {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  border-top: 1px dashed rgba(120, 150, 210, 0.14);
+}
+
+.plan-time {
+  flex: 0 0 70px;
+  font-size: 10px;
+  color: #4d6bfe;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.plan-copy b {
+  font-size: 11px;
+  font-weight: 600;
+  color: #26324a;
+}
+
+.plan-copy small {
+  font-size: 10px;
+  line-height: 1.4;
+  color: #7b8aa6;
+}
+
+.plan-pick-title {
+  margin: 2px 0 4px;
+  font-size: 11px;
+  color: #26324a;
+}
+
+.plan-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 11px;
+  color: #26324a;
+}
+
+.plan-pick-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-pick-row em {
+  flex: 0 0 auto;
+  font-style: normal;
+  font-size: 9px;
+  color: #8b98b0;
+}
+
+.plan-pick-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.plan-go,
+.plan-cancel {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.plan-go {
+  border: 1px solid #4d6bfe;
+  background: #4d6bfe;
+  color: #fff;
+}
+
+.plan-cancel {
+  border: 1px solid rgba(120, 150, 210, 0.24);
+  background: transparent;
+  color: #7b8aa6;
+}
