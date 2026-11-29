@@ -5273,3 +5273,6 @@ body.is-asleep *::after {
 
 .plan-act { border: 1px solid #dbe4f4; background: #fff; color: #4d6bfe; border-radius: 999px; font: inherit; font-size: 10px; padding: 1px 8px; margin-left: 4px; cursor: pointer; }
 .plan-act--drop { color: #a06a62; }
+
+.plan-fixed { display: flex; flex-direction: column; gap: 1px; margin: 0 0 6px; padding: 6px 8px; border-radius: 9px; background: rgba(120,150,210,.08); font-size: 10.5px; color: #5d6f8f; }
+.plan-fixed b { color: #3f5bd6; font-weight: 600; }

@@ -6139,6 +6139,69 @@ async function splitMailDraft(id) {
 }
 
 /** 把模型给的 {drafts:[…]} 变成本地草稿，过滤重复、限 5 条。 */
+const MAIL_EVENTS_KEY = 'pet_mail_events';
+const MAIL_INFO_KEY = 'pet_mail_info';
+
+function readMailEvents() {
+  try {
+    const v = JSON.parse(store.getItem(MAIL_EVENTS_KEY) || '[]');
+    return Array.isArray(v) ? v.filter((e) => e && e.at) : [];
+  } catch (err) { return []; }
+}
+
+function readMailInfo() {
+  try {
+    const v = JSON.parse(store.getItem(MAIL_INFO_KEY) || '[]');
+    return Array.isArray(v) ? v : [];
+  } catch (err) { return []; }
+}
+
+/** 停水、会议、考试这类「有时间的通知」：不算待办，但排计划要避开。 */
+function saveMailEvents(list) {
+  if (!Array.isArray(list) || !list.length) return 0;
+  const now = Date.now();
+  const existing = readMailEvents();
+  const seen = new Set(existing.map((e) => (e.title + '|' + e.at).toLowerCase()));
+  let added = 0;
+  list.forEach((item) => {
+    if (!item || !item.title || !item.at) return;
+    const key = (String(item.title) + '|' + item.at).toLowerCase();
+    if (seen.has(key) || item.at < now - 86400000) return;
+    seen.add(key);
+    existing.push({
+      title: String(item.title).slice(0, 40),
+      at: item.at,
+      hasTime: !!item.hasTime,
+      from: String(item.from || '').slice(0, 30),
+      why: String(item.why || '').slice(0, 60),
+    });
+    added += 1;
+  });
+  existing.sort((a, b) => a.at - b.at);
+  try { store.setItem(MAIL_EVENTS_KEY, JSON.stringify(existing.slice(-40))); } catch (err) {}
+  return added;
+}
+
+/** 推荐软件、纯通知：只记一笔，不进待办、不进计划。 */
+function saveMailInfo(list) {
+  if (!Array.isArray(list) || !list.length) return 0;
+  let existing = [];
+  try { existing = JSON.parse(store.getItem(MAIL_INFO_KEY) || '[]'); } catch (err) { existing = []; }
+  if (!Array.isArray(existing)) existing = [];
+  const seen = new Set(existing.map((e) => String(e.title || '').toLowerCase()));
+  let added = 0;
+  list.forEach((item) => {
+    if (!item || !item.title) return;
+    const key = String(item.title).toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    existing.push({ title: String(item.title).slice(0, 40), from: String(item.from || '').slice(0, 30), why: String(item.why || '').slice(0, 60), at: Date.now() });
+    added += 1;
+  });
+  try { store.setItem(MAIL_INFO_KEY, JSON.stringify(existing.slice(-40))); } catch (err) {}
+  return added;
+}
+
 function mergeMailDrafts(raw, messages, kind) {
   const list = Array.isArray(raw) ? raw : [];
   const existing = readMailDrafts();
@@ -6298,16 +6361,28 @@ async function onReadShot() {
   }
 }
 
+function itemDueAt(text) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$/.exec(String(text || '').trim());
+  if (!m) return null;
+  const dt = new Date(m[1] + 'T' + (m[2] || '09:00') + ':00');
+  if (!Number.isFinite(dt.getTime())) return null;
+  if (dt.getTime() < Date.now() - 86400000) return null;
+  return { at: dt.getTime(), hasTime: !!m[2] };
+}
+
 async function triageMail(messages) {
   if (!Array.isArray(messages) || !messages.length) return [];
   if (!api || !api.ai || typeof api.ai.complete !== 'function') return [];
 
   const system = [
     '你是收件箱助理。下面是一批邮件（发件人 / 标题 / 正文前 600 字 / 时间）。',
-    '只挑「需要他本人做点什么」或「有明确截止」的，输出一个 JSON 对象：',
-    '{"drafts":[{"title":"不超过20字","due":"YYYY-MM-DD HH:mm 或空","from":"谁","why":"一句话"}]}',
-    '规则：广告、订阅、通知、验证码、账单提醒一律跳过；没有明确要做的事也跳过；',
-    '最多 5 条；不确定就不写；不要解释、不要 Markdown。',
+    '把每封邮件分成三类，输出一个 JSON 对象：',
+    '{"items":[{"kind":"action|event|info","title":"不超过20字","due":"YYYY-MM-DD HH:mm 或空","from":"谁","why":"一句话"}]}',
+    'action = 需要他本人做点什么（催作业、交材料、回复、缴费），会变成待办；',
+    'event = 有明确时间的通知（停水停电、会议、考试、讲座、课程调整），会进「固定安排」，不算待办；',
+    'info = 只是通知/推荐（老师推荐软件、订阅、系统通知、广告、验证码），不进行动清单。',
+    'due 只有 event 和 action 需要；info 留空。广告/验证码可以整封跳过。',
+    '最多 8 条；不确定就归 info；不要解释、不要 Markdown。',
     '当前日期是 ' + new Date().toLocaleDateString('sv-SE') + '（年份以此为准）。',
   ].join('\n');
 
@@ -6338,8 +6413,26 @@ async function triageMail(messages) {
   }
 
   const data = extractJsonObject(content);
-  if (!data || !Array.isArray(data.drafts)) return [];
-  return mergeMailDrafts(data.drafts, messages, 'mail');
+  if (!data) return [];
+  const rawItems = Array.isArray(data.items) ? data.items : (Array.isArray(data.drafts) ? data.drafts : []);
+  const actions = [];
+  const events = [];
+  const infos = [];
+  rawItems.forEach((it) => {
+    if (!it || typeof it !== 'object') return;
+    const kind = String(it.kind || 'action').toLowerCase();
+    if (kind === 'event') {
+      const parsed = itemDueAt(it.due);
+      if (parsed && parsed.at) events.push({ title: it.title, at: parsed.at, hasTime: parsed.hasTime, from: it.from, why: it.why });
+    } else if (kind === 'info') {
+      infos.push({ title: it.title, from: it.from, why: it.why });
+    } else {
+      actions.push(it);
+    }
+  });
+  saveMailEvents(events);
+  saveMailInfo(infos);
+  return mergeMailDrafts(actions, messages, 'mail');
 }
 
 /** 同步 + 提炼；auto=true 时安静跑，不弹错误。 */
@@ -12340,6 +12433,22 @@ function renderTodayPlan() {
   const schedule = readSchedule();
   if (planRange) planRange.textContent = planRangeText(schedule);
   planBody.textContent = '';
+  const fixed = readMailEvents().filter((e) => e.at >= Date.now() - 86400000).slice(0, 4);
+  if (fixed.length) {
+    const box = document.createElement('div');
+    box.className = 'plan-fixed';
+    const title = document.createElement('b');
+    title.textContent = '固定安排';
+    box.appendChild(title);
+    fixed.forEach((e) => {
+      const line = document.createElement('span');
+      const d = new Date(e.at);
+      const stamp = (d.getMonth() + 1) + '-' + d.getDate() + (e.hasTime ? ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '');
+      line.textContent = stamp + ' ' + e.title;
+      box.appendChild(line);
+    });
+    planBody.appendChild(box);
+  }
   if (!schedule) {
     const empty = document.createElement('p');
     empty.className = 'plan-empty';
@@ -12472,6 +12581,7 @@ async function buildSchedule(opts) {
     prefs.time === 'morning' ? '他偏好把事排在上午：主要安排在 09:00—12:00。' : '',
     prefs.time === 'evening' ? '他偏好把事排在晚上：主要安排在 19:00—22:00。' : '',
     prefs.weekend === 'less' ? '周末少排：周六周日最多各一段。' : '',
+    (() => { const ev = readMailEvents().slice(0, 5); return ev.length ? '这些是邮件里读到的固定安排，不要占用：' + ev.map((e) => { const d = new Date(e.at); return (d.getMonth() + 1) + '-' + d.getDate() + ' ' + (e.hasTime ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' : '') + e.title; }).join('；') + '。' : ''; })(),
     (() => { const st = planMissStats(); const worst = Object.entries(st).filter(([, v]) => v.miss >= 2).sort((a, b) => b[1].miss - a[1].miss).slice(0, 3); return worst.length ? '他过去没做完过的安排：' + worst.map(([k, v]) => k + '（错过 ' + v.miss + ' 次）').join('、') + '；这些要拆得更小、放到前面、留缓冲。' : ''; })(),
     (() => { const lp = readLongPlan(); if (!lp) return ''; const wk = longWeek(lp); const ph = longPhaseAt(lp, wk); return '长计划：《' + lp.goal + '》第 ' + wk + '/' + lp.totalWeeks + ' 周，当前阶段「' + (ph ? ph.name : '') + '」：' + (ph ? ph.goal : '') + '。这周只排这个阶段的事。'; })(),
     'summary 用你自己的口吻（像平常说话），一句话说为什么这样排；action 必须可执行。',
