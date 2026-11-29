@@ -20,6 +20,9 @@ const store = require('./plan-store');
 const DONE_FILE = '.done-at.json';
 const DONE_TTL_MS = 120 * 24 * 60 * 60 * 1000;
 
+// 删掉的计划条目不直接消失：先写进 归档/计划/删除记录/，留 30 天能找回来。
+const DELETED_KEEP_DAYS = 30;
+
 function toStore(todo) {
   const t = store.normalizeTodo({
     id: todo && todo.id != null ? String(todo.id) : '',
@@ -135,6 +138,7 @@ class PlanService {
     this.file = week.file;
     this.done = null;
     this.base = this.applyDone(week.items);
+    this.cleanupDeleted();
 
     // 上周没做完的：只读出来给界面问一句，不自动挪、也不改上周文件。
     const carry = [];
@@ -200,6 +204,10 @@ class PlanService {
       return !before || !store.sameItem(before, mine);
     });
 
+    if (gone.length) {
+      const goneSet = new Set(gone);
+      this.archiveDeleted(this.base.filter((it) => goneSet.has(it.id)));
+    }
     const nextText = store.applyChanges(diskText, { upserts: upserts, deletes: gone });
     const wrote = store.writePlan(this.file, nextText, diskSha);
     if (!wrote.ok) return { ok: false, code: wrote.code || 'io', file: this.file };
@@ -213,6 +221,55 @@ class PlanService {
       items: merged.items.map(toRenderer),
       conflicts: merged.conflicts,
     };
+  }
+
+  /** 删除记录文件：归档/计划/删除记录/YYYY-MM-DD.md */
+  deletedFile(now) {
+    const day = new Date(now).toLocaleDateString('sv-SE');
+    const root = this.root || store.planRoot();
+    return path.join(root, '归档', '计划', '删除记录', day + '.md');
+  }
+
+  archiveDeleted(items) {
+    if (!Array.isArray(items) || !items.length) return;
+    const now = this.now();
+    const file = this.deletedFile(now);
+    const lines = items
+      .filter((it) => it && it.text)
+      .map((it) => {
+        const due = it.dueAt ? '（原截止 ' + store.formatDue(it.dueAt, it.dueHasTime) + '）' : '';
+        return '- ' + it.text + due;
+      });
+    if (!lines.length) return;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\n*$/, '\n') : '# ' + path.basename(file, '.md') + ' 删掉的计划\n';
+      fs.writeFileSync(file, old + lines.join('\n') + '\n', 'utf8');
+    } catch (err) {
+      // 归档写不进去不挡删除
+    }
+  }
+
+  /** 删除记录只留 30 天 */
+  cleanupDeleted() {
+    const root = this.root || store.planRoot();
+    const dir = path.join(root, '归档', '计划', '删除记录');
+    const cutoff = this.now() - DELETED_KEEP_DAYS * 86400000;
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch (err) {
+      return;
+    }
+    for (const name of names) {
+      if (!/^\d{4}-\d{2}-\d{2}\.md$/.test(name)) continue;
+      const file = path.join(dir, name);
+      try {
+        if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file);
+      } catch (err) {
+        /* 单个删不掉就跳过 */
+      }
+    }
   }
 
   current() {

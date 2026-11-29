@@ -793,7 +793,7 @@ const ABSENCE_MS = 8 * 60 * 60 * 1000;
 // Phase 3.33：情节记忆（中期）
 //
 // chat_history 只是「最近说了什么」，滚过去就没了；
-// episodes 是「发生过什么」：{ id, ts, topic, text, importance, hits }。
+// episodes 是「发生过什么」：{ id, ts, topic, text, importance, hits, lastHit }。
 //   · text 用**她的视角**写，不是原话摘录 —— 这是记忆有人格的关键；
 //   · importance 0..1，决定召回权重和遗忘速度；
 //   · hits 记录被想起过几次，常用的记忆更牢。
@@ -836,6 +836,7 @@ const TODO_STORAGE_KEY = 'pet_todos';
 const TODO_MAX_LEN = 120;
 // P0：四象限优先级，0 重要且紧急 / 1 重要不紧急 / 2 不重要但紧急 / 3 都不占
 const TODO_PRIORITY_DEFAULT = 1;
+const TODO_DAILY_LIMIT = 5;
 const TODO_QUADRANTS = ['重要且紧急', '重要不紧急', '不重要但紧急', '都不占'];
 /** 完成一件：桌宠切到欢呼差分，持续 4.2 秒 */
 const TODO_CHEER_MS = 4200;
@@ -3532,6 +3533,13 @@ function addTodo(source) {
   const dueHasTime = Boolean(parsed && parsed.dueHasTime);
   const priority = parsed && parsed.priority != null ? parsed.priority : TODO_PRIORITY_DEFAULT;
 
+  // 每天最多记 5 件：超了先问一句，别把一天排成一堵墙
+  const today = new Date().toDateString();
+  const todays = state.todos.filter((t) => t.createdAt && new Date(t.createdAt).toDateString() === today).length;
+  if (todays >= TODO_DAILY_LIMIT && !window.confirm('今天已经记了 ' + TODO_DAILY_LIMIT + ' 件了，还要再加一件吗？')) {
+    return false;
+  }
+
   state.todos.push({
     id: makeTodoId(),
     text: text,
@@ -3791,6 +3799,81 @@ function showCarryBanner() {
   todoCarry.hidden = false;
 }
 
+// ---- 「放了好几天，还做吗」：过期 3 天以上的待办，每天问一次 ----
+const STALE_DAYS = 3;
+
+function staleSeenMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('pet_stale_seen') || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function markStaleSeen(id) {
+  const map = staleSeenMap();
+  map[String(id)] = new Date().toLocaleDateString('sv-SE');
+  try {
+    localStorage.setItem('pet_stale_seen', JSON.stringify(map));
+  } catch (err) {
+    /* 存不进去就下次再问 */
+  }
+}
+
+function staleTodos() {
+  const seen = staleSeenMap();
+  const today = new Date().toLocaleDateString('sv-SE');
+  const cutoff = Date.now() - STALE_DAYS * 86400000;
+  return state.todos.filter(
+    (todo) =>
+      !todo.completed &&
+      todo.dueAt &&
+      todo.dueAt < cutoff &&
+      seen[String(todo.id)] !== today
+  );
+}
+
+function hideStaleBanner() {
+  const box = document.getElementById('today-stale');
+  if (box) box.hidden = true;
+}
+
+function showStaleBanner() {
+  const box = document.getElementById('today-stale');
+  const text = document.getElementById('stale-text');
+  if (!box || !text) return;
+  const items = staleTodos();
+  if (!items.length) {
+    box.hidden = true;
+    return;
+  }
+  text.textContent =
+    '「' + items[0].text.slice(0, 12) + '」' + (items.length > 1 ? ' 等 ' + items.length + ' 件' : '') + '放了 ' + STALE_DAYS + ' 天以上，还做吗？';
+  box.hidden = false;
+}
+
+function staleKeep() {
+  const until = Date.now() + STALE_DAYS * 86400000;
+  staleTodos().forEach((todo) => {
+    todo.dueAt = until;
+    todo.dueHasTime = false;
+    markStaleSeen(todo.id);
+  });
+  hideStaleBanner();
+  persistTodos();
+}
+
+function staleDrop() {
+  staleTodos().forEach((todo) => deleteTodo(todo.id));
+  hideStaleBanner();
+}
+
+function staleLater() {
+  staleTodos().forEach((todo) => markStaleSeen(todo.id));
+  hideStaleBanner();
+}
+
 function markCarrySeen() {
   if (!state.planWeekKey) return;
   try {
@@ -3851,6 +3934,12 @@ function initTodo() {
 
   if (carryMove) carryMove.addEventListener('click', moveCarryToThisWeek);
   if (carryKeep) carryKeep.addEventListener('click', keepCarryInLastWeek);
+  const staleKeepBtn = document.getElementById('stale-keep');
+  const staleDropBtn = document.getElementById('stale-drop');
+  const staleLaterBtn = document.getElementById('stale-later');
+  if (staleKeepBtn) staleKeepBtn.addEventListener('click', staleKeep);
+  if (staleDropBtn) staleDropBtn.addEventListener('click', staleDrop);
+  if (staleLaterBtn) staleLaterBtn.addEventListener('click', staleLater);
 
   // 文件是唯一事实来源：能读到就以文件为准，读不到再把本地缓存迁过去
   if (!api || typeof api.planLoad !== 'function') return;
@@ -3864,8 +3953,12 @@ function initTodo() {
         state.todos = res.items.map(normalizeTodo).filter(Boolean);
         renderTodos();
         persistTodos(); // 顺手把 localStorage 对齐到文件
+        showStaleBanner();
       } else if (state.todos.length) {
         persistTodos(); // 老用户第一次升级：本地待办写进本周文件
+        showStaleBanner();
+      } else {
+        showStaleBanner();
       }
     })
     .catch((err) => {
@@ -5123,6 +5216,7 @@ function normalizeEpisode(entry) {
       ? Math.min(1, Math.max(0, importanceRaw))
       : 0.5,
     hits: Number.isFinite(Number(entry.hits)) ? Math.max(0, Math.floor(Number(entry.hits))) : 0,
+    lastHit: Number.isFinite(Number(entry.lastHit)) ? Math.max(0, Number(entry.lastHit)) : 0,
   };
 }
 
@@ -5217,7 +5311,10 @@ function recallEpisodes(query, limit) {
     if (!overlap) continue;
 
     const sim = overlap / Math.max(1, Math.min(q.size, 8));
-    const importance = clamp(Number(episode.importance) || 0.5, 0, 1);
+    let importance = clamp(Number(episode.importance) || 0.5, 0, 1);
+    // 90 天没被想起的记忆降权（只影响这一轮召回，不改存档）
+    const lastHit = Number(episode.lastHit) || 0;
+    if (lastHit && now - lastHit > 90 * 86400000) importance *= 0.5;
     const ageDays = Math.max(0, (now - (Number(episode.ts) || now)) / 86400000);
     const recency = 1 / (1 + ageDays / 14);
     const score = sim * 0.62 + importance * 0.28 + recency * 0.1;
@@ -5229,7 +5326,10 @@ function recallEpisodes(query, limit) {
 
   // 被想起过的记忆更牢：只加计数，不改分数（分数每轮重算，才不会越滚越偏）
   if (top.length) {
-    for (const item of top) item.episode.hits = (Number(item.episode.hits) || 0) + 1;
+    for (const item of top) {
+      item.episode.hits = (Number(item.episode.hits) || 0) + 1;
+      item.episode.lastHit = now;
+    }
     writeEpisodes(state.episodes);
   }
   return top.map((item) => item.episode);

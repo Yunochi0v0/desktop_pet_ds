@@ -452,6 +452,9 @@ function addItem(text, priority) {
   const parsed = window.TodoParse ? window.TodoParse.parse(text) : null;
   const clean = String((parsed && parsed.text) || text).trim();
   if (!clean) return;
+  const today = new Date().toDateString();
+  const todays = state.items.filter((it) => it.createdAt && new Date(it.createdAt).toDateString() === today).length;
+  if (todays >= 5 && !window.confirm('今天已经记了 5 件了，还要再加一件吗？')) return;
   const item = normalize({
     id: newId(),
     text: clean,

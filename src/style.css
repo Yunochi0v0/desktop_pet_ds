@@ -4968,3 +4968,9 @@ body.is-asleep *::after {
 .shot-note[hidden] {
   display: none;
 }
+
+/* 「放了好几天」提示：琥珀色，比跨周提示更轻 */
+.today-stale {
+  border-color: rgba(223, 163, 92, 0.45);
+  background: linear-gradient(180deg, rgba(255, 246, 232, 0.95), rgba(255, 250, 242, 0.9));
+}

@@ -139,3 +139,37 @@ test('load：上周没做完的会带出来（只读，不改上周文件）', (
   assert.equal(res.carry[0].priority, 2);
   assert.ok(fs.readFileSync(prevFile, 'utf8').includes('^old1'));
 });
+
+test('删除：先进 30 天的删除记录，不是直接消失', () => {
+  const { svc, root } = make('2026-11-29T10:00:00');
+  const first = svc.load();
+  const items = first.items.concat([
+    { id: 'del1', text: '被删掉的一条', completed: false, dueAt: Date.UTC(2026, 11, 1, 2), dueHasTime: true, priority: 0 },
+  ]);
+  assert.equal(svc.save(items, []).ok, true);
+  assert.equal(svc.save(first.items, ['del1']).ok, true);
+
+  const raw = fs.readFileSync(svc.current().file, 'utf8');
+  assert.doesNotMatch(raw, /被删掉的一条/);
+
+  const dir = path.join(root, '归档', '计划', '删除记录');
+  const names = fs.readdirSync(dir);
+  assert.equal(names.length, 1);
+  const log = fs.readFileSync(path.join(dir, names[0]), 'utf8');
+  assert.match(log, /被删掉的一条/);
+  assert.match(log, /2026-12-01 10:00/);
+});
+
+test('删除记录：超过 30 天的文件会被清掉', () => {
+  const { root } = make('2026-11-29T10:00:00');
+  const dir = path.join(root, '归档', '计划', '删除记录');
+  fs.mkdirSync(dir, { recursive: true });
+  const oldFile = path.join(dir, '2026-10-01.md');
+  fs.writeFileSync(oldFile, '- 很旧的一条\n', 'utf8');
+  const old = new Date('2026-10-01T00:00:00Z');
+  fs.utimesSync(oldFile, old, old);
+
+  const svc = new PlanService({ root, now: () => new Date('2026-11-29T10:00:00').getTime() });
+  svc.load();
+  assert.equal(fs.existsSync(oldFile), false);
+});
