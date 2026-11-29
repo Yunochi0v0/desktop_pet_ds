@@ -5236,3 +5236,24 @@ body.is-asleep *::after {
   background: transparent;
   color: #7b8aa6;
 }
+
+/* 「让她自己排」：主按钮；「选着排」降成次按钮 */
+.plan-auto {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid #4d6bfe;
+  border-radius: 999px;
+  background: #4d6bfe;
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.plan-auto:hover { background: #3f5bd6; }
+.plan-confirm-note {
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: #5b6b88;
+}
+.plan-block--pick { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.plan-block--pick input { margin-top: 3px; accent-color: #4d6bfe; }
