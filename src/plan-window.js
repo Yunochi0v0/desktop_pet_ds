@@ -496,7 +496,7 @@ function addItem(text, priority, requireDue) {
     createdAt: Date.now(),
     dueAt: dueAt,
     dueHasTime: Boolean(parsed && parsed.dueHasTime),
-    priority: priority == null ? (parsed && parsed.priority != null ? parsed.priority : 1) : priority,
+    priority: priority == null ? (parsed && parsed.priority != null ? parsed.priority : 3) : priority,
     source: 'manual',
   });
   state.items.push(item);

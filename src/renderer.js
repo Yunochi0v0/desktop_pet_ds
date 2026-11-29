@@ -869,7 +869,7 @@ const TODO_STORAGE_KEY = 'pet_todos';
 /** 单条任务最长 120 字：和 input 的 maxlength 保持一致，防手改 storage 塞长文 */
 const TODO_MAX_LEN = 120;
 // P0：四象限优先级，0 重要且紧急 / 1 重要不紧急 / 2 不重要但紧急 / 3 都不占
-const TODO_PRIORITY_DEFAULT = 1;
+const TODO_PRIORITY_DEFAULT = 3; // 默认落「都不占」，用户再拖去象限
 const TODO_DAILY_LIMIT = 5;
 const TODO_QUADRANTS = ['重要且紧急', '重要不紧急', '不重要但紧急', '都不占'];
 /** 完成一件：桌宠切到欢呼差分，持续 4.2 秒 */
@@ -3521,8 +3521,10 @@ function compareTodo(a, b) {
 
 /** 全量重渲染。数据一变就调用它，界面永远不会和 state 不一致 */
 function renderTodos() {
-  const pending = state.todos.filter((todo) => !todo.completed).sort(compareTodo);
-  const done = state.todos.filter((todo) => todo.completed)
+  // 桌宠排出来的计划不进四象限：四象限只收用户自己记的和邮件里收下的。
+  const inMatrix = state.todos.filter((todo) => todo.source !== 'plan');
+  const pending = inMatrix.filter((todo) => !todo.completed).sort(compareTodo);
+  const done = inMatrix.filter((todo) => todo.completed)
     .sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
 
   if (todoPending) {
@@ -9163,6 +9165,7 @@ function setPanel(name) {
   }
   if (isTodo) {
     loadTodayExtras();
+    scheduleEveningCheck();
     // 内容异步填进来后高度会变，重新量一次再摆，否则可能停在屏幕左边
     requestAnimationFrame(() => { if (typeof reflowBubble === 'function') reflowBubble(); });
     setTimeout(() => { if (typeof reflowBubble === 'function') reflowBubble(); }, 260);
@@ -9988,6 +9991,27 @@ function openTodayWindow() {
   return false;
 }
 
+function scheduleEveningCheck() {
+  const tick = () => {
+    const now = new Date();
+    if (now.getHours() < 21) return;
+    const today = now.toISOString().slice(0, 10);
+    if (store.getItem('pet_plan_evening') === today) return;
+    const schedule = readSchedule();
+    const day = schedule && schedule.days.find((d) => d.date === today);
+    if (!day) return;
+    const left = day.blocks.filter((b) => !b.done);
+    if (!left.length) return;
+    store.setItem('pet_plan_evening', today);
+    const msg = '今天还有 ' + left.length + ' 段没做完：' + left.slice(0, 3).map((b) => b.start + ' ' + b.task).join('；') + '。要顺延到明天，还是取消？';
+    appendMessage('assistant', msg);
+    if (readSpeechOn()) speakText(plainForSpeech(msg));
+    if (api && typeof api.alert === 'function') api.alert(msg).catch(() => {});
+  };
+  tick();
+  setInterval(tick, 60000);
+}
+
 function openDailySummary() {
   if (!Daily) return false;
   loadDailyDay();
@@ -10014,8 +10038,18 @@ function persistDailyJournal() {
  * 「今天」小窗里的三块补充：数字、图表、日记。
  * 数字还是 Daily 算，图表只吃 state.todos，日记落到当天的 md。
  */
-function loadTodayExtras() {
-  const bootSchedule = readSchedule();
+async function loadTodayExtras() {
+  let bootSchedule = readSchedule();
+  if (!bootSchedule && api && typeof api.scheduleRead === 'function') {
+    try {
+      const wk = weekKeyLocal(new Date());
+      const r = await api.scheduleRead(wk);
+      if (r && r.ok) {
+        const parsed = scheduleFromMarkdown(r.text, wk);
+        if (parsed) { saveSchedule(parsed); bootSchedule = parsed; }
+      }
+    } catch (err) {}
+  }
   if (bootSchedule && markPlanMisses(bootSchedule)) saveSchedule(bootSchedule);
   if (Daily) {
     loadDailyDay();
@@ -12168,6 +12202,110 @@ const SCHEDULE_HINT_RE = /(帮我|给我)?\s*(安排|排一下|排一排|排个�
 const SCHEDULE_KEY = 'pet_schedule';
 const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
+/** 从「安排-YYYY-Www.md」还原：退出重进也不丢。 */
+
+const PLAN_ADJUST_KEY = 'pet_plan_adjust';
+
+function planAdjust(kind, task) {
+  try {
+    const map = JSON.parse(store.getItem(PLAN_ADJUST_KEY) || '{}');
+    const key = kind + ':' + String(task || '');
+    map[key] = (map[key] || 0) + 1;
+    store.setItem(PLAN_ADJUST_KEY, JSON.stringify(map));
+    return map[key];
+  } catch (err) { return 0; }
+}
+
+function warnAdjust(kind, task, times) {
+  if (times < 3) return;
+  const label = kind === 'postpone' ? '顺延' : '取消';
+  appendMessage('assistant', '「' + task + '」已经' + label + ' ' + times + ' 次了。要不要把它拆小一点，或者先放掉？');
+}
+
+function postponeBlock(day, block) {
+  const schedule = readSchedule();
+  if (!schedule) return;
+  const from = schedule.days.find((d) => d.date === day.date);
+  if (!from) return;
+  const live = from.blocks.find((b) => b.start === block.start && b.task === block.task);
+  if (!live) return;
+  const d = new Date(day.date + 'T12:00:00');
+  d.setDate(d.getDate() + 1);
+  const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  from.blocks = from.blocks.filter((b) => b !== live);
+  let target = schedule.days.find((x) => x.date === key);
+  if (!target) { target = { date: key, blocks: [] }; schedule.days.push(target); }
+  target.blocks.push(Object.assign({}, live, { done: false }));
+  target.blocks.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  if (!from.blocks.length) schedule.days = schedule.days.filter((x) => x !== from);
+  schedule.days.sort((a, b) => a.date.localeCompare(b.date));
+  saveSchedule(schedule);
+  state.openPlanDay = key;
+  renderTodayPlan();
+  warnAdjust('postpone', block.task, planAdjust('postpone', block.task));
+}
+
+function cancelBlock(day, block) {
+  const schedule = readSchedule();
+  if (!schedule) return;
+  const from = schedule.days.find((d) => d.date === day.date);
+  if (!from) return;
+  const live = from.blocks.find((b) => b.start === block.start && b.task === block.task);
+  if (!live) return;
+  from.blocks = from.blocks.filter((b) => b !== live);
+  if (!from.blocks.length) schedule.days = schedule.days.filter((x) => x !== from);
+  saveSchedule(schedule);
+  renderTodayPlan();
+  warnAdjust('cancel', block.task, planAdjust('cancel', block.task));
+}
+
+/** 一天快结束时，还没做完的段落提醒一次（对话里；工作台打开时再 alert 一下）。 */
+function scheduleEveningCheck() {
+  const tick = () => {
+    const now = new Date();
+    if (now.getHours() < 21) return;
+    const today = now.toISOString().slice(0, 10);
+    if (store.getItem('pet_plan_evening') === today) return;
+    const schedule = readSchedule();
+    const day = schedule && schedule.days.find((d) => d.date === today);
+    if (!day) return;
+    const left = day.blocks.filter((b) => !b.done);
+    if (!left.length) return;
+    store.setItem('pet_plan_evening', today);
+    const msg = '今天还有 ' + left.length + ' 段没做完：' + left.slice(0, 3).map((b) => b.start + ' ' + b.task).join('；') + '。要顺延到明天，还是取消？';
+    appendMessage('assistant', msg);
+    if (readSpeechOn()) speakText(plainForSpeech(msg));
+    if (api && typeof api.alert === 'function') api.alert(msg).catch(() => {});
+  };
+  tick();
+  setInterval(tick, 60000);
+}
+
+function scheduleFromMarkdown(text, weekKey) {
+  const lines = String(text || '').split('\n');
+  const days = [];
+  let summary = '';
+  let day = null;
+  const year = (String(weekKey || '').match(/^(\d{4})/) || [])[1] || String(new Date().getFullYear());
+  lines.forEach((line) => {
+    const raw = line.trim();
+    if (raw.startsWith('> ')) { summary = raw.slice(2).trim(); return; }
+    const dh = raw.match(/^## (\d{2})-(\d{2})/);
+    if (dh) {
+      day = { date: year + '-' + dh[1] + '-' + dh[2], blocks: [] };
+      days.push(day);
+      return;
+    }
+    const mb = raw.match(/^- (\d{2}:\d{2})(?:–(\d{2}:\d{2}))?\s+([^·]*?)(?: · (.*))?$/);
+    if (mb && day) {
+      day.blocks.push({ start: mb[1], end: mb[2] || '', task: mb[3].trim(), action: (mb[4] || '').trim() });
+    }
+  });
+  const kept = days.filter((d) => d.blocks.length);
+  if (!kept.length) return null;
+  return { weekKey: weekKey, summary: summary, days: kept, createdAt: Date.now() };
+}
+
 function readSchedule() {
   try {
     const v = JSON.parse(store.getItem(SCHEDULE_KEY) || 'null');
@@ -12258,19 +12396,21 @@ function renderTodayPlan() {
       if (b.action) copy.appendChild(act);
       row.appendChild(time);
       row.appendChild(copy);
-      if (open) {
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'plan-del';
-        del.textContent = '×';
-        del.title = '从安排里删掉';
-        del.addEventListener('click', () => {
-          day.blocks = day.blocks.filter((x) => x !== b);
-          if (!day.blocks.length) schedule.days = schedule.days.filter((x) => x !== day);
-          saveSchedule(schedule);
-          renderTodayPlan();
-        });
-        row.appendChild(del);
+      if (open && !b.done) {
+        const later = document.createElement('button');
+        later.type = 'button';
+        later.className = 'plan-act';
+        later.textContent = '顺延';
+        later.title = '挪到明天同一时间';
+        later.addEventListener('click', () => postponeBlock(day, b));
+        row.appendChild(later);
+        const drop = document.createElement('button');
+        drop.type = 'button';
+        drop.className = 'plan-act plan-act--drop';
+        drop.textContent = '取消';
+        drop.title = '不排这一段';
+        drop.addEventListener('click', () => cancelBlock(day, b));
+        row.appendChild(drop);
       }
       wrap.appendChild(row);
     });

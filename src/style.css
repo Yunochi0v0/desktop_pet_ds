@@ -5270,3 +5270,6 @@ body.is-asleep *::after {
   font-size: 10.5px;
   color: #6b7a96;
 }
+
+.plan-act { border: 1px solid #dbe4f4; background: #fff; color: #4d6bfe; border-radius: 999px; font: inherit; font-size: 10px; padding: 1px 8px; margin-left: 4px; cursor: pointer; }
+.plan-act--drop { color: #a06a62; }

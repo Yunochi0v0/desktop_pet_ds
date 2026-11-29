@@ -3115,6 +3115,29 @@ ipcMain.handle('plan:files', (event, kind) => {
 });
 
 // 周安排：模型排好的时间表落到「计划/安排-YYYY-Www.md」，大窗「计划」页能直接翻。
+ipcMain.handle('pet:alert', (event, text) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  const body = String(text || '').slice(0, 500);
+  if (!body) return { ok: false };
+  const win = hall.window;
+  if (win && !win.isDestroyed()) win.webContents.send('pet:hall-alert', body);
+  return { ok: true, hall: !!(win && !win.isDestroyed()) };
+});
+
+ipcMain.handle('plan:read-schedule', (event, weekKey) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  const key = String(weekKey || '');
+  if (!/^\d{4}-W\d{2}$/.test(key)) return { ok: false, code: 'week' };
+  try {
+    const dir = planStore.planPaths(planStore.planRoot()).plans;
+    const file = path.join(dir, '安排-' + key + '.md');
+    if (!fs.existsSync(file)) return { ok: false, code: 'missing' };
+    return { ok: true, text: fs.readFileSync(file, 'utf8') };
+  } catch (err) {
+    return { ok: false, code: 'read' };
+  }
+});
+
 ipcMain.handle('plan:schedule-sync', (event) => {
   if (!isTrustedSender(event)) return { ok: false };
   if (planWindow && !planWindow.isDestroyed()) planWindow.webContents.send('plan:schedule-changed');
@@ -3132,6 +3155,12 @@ ipcMain.handle('plan:write-schedule', (event, weekKey, text) => {
     const dir = planStore.planPaths(planStore.planRoot()).plans;
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, '安排-' + key + '.md');
+    if (fs.existsSync(file)) {
+      const archDir = path.join(dir, '归档', '安排');
+      fs.mkdirSync(archDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      fs.copyFileSync(file, path.join(archDir, '安排-' + key + '-' + stamp + '.md'));
+    }
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, body, 'utf8');
     fs.renameSync(tmp, file);

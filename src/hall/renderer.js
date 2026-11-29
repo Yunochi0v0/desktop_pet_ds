@@ -278,6 +278,11 @@ function showToast(text, ms = 4200) {
 }
 
 if (window.hallAPI) {
+  if (window.hallAPI.onPetAlert) {
+    window.hallAPI.onPetAlert((text) => {
+      if (text) window.alert(text);
+    });
+  }
   window.hallAPI.onNotify((payload) => {
     if (!payload || !payload.text) return;
     showToast(payload.text, payload.ms || 4200);

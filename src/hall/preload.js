@@ -598,6 +598,13 @@ contextBridge.exposeInMainWorld('hallAPI', {
     return () => ipcRenderer.removeListener('hall:notify', fn);
   },
 
+  /** 桌宠发来的提醒：工作台模式下用 alert 弹一下 */
+  onPetAlert(listener) {
+    const fn = (_event, text) => listener(String(text || ''));
+    ipcRenderer.on('pet:hall-alert', fn);
+    return () => ipcRenderer.removeListener('pet:hall-alert', fn);
+  },
+
   /** 通知中心新增一条 */
   onNotice(listener) {
     const fn = (_event, payload) => listener(payload);
