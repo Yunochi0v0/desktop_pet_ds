@@ -8,6 +8,13 @@ const { simpleParser } = require('mailparser');
 const QQ_HOST = 'imap.qq.com';
 const QQ_PORT = 993;
 
+// 首发 QQ；163 与 iCloud 只是换 host，认证方式一样（授权码 / App 专用密码）。
+const PROVIDERS = {
+  qq: { host: 'imap.qq.com', port: 993, label: 'QQ 邮箱' },
+  '163': { host: 'imap.163.com', port: 993, label: '163 邮箱' },
+  icloud: { host: 'imap.mail.me.com', port: 993, label: 'iCloud 邮箱' },
+};
+
 const ERR_TEXT = {
   auth: '授权码不对，或 IMAP 服务没开',
   network: '连不上服务器，检查网络',
@@ -37,7 +44,17 @@ function normalizeConfig(cfg) {
   const user = String(c.user == null ? '' : c.user).trim();
   const pass = String(c.pass == null ? '' : c.pass).replace(/\s+/g, '');
   const days = Math.max(1, Math.min(30, Number(c.days) || 7));
-  return { host: QQ_HOST, port: QQ_PORT, secure: true, user: user, pass: pass, days: days };
+  const provider = PROVIDERS[c.provider] ? c.provider : 'qq';
+  const preset = PROVIDERS[provider];
+  return {
+    host: preset.host,
+    port: preset.port,
+    secure: true,
+    provider: provider,
+    user: user,
+    pass: pass,
+    days: days,
+  };
 }
 
 /** 只做语法层校验，能不能连要等 testConnection。 */
@@ -149,6 +166,10 @@ async function fetchRecent(cfg, options) {
   }
 }
 
+function providerLabel(provider) {
+  return (PROVIDERS[provider] || PROVIDERS.qq).label;
+}
+
 /** 邮箱地址掩码：12***@qq.com */
 function maskAddress(user) {
   const s = String(user || '');
@@ -162,6 +183,8 @@ function maskAddress(user) {
 module.exports = {
   QQ_HOST,
   QQ_PORT,
+  PROVIDERS,
+  providerLabel,
   ERR_TEXT,
   textFor,
   classifyError,

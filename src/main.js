@@ -2476,14 +2476,19 @@ function writeMailMeta(meta) {
 function readMailConfig() {
   // 开发/测试时可以用环境变量，避免把授权码写进任何文件
   if (!app.isPackaged && process.env.QQ_IMAP_USER && process.env.QQ_IMAP_PASS) {
-    return { user: process.env.QQ_IMAP_USER, pass: process.env.QQ_IMAP_PASS, days: readMailMeta().days || 7 };
+    return { user: process.env.QQ_IMAP_USER, pass: process.env.QQ_IMAP_PASS, days: readMailMeta().days || 7, provider: 'qq' };
   }
   const raw = readSecretEntries()[MAIL_SECRET_KEY];
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || !parsed.user || !parsed.pass) return null;
-    return { user: parsed.user, pass: parsed.pass, days: readMailMeta().days || 7 };
+    return {
+      user: parsed.user,
+      pass: parsed.pass,
+      days: readMailMeta().days || 7,
+      provider: parsed.provider || 'qq',
+    };
   } catch (err) {
     return null;
   }
@@ -2492,11 +2497,13 @@ function readMailConfig() {
 function mailStatus() {
   const cfg = readMailConfig();
   const meta = readMailMeta();
-  if (!cfg) return { connected: false, addressMasked: '', days: meta.days || 7 };
+  if (!cfg) return { connected: false, addressMasked: '', days: meta.days || 7, provider: 'qq' };
   return {
     connected: true,
     addressMasked: mailService.maskAddress(cfg.user),
     days: cfg.days || 7,
+    provider: cfg.provider || 'qq',
+    providerLabel: mailService.providerLabel(cfg.provider),
     lastSyncAt: meta.lastSyncAt || 0,
     lastCount: meta.lastCount || 0,
   };
@@ -2519,9 +2526,13 @@ ipcMain.handle('mail:connect', async (event, cfg) => {
   const v = mailService.validateConfig(cfg);
   if (!v.ok) return { ok: false, code: v.code, message: mailService.textFor(v.code) };
   const entries = readSecretEntries();
-  entries[MAIL_SECRET_KEY] = JSON.stringify({ user: v.config.user, pass: v.config.pass });
+  entries[MAIL_SECRET_KEY] = JSON.stringify({
+    user: v.config.user,
+    pass: v.config.pass,
+    provider: v.config.provider,
+  });
   if (!writeSecretEntries(entries)) return { ok: false, code: 'io', message: mailService.textFor('io') };
-  writeMailMeta({ days: v.config.days, connectedAt: Date.now() });
+  writeMailMeta({ days: v.config.days, provider: v.config.provider, connectedAt: Date.now() });
   return { ok: true, total: test.total, status: mailStatus() };
 });
 
@@ -2554,6 +2565,19 @@ ipcMain.handle('mail:sync', async (event) => {
     /* 元信息写不下不影响这次同步 */
   }
   return { ok: true, count: res.messages.length, messages: res.messages, status: mailStatus() };
+});
+
+ipcMain.handle('mail:digest', (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false };
+  const items = payload && Array.isArray(payload.items) ? payload.items : [];
+  if (!items.length) return { ok: true, count: 0 };
+  const day = new Date().toLocaleDateString('sv-SE');
+  try {
+    const res = memoryStore.appendMailDrafts(day, items.slice(0, 8), { root: planStore.planRoot() });
+    return { ok: true, count: res.count };
+  } catch (err) {
+    return { ok: false, message: '写不进邮件记录' };
+  }
 });
 
 ipcMain.handle('express:get', (event) => {

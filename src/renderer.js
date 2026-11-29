@@ -260,6 +260,7 @@ const mailForm = document.getElementById('mail-form');
 const mailConnected = document.getElementById('mail-connected');
 const mailAddress = document.getElementById('mail-address');
 const mailLast = document.getElementById('mail-last');
+const mailProvider = document.getElementById('mail-provider');
 const mailUser = document.getElementById('mail-user');
 const mailPass = document.getElementById('mail-pass');
 const mailDays = document.getElementById('mail-days');
@@ -5428,7 +5429,11 @@ function renderMailStatus(status) {
   if (mailForm) mailForm.hidden = connected;
   if (mailConnected) mailConnected.hidden = !connected;
   if (connected) {
-    if (mailAddress) mailAddress.textContent = st.addressMasked || '';
+    if (mailAddress) {
+      mailAddress.textContent = st.addressMasked
+        ? st.addressMasked + (st.providerLabel ? ' · ' + st.providerLabel : '')
+        : '';
+    }
     if (mailLast) {
       if (st.lastSyncAt) {
         const when = new Date(st.lastSyncAt).toLocaleString('zh-CN', { hour12: false });
@@ -5451,6 +5456,7 @@ async function loadMailStatus() {
 
 function mailConfigFromForm() {
   return {
+    provider: (mailProvider && mailProvider.value) || 'qq',
     user: String((mailUser && mailUser.value) || '').trim(),
     pass: String((mailPass && mailPass.value) || '').replace(/\s+/g, ''),
     days: Number((mailDays && mailDays.value) || 7),
@@ -5638,12 +5644,12 @@ function mergeMailDrafts(raw, messages) {
     if (existing.length + added.length >= 5) break;
   }
   if (added.length) writeMailDrafts(existing.concat(added));
-  return added.length;
+  return added;
 }
 
 async function triageMail(messages) {
-  if (!Array.isArray(messages) || !messages.length) return 0;
-  if (!api || !api.ai || typeof api.ai.complete !== 'function') return 0;
+  if (!Array.isArray(messages) || !messages.length) return [];
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return [];
 
   const system = [
     '你是收件箱助理。下面是一批邮件（发件人 / 标题 / 正文前 600 字 / 时间）。',
@@ -5673,14 +5679,14 @@ async function triageMail(messages) {
         temperature: 0.2,
       },
     });
-    if (!res || res.ok !== true) return 0;
+    if (!res || res.ok !== true) return [];
     content = String(res.content || '');
   } catch (err) {
-    return 0;
+    return [];
   }
 
   const data = extractJsonObject(content);
-  if (!data || !Array.isArray(data.drafts)) return 0;
+  if (!data || !Array.isArray(data.drafts)) return [];
   return mergeMailDrafts(data.drafts, messages);
 }
 
@@ -5696,7 +5702,10 @@ async function syncMailAndDraft(auto) {
     renderMailStatus(res.status);
     renderMailDrafts();
     const added = await triageMail(res.messages || []);
-    return { ok: true, count: res.count || 0, added: added };
+    if (added.length && api.mailDigest) {
+      api.mailDigest({ items: added.map((d) => ({ title: d.title, from: d.from })) }).catch(() => {});
+    }
+    return { ok: true, count: res.count || 0, added: added.length };
   } catch (err) {
     if (!auto) showMailError('同步失败，稍后再试');
     return { ok: false };

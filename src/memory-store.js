@@ -27,6 +27,79 @@ function digestFile(root, day) {
   return path.join(memoryDir(root), '对话', String(day) + '.md');
 }
 
+const MAIL_START = '<!-- pet:mail:start -->';
+const MAIL_END = '<!-- pet:mail:end -->';
+
+function mailFile(root, day) {
+  return path.join(memoryDir(root), '邮件', String(day) + '.md');
+}
+
+/** 只取邮件块里的行（去掉标记与空行）。 */
+function readMailDrafts(day, options) {
+  const opts = options || {};
+  let raw = '';
+  try {
+    raw = fs.readFileSync(mailFile(opts.root, day), 'utf8');
+  } catch (err) {
+    return [];
+  }
+  const s = raw.indexOf(MAIL_START);
+  const e = raw.indexOf(MAIL_END);
+  const body = s >= 0 && e > s ? raw.slice(s + MAIL_START.length, e) : '';
+  return body
+    .split('\n')
+    .map((line) => line.replace(/^-\s*/, '').trim())
+    .filter(Boolean);
+}
+
+/** 把今天新收下的邮件草稿追加进「邮件」文件（去重、上限 20 行）。 */
+function appendMailDrafts(day, items, options) {
+  const opts = options || {};
+  const root = opts.root;
+  const file = mailFile(root, day);
+  let raw = '';
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    raw = '';
+  }
+
+  const s = raw.indexOf(MAIL_START);
+  const e = raw.indexOf(MAIL_END);
+  let lines = [];
+  if (s >= 0 && e > s) {
+    lines = raw
+      .slice(s + MAIL_START.length, e)
+      .split('\n')
+      .map((line) => line.replace(/^-\s*/, '').trim())
+      .filter(Boolean);
+  }
+  const seen = new Set(lines.map((l) => l.toLowerCase()));
+  for (const item of items || []) {
+    const title = String((item && item.title) || '').trim().slice(0, 80);
+    if (!title) continue;
+    const from = String((item && item.from) || '').trim().slice(0, 40);
+    const line = from ? title + '（' + from + '）' : title;
+    if (seen.has(line.toLowerCase())) continue;
+    seen.add(line.toLowerCase());
+    lines.push(line);
+  }
+  lines = lines.slice(-20);
+
+  const block = MAIL_START + '\n' + lines.map((l) => '- ' + l).join('\n') + '\n' + MAIL_END;
+  const before = s >= 0 && e > s ? raw.slice(0, s).trimEnd() : raw.trimEnd();
+  const after = s >= 0 && e > s ? raw.slice(e + MAIL_END.length).replace(/^\n+/, '') : '';
+  let text = (before ? before + '\n\n' : '') + block;
+  if (after) text += '\n\n' + after;
+  text = '# ' + day + ' 的邮件\n\n' + text.replace(/^# .*\n\n/, '') + '\n';
+
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, text, 'utf8');
+  fs.renameSync(tmp, file);
+  return { ok: true, file: file, count: lines.length };
+}
+
 /** 只取自动块里的正文；没有块就把整篇当正文 */
 function extractDigest(text) {
   const raw = String(text || '');
@@ -156,6 +229,9 @@ module.exports = {
   listDigests,
   extractDigest,
   digestFile,
+  mailFile,
+  readMailDrafts,
+  appendMailDrafts,
   readProfile,
   writeProfile,
   profileFile,

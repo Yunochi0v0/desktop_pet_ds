@@ -43,3 +43,10 @@ test('maybeWrite：上一周有文件才写，写过不重写', () => {
   assert.equal(second.ok, false);
   assert.equal(second.code, 'exists');
 });
+
+test('buildWeekly：有邮件记录时多一行，没有就不写', () => {
+  const base = { key: '2026-W48', items: [], doneMap: {}, start: Date.UTC(2026, 10, 23), journalDays: 2 };
+  assert.match(weekly.buildWeekly(base).text, /日记：写了 2 天/);
+  assert.doesNotMatch(weekly.buildWeekly(base).text, /邮件：/);
+  assert.match(weekly.buildWeekly(Object.assign({}, base, { mailDays: 3 })).text, /邮件：有 3 天的记录/);
+});

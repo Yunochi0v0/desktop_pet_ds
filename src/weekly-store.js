@@ -84,10 +84,30 @@ function buildWeekly(input) {
     '- 完成 ' + done + '/' + total + '（' + pct + '%）',
     '- 每天：' + buckets.map((n, i) => WEEKDAYS[i] + ' ' + n).join(' · '),
     '- 日记：写了 ' + (input.journalDays || 0) + ' 天',
+    ...(input.mailDays ? ['- 邮件：有 ' + input.mailDays + ' 天的记录'] : []),
     '- ' + conclusion,
     '',
   ];
   return { text: lines.join('\n'), stats: { total: total, done: done, pct: pct, buckets: buckets } };
+}
+
+/** 数这 7 天里有几天的「记忆/邮件/YYYY-MM-DD.md」。 */
+function countMailDays(root, start, end) {
+  const dir = path.join(root, '记忆', '邮件');
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch (err) {
+    return 0;
+  }
+  let n = 0;
+  for (const name of names) {
+    const m = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(name);
+    if (!m) continue;
+    const ts = new Date(m[1] + 'T00:00:00').getTime();
+    if (ts >= start && ts < end) n += 1;
+  }
+  return n;
 }
 
 /** 给上一周写周报；已经写过就跳过 */
@@ -113,6 +133,7 @@ function maybeWrite(options) {
     doneMap: readDoneMap(root),
     start: prevStart,
     journalDays: countJournalDays(root, prevStart, prevStart + 7 * 86400000),
+    mailDays: countMailDays(root, prevStart, prevStart + 7 * 86400000),
   });
 
   try {

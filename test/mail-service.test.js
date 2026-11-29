@@ -27,3 +27,11 @@ test('normalizeConfig：天数收敛到 1—30，密码去空白', () => {
   assert.equal(c.days, 30);
   assert.equal(c.host, 'imap.qq.com');
 });
+
+test('provider：163 / iCloud 换 host，标签可读', () => {
+  const c = mail.normalizeConfig({ user: 'a@163.com', pass: 'abcdefgh', provider: '163' });
+  assert.equal(c.host, 'imap.163.com');
+  assert.equal(c.provider, '163');
+  assert.equal(mail.providerLabel('icloud'), 'iCloud 邮箱');
+  assert.equal(mail.providerLabel('unknown'), 'QQ 邮箱');
+});
