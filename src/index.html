@@ -160,7 +160,7 @@
                 aria-selected="false"
                 aria-controls="view-todo"
               >
-                今天
+                待办
               </button>
               <button
                 id="bubble-tab-weather"
@@ -466,7 +466,7 @@
               </span>
             </label>
 
-            <label class="setting-row">
+            <label class="setting-row memory-auto-row">
               <input type="checkbox" id="memory-pause" />
               <span>
                 <b>先别记</b>
@@ -784,18 +784,18 @@
         <div id="view-todo" class="bubble-view" role="tabpanel" aria-labelledby="bubble-tab-todo" hidden>
           <p id="todo-say" class="todo-say" role="status" aria-live="polite" hidden></p>
 
-          <section id="todo-panel" class="todo-panel" role="region" aria-label="今天">
+          <section id="todo-panel" class="todo-panel" role="region" aria-label="待办">
             <header class="todo-head">
               <div class="todo-head-main">
                 <span id="todo-count" class="todo-count">0 件</span>
-                <span id="todo-date" class="todo-head-hint">今天</span>
+                <span id="todo-date" class="todo-head-hint">待办</span>
               </div>
               <button
                 id="todo-close"
                 class="todo-close"
                 type="button"
-                title="收起今天（Esc）"
-                aria-label="收起今天"
+                title="收起待办（Esc）"
+                aria-label="收起待办"
               >
                 ✕
               </button>
@@ -890,7 +890,7 @@
 
             <div class="todo-foot">
               <span>只存在本机</span>
-              <button id="todo-plan" class="todo-open" type="button">展开看全部 →</button>
+              <button id="todo-plan" class="todo-open" type="button">打开待办 →</button>
             </div>
           </section>
         </div>

@@ -1705,7 +1705,7 @@ function openPlanWindow() {
     height: 780,
     minWidth: 760,
     minHeight: 600,
-    title: '今天',
+    title: '待办',
     show: false,
     backgroundColor: '#eef4fb',
     autoHideMenuBar: true,
