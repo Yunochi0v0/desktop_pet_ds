@@ -269,6 +269,7 @@ const mailSaveBtn = document.getElementById('mail-save');
 const mailSyncBtn = document.getElementById('mail-sync');
 const mailDisconnectBtn = document.getElementById('mail-disconnect');
 const mailOpenQQ = document.getElementById('mail-open-qq');
+const mailDraftsBox = document.getElementById('mail-drafts');
 const expressCurrent = document.getElementById('express-current');
 const expressSummary = document.getElementById('express-summary');
 const expressReset = document.getElementById('express-reset');
@@ -2200,6 +2201,10 @@ async function init() {
     }, 6000);
   }
   loadExpress().catch(() => {});
+  renderMailDrafts();
+  setTimeout(() => {
+    maybeAutoSyncMail().catch(() => {});
+  }, 8000);
 
   // 周报观察：等开机动画和模型连接稳定后再发，失败静默
   setTimeout(() => {
@@ -5489,20 +5494,234 @@ async function onMailSave() {
   }
 }
 
-async function onMailSync() {
-  if (!api || typeof api.mailSync !== 'function') return;
-  if (mailSyncBtn) { mailSyncBtn.disabled = true; mailSyncBtn.textContent = '同步中…'; }
+// —— 邮件草稿：模型从最近未读里挑「要你做/有截止」的，先放成草稿，你点收下才进四象限。 ——
+
+const MAIL_DRAFTS_KEY = 'pet_mail_drafts';
+
+function readMailDrafts() {
+  try {
+    const list = JSON.parse(store.getItem(MAIL_DRAFTS_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((d) => d && d.id && d.title).slice(0, 8) : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function writeMailDrafts(list) {
+  try {
+    store.setItem(MAIL_DRAFTS_KEY, JSON.stringify((list || []).slice(0, 8)));
+  } catch (err) {
+    /* 存不下就只留在内存里 */
+  }
+  renderMailDrafts();
+}
+
+function draftDueText(d) {
+  if (!d || !d.dueAt) return '';
+  const dt = new Date(d.dueAt);
+  if (!Number.isFinite(dt.getTime())) return '';
+  return dt.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function renderMailDrafts() {
+  if (!mailDraftsBox) return;
+  const drafts = readMailDrafts();
+  mailDraftsBox.textContent = '';
+  if (!drafts.length) {
+    mailDraftsBox.hidden = true;
+    return;
+  }
+  mailDraftsBox.hidden = false;
+
+  const head = document.createElement('div');
+  head.className = 'mail-drafts-head';
+  head.textContent = '从邮件来（' + drafts.length + '）';
+  mailDraftsBox.appendChild(head);
+
+  drafts.forEach((d) => {
+    const row = document.createElement('div');
+    row.className = 'mail-draft';
+
+    const copy = document.createElement('div');
+    copy.className = 'mail-draft-copy';
+    const title = document.createElement('b');
+    title.textContent = d.title;
+    const meta = document.createElement('small');
+    const bits = [];
+    if (d.from) bits.push(d.from);
+    const dueText = draftDueText(d);
+    if (dueText) bits.push(dueText);
+    meta.textContent = bits.join(' · ');
+    copy.appendChild(title);
+    if (bits.length) copy.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'mail-draft-actions';
+    const yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'mail-draft-yes';
+    yes.textContent = '收下';
+    yes.addEventListener('click', () => acceptMailDraft(d.id));
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'mail-draft-no';
+    no.textContent = '不要';
+    no.addEventListener('click', () => dismissMailDraft(d.id));
+    actions.appendChild(yes);
+    actions.appendChild(no);
+
+    row.appendChild(copy);
+    row.appendChild(actions);
+    mailDraftsBox.appendChild(row);
+  });
+}
+
+function acceptMailDraft(id) {
+  const drafts = readMailDrafts();
+  const d = drafts.find((x) => x.id === id);
+  if (!d) return;
+  state.todos.push({
+    id: makeTodoId(),
+    text: String(d.title || '').slice(0, TODO_MAX_LEN),
+    completed: false,
+    createdAt: Date.now(),
+    completedAt: 0,
+    dueAt: Number(d.dueAt) || 0,
+    dueHasTime: Boolean(d.dueAt),
+    priority: TODO_PRIORITY_DEFAULT,
+    source: 'mail',
+    sourceRef: String(d.from || '').slice(0, 60),
+    planId: '',
+  });
+  writeMailDrafts(drafts.filter((x) => x.id !== id));
+  persistTodos();
+  renderTodos();
+}
+
+function dismissMailDraft(id) {
+  writeMailDrafts(readMailDrafts().filter((x) => x.id !== id));
+}
+
+/** 把模型给的 {drafts:[…]} 变成本地草稿，过滤重复、限 5 条。 */
+function mergeMailDrafts(raw, messages) {
+  const list = Array.isArray(raw) ? raw : [];
+  const existing = readMailDrafts();
+  const seen = new Set(existing.map((d) => String(d.title || '').toLowerCase()));
+  state.todos.forEach((t) => seen.add(String(t.text || '').toLowerCase()));
+
+  const now = Date.now();
+  const added = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const title = String(item.title || '').trim().slice(0, TODO_MAX_LEN);
+    if (!title) continue;
+    const key = title.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    let dueAt = 0;
+    const due = String(item.due || '').trim();
+    const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?$/.exec(due);
+    if (m) {
+      const dt = new Date(m[1] + 'T' + (m[2] || '23:59') + ':00');
+      if (Number.isFinite(dt.getTime())) dueAt = dt.getTime();
+    }
+    const src = messages && messages.length ? messages[0] : null;
+    added.push({
+      id: 'm' + now.toString(36) + Math.random().toString(36).slice(2, 5),
+      title: title,
+      dueAt: dueAt,
+      from: String(item.from || (src && src.from) || '').slice(0, 60),
+      why: String(item.why || '').slice(0, 80),
+      createdAt: now,
+    });
+    if (existing.length + added.length >= 5) break;
+  }
+  if (added.length) writeMailDrafts(existing.concat(added));
+  return added.length;
+}
+
+async function triageMail(messages) {
+  if (!Array.isArray(messages) || !messages.length) return 0;
+  if (!api || !api.ai || typeof api.ai.complete !== 'function') return 0;
+
+  const system = [
+    '你是收件箱助理。下面是一批邮件（发件人 / 标题 / 正文前 600 字 / 时间）。',
+    '只挑「需要他本人做点什么」或「有明确截止」的，输出一个 JSON 对象：',
+    '{"drafts":[{"title":"不超过20字","due":"YYYY-MM-DD HH:mm 或空","from":"谁","why":"一句话"}]}',
+    '规则：广告、订阅、通知、验证码、账单提醒一律跳过；没有明确要做的事也跳过；',
+    '最多 5 条；不确定就不写；不要解释、不要 Markdown。',
+  ].join('\n');
+
+  const body = messages
+    .slice(0, 12)
+    .map((m, i) => '#' + (i + 1) + ' 发件人：' + m.from + '\n标题：' + m.subject + '\n时间：' + m.date + '\n正文：' + (m.text || '（无正文）'))
+    .join('\n\n')
+    .slice(0, 9000);
+
+  let content = '';
+  try {
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: body },
+        ],
+        stream: false,
+        max_tokens: 600,
+        temperature: 0.2,
+      },
+    });
+    if (!res || res.ok !== true) return 0;
+    content = String(res.content || '');
+  } catch (err) {
+    return 0;
+  }
+
+  const data = extractJsonObject(content);
+  if (!data || !Array.isArray(data.drafts)) return 0;
+  return mergeMailDrafts(data.drafts, messages);
+}
+
+/** 同步 + 提炼；auto=true 时安静跑，不弹错误。 */
+async function syncMailAndDraft(auto) {
+  if (!api || typeof api.mailSync !== 'function') return { ok: false };
   try {
     const res = await api.mailSync();
-    if (res && res.ok) {
-      renderMailStatus(res.status);
-    } else {
-      showMailError((res && res.message) || '同步失败');
+    if (!res || !res.ok) {
+      if (!auto) showMailError((res && res.message) || '同步失败');
+      return res || { ok: false };
     }
+    renderMailStatus(res.status);
+    renderMailDrafts();
+    const added = await triageMail(res.messages || []);
+    return { ok: true, count: res.count || 0, added: added };
   } catch (err) {
-    showMailError('同步失败，稍后再试');
-  } finally {
-    if (mailSyncBtn) { mailSyncBtn.disabled = false; mailSyncBtn.textContent = '立即同步'; }
+    if (!auto) showMailError('同步失败，稍后再试');
+    return { ok: false };
+  }
+}
+
+/** 启动后：连了邮箱、且上次同步超过 6 小时，就安静地拉一次。 */
+async function maybeAutoSyncMail() {
+  if (!api || typeof api.mailStatus !== 'function') return;
+  try {
+    const st = await api.mailStatus();
+    if (!st || !st.connected) return;
+    if (st.lastSyncAt && Date.now() - st.lastSyncAt < 6 * 3600 * 1000) return;
+    await syncMailAndDraft(true);
+  } catch (err) {
+    /* 安静失败 */
+  }
+}
+
+async function onMailSync() {
+  if (mailSyncBtn) { mailSyncBtn.disabled = true; mailSyncBtn.textContent = '同步中…'; }
+  const res = await syncMailAndDraft(false);
+  if (mailSyncBtn) { mailSyncBtn.disabled = false; mailSyncBtn.textContent = '立即同步'; }
+  if (res && res.ok) {
+    setPanel('todo');
   }
 }
 
