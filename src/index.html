@@ -590,6 +590,46 @@
             </div>
           </section>
 
+          <!-- ---------- 计划偏好（2026-11-29） ---------- -->
+          <section class="settings-card" aria-labelledby="settings-plan-title">
+            <div class="settings-card-head">
+              <h3 id="settings-plan-title" class="settings-card-title">计划偏好</h3>
+              <span class="settings-card-meta">排计划时优先遵守</span>
+            </div>
+            <div class="settings-row">
+              <label class="settings-label" for="plan-cap-select">每天最多</label>
+              <div class="bubble-select-wrap">
+                <select id="plan-cap-select" class="bubble-select settings-control" aria-label="每天最多几段">
+                  <option value="0">按她的判断</option>
+                  <option value="2">2 段</option>
+                  <option value="3">3 段</option>
+                  <option value="4">4 段</option>
+                  <option value="5">5 段</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-row">
+              <label class="settings-label" for="plan-time-select">偏好时段</label>
+              <div class="bubble-select-wrap">
+                <select id="plan-time-select" class="bubble-select settings-control" aria-label="偏好时段">
+                  <option value="any">都可以</option>
+                  <option value="morning">上午 · 09:00—12:00</option>
+                  <option value="evening">晚上 · 19:00—22:00</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-row">
+              <label class="settings-label" for="plan-weekend-select">周末</label>
+              <div class="bubble-select-wrap">
+                <select id="plan-weekend-select" class="bubble-select settings-control" aria-label="周末安排">
+                  <option value="yes">正常排</option>
+                  <option value="less">少排一点</option>
+                  <option value="no">不排</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
           <!-- ---------- 区块三：声音与提醒（Phase 3.21） ---------- -->
           <section class="settings-card" aria-labelledby="settings-voice-title">
             <div class="settings-card-head">

@@ -933,6 +933,47 @@ function readSchedule() {
   }
 }
 
+function recordPlanEvent(task, date, done) {
+  try {
+    const list = JSON.parse(localStorage.getItem('pet_plan_history') || '[]');
+    list.push({ task: String(task || '').slice(0, 40), date: String(date || ''), done: !!done, at: Date.now() });
+    localStorage.setItem('pet_plan_history', JSON.stringify(list.slice(-300)));
+  } catch (err) {}
+}
+
+function startEditBlock(card, day, block, schedule) {
+  const form = document.createElement('div');
+  form.className = 'week-edit';
+  const time = document.createElement('input');
+  time.className = 'week-edit-time';
+  time.type = 'time';
+  time.value = block.start || '19:00';
+  const act = document.createElement('input');
+  act.className = 'week-edit-act';
+  act.type = 'text';
+  act.maxLength = 120;
+  act.value = block.action || '';
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.textContent = '存';
+  const no = document.createElement('button');
+  no.type = 'button';
+  no.textContent = '取消';
+  ok.addEventListener('click', () => {
+    block.start = time.value || block.start;
+    block.action = act.value.trim().slice(0, 120);
+    persistSchedule(schedule);
+    renderWeekPlan();
+  });
+  no.addEventListener('click', () => renderWeekPlan());
+  form.appendChild(time);
+  form.appendChild(act);
+  form.appendChild(ok);
+  form.appendChild(no);
+  card.appendChild(form);
+  act.focus();
+}
+
 function persistSchedule(schedule) {
   try { localStorage.setItem('pet_schedule', JSON.stringify(schedule)); } catch (err) {}
   const lines = ['# 本周安排 · ' + schedule.weekKey, '', '> ' + (schedule.summary || ''), ''];
@@ -1009,6 +1050,7 @@ function renderWeekPlan() {
         box.checked = !!b.done;
         box.addEventListener('change', () => {
           b.done = box.checked;
+          recordPlanEvent(b.task, day.date, b.done);
           persistSchedule(schedule);
           renderWeekPlan();
         });
@@ -1027,6 +1069,16 @@ function renderWeekPlan() {
       row.appendChild(task);
       if (b.action) row.appendChild(act);
       if (open) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'week-del week-edit-btn';
+        edit.textContent = '✎';
+        edit.title = '改时间或文字';
+        edit.addEventListener('click', (event) => {
+          event.stopPropagation();
+          startEditBlock(card, day, b, schedule);
+        });
+        row.appendChild(edit);
         const del = document.createElement('button');
         del.type = 'button';
         del.className = 'week-del';

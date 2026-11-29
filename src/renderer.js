@@ -286,6 +286,25 @@ const expressReset = document.getElementById('express-reset');
 
 // Phase 3.21 新增：语音播报 / 剪贴板吐槽 两个下拉框 + 状态行
 const speechSelect = document.getElementById('speech-select');
+const planCapSelect = document.getElementById('plan-cap-select');
+const planTimeSelect = document.getElementById('plan-time-select');
+const planWeekendSelect = document.getElementById('plan-weekend-select');
+
+function applyPlanPrefsUI() {
+  const p = readPlanPrefs();
+  if (planCapSelect) planCapSelect.value = String(p.cap);
+  if (planTimeSelect) planTimeSelect.value = p.time;
+  if (planWeekendSelect) planWeekendSelect.value = p.weekend;
+}
+
+function savePlanPrefs() {
+  const prefs = {
+    cap: planCapSelect ? Number(planCapSelect.value) || 0 : 0,
+    time: planTimeSelect ? planTimeSelect.value : 'any',
+    weekend: planWeekendSelect ? planWeekendSelect.value : 'yes',
+  };
+  try { store.setItem(PLAN_PREFS_KEY, JSON.stringify(prefs)); } catch (err) {}
+}
 const speechStatus = document.getElementById('speech-status');
 const clipSelect = document.getElementById('clip-select');
 
@@ -5440,6 +5459,59 @@ function recallEpisodes(query, limit) {
  *   · 记忆块 = 你们之间发生过什么（以及她对他的稳定认识）。
  */
 /** 让模型知道「本周安排」现在长什么样，才能跟着改。 */
+const PLAN_HISTORY_KEY = 'pet_plan_history';
+const PLAN_PREFS_KEY = 'pet_plan_prefs';
+
+function readPlanHistory() {
+  try {
+    const v = JSON.parse(store.getItem(PLAN_HISTORY_KEY) || '[]');
+    return Array.isArray(v) ? v : [];
+  } catch (err) { return []; }
+}
+
+function recordPlanEvent(task, date, done) {
+  try {
+    const list = readPlanHistory();
+    list.push({ task: String(task || '').slice(0, 40), date: String(date || ''), done: !!done, at: Date.now() });
+    store.setItem(PLAN_HISTORY_KEY, JSON.stringify(list.slice(-300)));
+  } catch (err) {}
+}
+
+function planMissStats() {
+  const out = {};
+  readPlanHistory().forEach((r) => {
+    if (!r || !r.task) return;
+    if (!out[r.task]) out[r.task] = { done: 0, miss: 0 };
+    if (r.done) out[r.task].done += 1; else out[r.task].miss += 1;
+  });
+  return out;
+}
+
+function readPlanPrefs() {
+  try {
+    const v = JSON.parse(store.getItem(PLAN_PREFS_KEY) || 'null');
+    return {
+      cap: v && [2, 3, 4, 5].includes(Number(v.cap)) ? Number(v.cap) : 0,
+      time: v && ['any', 'morning', 'evening'].includes(v.time) ? v.time : 'any',
+      weekend: v && ['yes', 'less', 'no'].includes(v.weekend) ? v.weekend : 'yes',
+    };
+  } catch (err) { return { cap: 0, time: 'any', weekend: 'yes' }; }
+}
+
+/** 过了日期还没勾的段落记一次「没做完」，只记一次。 */
+function markPlanMisses(schedule) {
+  if (!schedule) return false;
+  const today = new Date().toISOString().slice(0, 10);
+  let changed = false;
+  schedule.days.forEach((day) => {
+    if (!day || !day.date || day.date >= today || day.closed) return;
+    day.blocks.forEach((b) => { if (b && !b.done) recordPlanEvent(b.task, day.date, false); });
+    day.closed = true;
+    changed = true;
+  });
+  return changed;
+}
+
 const LONG_PLAN_KEY = 'pet_long_plan';
 
 function readLongPlan() {
@@ -7053,6 +7125,7 @@ function applySpeechSetting(on, options) {
   const opts = options || {};
   state.speechOn = Boolean(on);
   if (speechSelect) speechSelect.value = state.speechOn ? 'on' : 'off';
+  applyPlanPrefsUI();
   if (opts.persist) writeSpeechOn(state.speechOn);
   // 关掉的一瞬间就要闭嘴 —— 不能等这句话念完
   if (!state.speechOn) cancelSpeech();
@@ -12129,6 +12202,7 @@ function renderTodayPlan() {
     line.textContent = '长计划：' + long.goal + ' · 第 ' + wk + '/' + long.totalWeeks + ' 周 · ' + (ph ? ph.name : '');
     planBody.appendChild(line);
   }
+  if (markPlanMisses(schedule)) saveSchedule(schedule);
   const todayKey = new Date().toISOString().slice(0, 10);
   schedule.days.forEach((day) => {
     if (!day || !Array.isArray(day.blocks) || !day.blocks.length) return;
@@ -12159,6 +12233,7 @@ function renderTodayPlan() {
         box.checked = !!b.done;
         box.addEventListener('change', () => {
           b.done = box.checked;
+          recordPlanEvent(b.task, day.date, b.done);
           saveSchedule(schedule);
           renderTodayPlan();
         });
@@ -12215,13 +12290,15 @@ async function buildSchedule(opts) {
   const days = [];
   for (let i = 0; i < 7; i += 1) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    if (prefs.weekend === 'no' && (d.getDay() === 0 || d.getDay() === 6)) continue;
     days.push({
       date: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'),
       weekday: WEEKDAY_CN[d.getDay()],
     });
   }
   const ctx = await planContext();
-  const cap = planDailyCap(ctx);
+  const prefs = readPlanPrefs();
+  const cap = prefs.cap || planDailyCap(ctx);
   const items = todos.map((t) => ({ id: String(t.id), text: t.text, due: t.dueAt ? TodoParse.formatDue(t.dueAt, t.dueHasTime) : '', priority: t.priority }))
     .concat(drafts.map((d) => ({ id: 'draft:' + d.id, text: d.title, due: d.dueAt ? TodoParse.formatDue(d.dueAt, false) : '', priority: 1 })));
   const persona = String(state.modelPersona || '').trim() || SYSTEM_PROMPT;
@@ -12236,6 +12313,10 @@ async function buildSchedule(opts) {
     ctx.profile && /上午/.test(ctx.profile) ? '难事放上午：重要且紧急的排 09:00—12:00，不要因为「今天先做」就塞晚上。' : '',
     ctx.profile && /晚上.*(低|差|不行)/.test(ctx.profile) ? '晚上效率低：18:00 以后不排动脑任务。' : '',
     ctx.corrections && ctx.corrections.length ? '他纠正过你：' + ctx.corrections.join('；') + '；按他的说法来。' : '',
+    prefs.time === 'morning' ? '他偏好把事排在上午：主要安排在 09:00—12:00。' : '',
+    prefs.time === 'evening' ? '他偏好把事排在晚上：主要安排在 19:00—22:00。' : '',
+    prefs.weekend === 'less' ? '周末少排：周六周日最多各一段。' : '',
+    (() => { const st = planMissStats(); const worst = Object.entries(st).filter(([, v]) => v.miss >= 2).sort((a, b) => b[1].miss - a[1].miss).slice(0, 3); return worst.length ? '他过去没做完过的安排：' + worst.map(([k, v]) => k + '（错过 ' + v.miss + ' 次）').join('、') + '；这些要拆得更小、放到前面、留缓冲。' : ''; })(),
     (() => { const lp = readLongPlan(); if (!lp) return ''; const wk = longWeek(lp); const ph = longPhaseAt(lp, wk); return '长计划：《' + lp.goal + '》第 ' + wk + '/' + lp.totalWeeks + ' 周，当前阶段「' + (ph ? ph.name : '') + '」：' + (ph ? ph.goal : '') + '。这周只排这个阶段的事。'; })(),
     'summary 用你自己的口吻（像平常说话），一句话说为什么这样排；action 必须可执行。',
     'action 每段最多写 2 个动作、不超过 60 字；一次性能做完的事总段数不超过 3 段、总时长不超过 4 小时。',
@@ -13258,6 +13339,10 @@ function bindPhase3Events() {
       applyClipRoastSetting(clipSelect.value === 'on', { persist: true });
     });
   }
+
+  if (planCapSelect) planCapSelect.addEventListener('change', savePlanPrefs);
+  if (planTimeSelect) planTimeSelect.addEventListener('change', savePlanPrefs);
+  if (planWeekendSelect) planWeekendSelect.addEventListener('change', savePlanPrefs);
 
   // Phase 3.22：牌桌的三个出拳按钮 + 局末的两个选项（事件委托，见 bindGameEvents）
   bindGameEvents();

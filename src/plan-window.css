@@ -1062,3 +1062,10 @@ textarea {
 .week-block.is-done .week-block-task { text-decoration: line-through; opacity: .55; }
 .week-del { position: absolute; right: -2px; top: 2px; border: 0; background: transparent; color: var(--mute); font-size: 12px; cursor: pointer; }
 .week-del:hover { color: #e2705f; }
+
+.week-edit { display: flex; gap: 4px; margin: 4px 0; align-items: center; }
+.week-edit-time { width: 62px; }
+.week-edit-act { flex: 1; min-width: 0; }
+.week-edit input { height: 24px; border: 1px solid var(--line); border-radius: 7px; padding: 0 6px; font: inherit; font-size: 11px; background: #fff; }
+.week-edit button { height: 24px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font: inherit; font-size: 11px; cursor: pointer; }
+.week-edit-btn { right: 14px; }
