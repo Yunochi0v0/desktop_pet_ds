@@ -5551,3 +5551,12 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 这段提示只注入 `tryGeneratePlan`、`buildSchedule`、`tryLongPlan`、`tryPlanIntent` 的规划 prompt；聊天、记忆、人格 prompt 不读它，也不在界面显示分数或「共享证据」。
 - 新增 `test/work-habits.test.js` 7 项（幂等/排序、坏数据/上限、撤销、汇总、空记录、28 天外、待办+时间块去重）；`npm test` **533/0**。
 - CDP 实测：完成临时待办会写 `kind:'todo'` 记录，再取消会删掉；计划窗口完成/取消时间块同样写/删 `kind:'plan'`；`await planContext()` 能读到聚合行，`SYSTEM_PROMPT` 不包含共享证据。
+
+## 2026-11-30 · 错过日期的未完成询问
+
+- 之前只有 `scheduleEveningCheck()`：21 点后检查**当天**的段落，而且只在打开待办页时启动；21 点前关程序、第二天才开，就永远不会问。`markPlanMisses()` 还会在启动加载时把过去的未完成段落静默记成 missed 并 `closed=true`。
+- 新增启动检查 `bootMissedCheck()`：启动 1.5 秒后按本地日期找 `date < 今天` 且还有未完成段落的日子，直接发一条询问，不再依赖 21 点定时器或用户先打开待办页。
+- 询问用 `appendLocalConfirm` 挂两个真按钮：「✅ 顺延到今天」和「🗑 删掉」。顺延只移动未完成的段到今天（同一时间已有同名段则不重复加），已完成的段留在原日期；删除也只删未完成的段，已完成的保留。
+- 用 `pet_plan_missed_asked` 保证一天只主动问一次；被问过但没选的日期加 `awaiting`，`markPlanMisses()` 会跳过它，避免「问了但被静默关账」。用户选完后清 `awaiting`、记一次 missed、关掉旧日期。
+- 21 点的当天检查也补上了同样的两个按钮：「顺延到明天 / 取消」，不再只发一句无法操作的文字。
+- `npm test` **533/0**；`node --check` 通过。CDP 模拟 11-28 一段未完成 + 一段已完成：启动检查弹出询问，点顺延后未完成段移到 11-30，已完成段仍留在 11-28，旧日期 `closed=true`；测试后已恢复真实时间表与计划历史。

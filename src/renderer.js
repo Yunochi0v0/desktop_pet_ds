@@ -2423,6 +2423,8 @@ async function init() {
   // 7.9) Phase 3.24：恢复待办 + 绑定面板事件。
   //      面板保持收起；数据从 localStorage 读回来即可（重启不丢）。
   initTodo();
+  // 启动时按日期补一次：昨天/更早没做完的段，不能因为 21 点前关了程序就漏问。
+  setTimeout(() => { bootMissedCheck(); }, 1500);
 
   // 7.95) P0-2：首启引导 + 悬停提示。
   //       放在 init 的末尾：位置、立绘、气泡尺寸都摆好了，卡片才量得准。
@@ -5926,11 +5928,115 @@ function markPlanMisses(schedule) {
   let changed = false;
   schedule.days.forEach((day) => {
     if (!day || !day.date || day.date >= today || day.closed) return;
+    // 还在等用户选「顺延/删掉」的旧日程先别关账，否则询问会被静默吞掉。
+    if (day.awaiting) return;
     day.blocks.forEach((b) => { if (b && !b.done) recordPlanEvent(b.task, day.date, false); });
     day.closed = true;
     changed = true;
   });
   return changed;
+}
+
+/**
+ * 启动时按日期检查：昨天或更早还有没做完的段，就问一次「顺延 / 删掉」。
+ * 不依赖 21 点的定时器，也不依赖用户先打开待办页；关掉程序也不会漏。
+ */
+function askMissedBlocks(schedule) {
+  if (!schedule || !Array.isArray(schedule.days)) return false;
+  const now = new Date();
+  const today = now.toLocaleDateString('sv-SE');
+  const missedDays = schedule.days.filter((day) => {
+    if (!day || !day.date || day.date >= today) return false;
+    return (day.blocks || []).some((b) => b && !b.done);
+  });
+  if (!missedDays.length) return false;
+
+  // 今天已经问过：保持 awaiting，别让 markPlanMisses 把账先关了。
+  if (store.getItem('pet_plan_missed_asked') === today) {
+    missedDays.forEach((day) => { day.awaiting = true; });
+    saveSchedule(schedule);
+    return true;
+  }
+
+  store.setItem('pet_plan_missed_asked', today);
+  missedDays.forEach((day) => { day.awaiting = true; });
+  saveSchedule(schedule);
+
+  const left = missedDays.reduce((n, day) => n + (day.blocks || []).filter((b) => b && !b.done).length, 0);
+  const sample = [];
+  missedDays.forEach((day) => {
+    (day.blocks || []).forEach((b) => {
+      if (b && !b.done && sample.length < 3) sample.push(day.date.slice(5) + ' ' + b.start + ' ' + b.task);
+    });
+  });
+  const question = '翻了一下日期，' + (missedDays.length > 1 ? (missedDays.length + ' 天里') : '') + '还有 ' + left + ' 段没做完：'
+    + sample.join('；') + (left > sample.length ? '…' : '') + '。要顺延到今天，还是删掉？';
+
+  openBubble();
+  setPanel('chat');
+  if (readSpeechOn()) speakText(plainForSpeech(question));
+  if (api && typeof api.alert === 'function') api.alert(question).catch(() => {});
+
+  appendLocalConfirm(question, async () => {
+    const targetKey = today;
+    let target = schedule.days.find((x) => x.date === targetKey);
+    if (!target) { target = { date: targetKey, blocks: [] }; schedule.days.push(target); }
+    missedDays.forEach((day) => {
+      (day.blocks || []).forEach((b) => {
+        if (!b || b.done) return;
+        recordPlanEvent(b.task, day.date, false);
+        const exists = target.blocks.some((x) => x.start === b.start && x.task === b.task);
+        if (!exists) target.blocks.push(Object.assign({}, b, { done: false, doneAt: 0 }));
+      });
+      day.awaiting = false;
+      day.closed = true;
+      // 只移走未完成的，已完成的保留在原日期
+      day.blocks = (day.blocks || []).filter((b) => b && b.done);
+    });
+    target.blocks.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    schedule.days = schedule.days.filter((x) => x === target || (x.blocks && x.blocks.length));
+    schedule.days.sort((a, b) => a.date.localeCompare(b.date));
+    saveSchedule(schedule);
+    state.openPlanDay = targetKey;
+    renderTodayPlan();
+    renderTodayCharts();
+    syncTodosFromSchedule(schedule);
+    return { ok: true, text: '好，能挪的都挪到今天了。今天也别排太满。' };
+  }, {
+    okText: '✅ 顺延到今天',
+    cancelText: '🗑 删掉',
+    cancelReply: '好，那几段先删掉。下次排计划我会按实际留量。',
+    onCancel: () => {
+      missedDays.forEach((day) => {
+        (day.blocks || []).forEach((b) => { if (b && !b.done) recordPlanEvent(b.task, day.date, false); });
+        day.awaiting = false;
+        day.closed = true;
+        // 只删未完成的，已完成的保留在原日期
+        day.blocks = (day.blocks || []).filter((b) => b && b.done);
+      });
+      schedule.days = schedule.days.filter((x) => x.blocks && x.blocks.length);
+      saveSchedule(schedule);
+      renderTodayPlan();
+      renderTodayCharts();
+    },
+  });
+  return true;
+}
+
+async function bootMissedCheck() {
+  let schedule = readSchedule();
+  if (!schedule && api && typeof api.scheduleRead === 'function') {
+    try {
+      const wk = weekKeyLocal(new Date());
+      const r = await api.scheduleRead(wk);
+      if (r && r.ok) {
+        const parsed = scheduleFromMarkdown(r.text, wk);
+        if (parsed) { saveSchedule(parsed); schedule = parsed; }
+      }
+    } catch (err) {}
+  }
+  if (schedule) return askMissedBlocks(schedule);
+  return false;
 }
 
 const LONG_PLAN_KEY = 'pet_long_plan';
@@ -10727,6 +10833,7 @@ async function loadTodayExtras() {
     } catch (err) {}
   }
   if (bootSchedule) {
+    askMissedBlocks(bootSchedule);
     if (markPlanMisses(bootSchedule)) saveSchedule(bootSchedule);
     syncTodosFromSchedule(bootSchedule);
   }
@@ -12998,9 +13105,17 @@ function scheduleEveningCheck() {
     if (!left.length) return;
     store.setItem('pet_plan_evening', today);
     const msg = '今天还有 ' + left.length + ' 段没做完：' + left.slice(0, 3).map((b) => b.start + ' ' + b.task).join('；') + '。要顺延到明天，还是取消？';
-    appendMessage('assistant', msg);
     if (readSpeechOn()) speakText(plainForSpeech(msg));
     if (api && typeof api.alert === 'function') api.alert(msg).catch(() => {});
+    appendLocalConfirm(msg, async () => {
+      left.forEach((b) => postponeBlock(day, b));
+      return { ok: true, text: '好，都挪到明天了。明天挑最要紧的先做。' };
+    }, {
+      okText: '✅ 顺延到明天',
+      cancelText: '🗑 取消',
+      cancelReply: '好，那几段先取消。',
+      onCancel: () => { left.forEach((b) => cancelBlock(day, b)); },
+    });
   };
   tick();
   setInterval(tick, 60000);
