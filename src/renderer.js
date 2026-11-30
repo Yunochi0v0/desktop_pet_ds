@@ -3748,6 +3748,8 @@ function toggleTodo(id) {
   const wasCompleted = todo.completed;
   todo.completed = !todo.completed;
   todo.completedAt = todo.completed ? Date.now() : 0;
+  if (todo.completed) recordTodoHabit(todo);
+  else removeWorkHabit(todoHabitRef(todo));
   persistTodos();
   syncScheduleFromTodo(todo);
   renderTodos();
@@ -5838,6 +5840,64 @@ function recordPlanEvent(task, date, done) {
   } catch (err) {}
 }
 
+// —— 跨模型共享的「完成证据」：只记用户真的勾掉的事，只在排计划时读。
+// 存在全局 localStorage，不属于任何一个模型；聊天/记忆/人格不读它。
+const WORK_HABITS_KEY = (window.WorkHabits && window.WorkHabits.STORAGE_KEY) || 'pet_work_habits';
+function readWorkHabitsRaw() {
+  try { return store.getItem(WORK_HABITS_KEY) || '[]'; } catch (err) { return '[]'; }
+}
+function recordWorkHabit(entry) {
+  if (!window.WorkHabits || !entry) return;
+  try {
+    const out = window.WorkHabits.append(readWorkHabitsRaw(), entry, Date.now());
+    if (out.changed) store.setItem(WORK_HABITS_KEY, out.raw);
+  } catch (err) { /* 记不下来不影响勾选 */ }
+}
+function removeWorkHabit(ref) {
+  if (!window.WorkHabits || !ref) return;
+  try {
+    const out = window.WorkHabits.remove(readWorkHabitsRaw(), ref);
+    if (out.changed) store.setItem(WORK_HABITS_KEY, out.raw);
+  } catch (err) { /* 同上 */ }
+}
+function todoHabitRef(todo) {
+  return 'todo:' + String((todo && todo.id) || '');
+}
+function planHabitRef(weekKey, day, block) {
+  return 'plan:' + String(weekKey || '') + ':' + String((day && day.date) || '') + ':' + String((block && block.start) || '') + ':' + String((block && block.task) || '').slice(0, 40);
+}
+function recordTodoHabit(todo) {
+  if (!todo || !todo.completed) return;
+  recordWorkHabit({
+    ref: todoHabitRef(todo),
+    kind: 'todo',
+    title: todo.text,
+    at: Number(todo.completedAt) || Date.now(),
+    dueAt: Number(todo.dueAt) || 0,
+    dueHasTime: Boolean(todo.dueHasTime),
+    createdAt: Number(todo.createdAt) || 0,
+    priority: todo.priority,
+    source: todo.source,
+  });
+}
+function recordPlanHabit(weekKey, day, block, done) {
+  if (!block || !day) return;
+  if (!done) { removeWorkHabit(planHabitRef(weekKey, day, block)); return; }
+  const due = new Date(String(day.date || '') + 'T' + String(block.start || '09:00') + ':00').getTime();
+  recordWorkHabit({
+    ref: planHabitRef(weekKey, day, block),
+    kind: 'plan',
+    title: block.task,
+    at: Number(block.doneAt) || Date.now(),
+    dueAt: Number.isFinite(due) ? due : 0,
+    dueHasTime: true,
+    createdAt: 0,
+    priority: 1,
+    source: 'plan',
+    todoId: String(block.todoId || ''),
+  });
+}
+
 function planMissStats() {
   const out = {};
   readPlanHistory().forEach((r) => {
@@ -5915,6 +5975,7 @@ async function tryLongPlan(text) {
     '只输出 JSON：{"goal":"目标","totalWeeks":数字,"phases":[{"name":"阶段名","weeks":数字,"goal":"这个阶段做到什么"}]}',
     '阶段 3—6 个，weeks 加起来不超过 totalWeeks；每个阶段的 goal 要能验收（有产出物或数量）。',
     '他的作息与偏好：' + (ctx.profile || '（还不了解）'),
+    ctx.workHabits ? ctx.workHabits.promptLine : '',
     '你最近被纠正过：' + ((ctx.corrections || []).join('；') || '（没有）'),
     '总周数按 ' + totalWeeks + ' 周算。',
   ];
@@ -12730,6 +12791,14 @@ async function planContext(extraText) {
   } catch (err) {
     /* 用默认免打扰 */
   }
+  // 共享完成证据只在排计划时读：不属于任何模型，也不进聊天/记忆。
+  try {
+    ctx.workHabits = window.WorkHabits
+      ? window.WorkHabits.summarize(readWorkHabitsRaw(), Date.now())
+      : null;
+  } catch (err) {
+    ctx.workHabits = null;
+  }
   try {
     const result = window.PetMotivation.analyze({ messages: motivationMessages(extraText), trend: ctx.trend || [] });
     ctx.motivation = result;
@@ -12783,6 +12852,7 @@ async function tryGeneratePlan(text) {
   const rules = [
     '你是桌宠。他给你一个目标、一段话或一件大事，你把它拆成 ' + profile.stepMin + '—' + profile.stepMax + ' 个能直接勾掉的具体步骤。',
     profile.promptLine ? '他最近的状态（只在后台参考，绝不能说出来）：' + profile.promptLine : '',
+    ctx.workHabits ? ctx.workHabits.promptLine : '',
     '要求：每步是一个动作（不超过 30 字），有先后顺序；不要写「研究一下」「了解一下」这种空话；',
     '每天最多 ' + cap + ' 件；今天已经记了 ' + madeToday + ' 件，剩下的往后面几天排；',
     '不要排进 ' + ctx.quietFrom + '—' + ctx.quietTo + ' 这段免打扰；',
@@ -12984,6 +13054,7 @@ function syncTodosFromSchedule(schedule) {
         } else if (!block.done && todo.completed && block.todoId && String(block.todoId) === String(todo.id)) {
           todo.completed = false;
           todo.completedAt = 0;
+          removeWorkHabit(todoHabitRef(todo));
           changed = true;
         }
       });
@@ -13007,6 +13078,7 @@ function syncScheduleFromTodo(todo) {
     block.done = !!todo.completed;
     block.doneAt = todo.completed ? (Number(todo.completedAt) || Date.now()) : 0;
     if (block.done) block.todoId = String(todo.id);
+    else removeWorkHabit(planHabitRef(schedule.weekKey, hit.day, block));
     commitSchedule(schedule);
   } finally {
     state.scheduleSyncing = false;
@@ -13166,6 +13238,7 @@ function renderTodayPlan() {
           const wasDone = Boolean(b.done);
           b.done = box.checked;
           b.doneAt = b.done ? Date.now() : 0;
+          if (b.done !== wasDone) recordPlanHabit(schedule.weekKey, day, b, b.done);
           recordPlanEvent(b.task, day.date, b.done);
           syncTodosFromSchedule(schedule);
           commitSchedule(schedule);
@@ -13252,6 +13325,7 @@ async function buildSchedule(opts) {
     '按 SMART 写：S 具体动作；M 带数量或完成标准；A 一次性能做完的事（作业/报名/交材料）只排 1—2 段、合计不超过 3 小时，持续性的事（考试/论文/背单词）每天 30—60 分钟、写清当天范围；R 围绕截止日期、截止前留出检查时间；T 给具体起止时刻。',
     '每天最多 ' + cap + ' 件事，不排进 ' + ctx.quietFrom + '—' + ctx.quietTo + '。',
     profile.promptLine ? '他最近的状态（隐藏参考，绝不能提“积极性”或任何分数）：' + profile.promptLine : '',
+    ctx.workHabits ? ctx.workHabits.promptLine : '',
     ctx.trend && ctx.trend.length ? '他最近几周完成率：' + ctx.trend.map((p) => p.pct + '%').join(' / ') + '；低就少排、留缓冲。' : '刚开始用，第一周别排太满。',
     ctx.profile ? '你记得的他：' + ctx.profile + '；排程必须遵守这里的作息与偏好。' : '',
     ctx.profile && /上午/.test(ctx.profile) ? '难事放上午：重要且紧急的排 09:00—12:00，不要因为「今天先做」就塞晚上。' : '',
@@ -13666,6 +13740,7 @@ async function tryPlanIntent(text) {
     aboutHim: ctx.profile || '',
     corrections: ctx.corrections,
     recentCompletion: ctx.trend,
+    sharedWorkHabits: ctx.workHabits ? ctx.workHabits.promptLine : '',
     tasks: pending.slice(0, 16).map((t) => ({
       id: String(t.id),
       text: t.text,
@@ -13681,6 +13756,7 @@ async function tryPlanIntent(text) {
     ctx.trend && ctx.trend.length
       ? '他最近几周的完成率是 ' + ctx.trend.map((p) => p.pct + '%').join(' / ') + '：完成率低就少排、留缓冲，别把一周排满。'
       : '他还刚开始用，第一周别排太满。',
+    ctx.workHabits ? ctx.workHabits.promptLine : '',
     ctx.profile ? '你记得的他：' + ctx.profile + '。排的时候必须遵守这里说的作息与偏好。' : '',
     ctx.profile && /上午/.test(ctx.profile) ? '画像说难事放上午：重要且紧急的任务也排到 09:00—12:00，不要因为「今天先做」就塞到晚上。' : '',
     ctx.profile && /晚上.*(低|差|不行)/.test(ctx.profile) ? '画像说晚上效率低：18:00 以后不排需要动脑的任务。' : '',

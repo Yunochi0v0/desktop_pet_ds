@@ -581,6 +581,8 @@ function toggle(id) {
   if (!item) return;
   item.completed = !item.completed;
   item.completedAt = item.completed ? Date.now() : 0;
+  if (item.completed) recordTodoHabit(item);
+  else removeWorkHabit(todoHabitRef(item));
   render();
   save();
 }
@@ -984,6 +986,58 @@ function recordPlanEvent(task, date, done) {
   } catch (err) {}
 }
 
+// 跨模型共享的完成证据：和主窗同一个 key，只记/撤，不在这里读取分析。
+const WORK_HABITS_KEY = (window.WorkHabits && window.WorkHabits.STORAGE_KEY) || 'pet_work_habits';
+function recordWorkHabit(entry) {
+  if (!window.WorkHabits || !entry) return;
+  try {
+    const out = window.WorkHabits.append(localStorage.getItem(WORK_HABITS_KEY) || '[]', entry, Date.now());
+    if (out.changed) localStorage.setItem(WORK_HABITS_KEY, out.raw);
+  } catch (err) {}
+}
+function removeWorkHabit(ref) {
+  if (!window.WorkHabits || !ref) return;
+  try {
+    const out = window.WorkHabits.remove(localStorage.getItem(WORK_HABITS_KEY) || '[]', ref);
+    if (out.changed) localStorage.setItem(WORK_HABITS_KEY, out.raw);
+  } catch (err) {}
+}
+function todoHabitRef(todo) { return 'todo:' + String((todo && todo.id) || ''); }
+function planHabitRef(weekKey, day, block) {
+  return 'plan:' + String(weekKey || '') + ':' + String((day && day.date) || '') + ':' + String((block && block.start) || '') + ':' + String((block && block.task) || '').slice(0, 40);
+}
+function recordTodoHabit(todo) {
+  if (!todo || !todo.completed) return;
+  recordWorkHabit({
+    ref: todoHabitRef(todo),
+    kind: 'todo',
+    title: todo.text,
+    at: Number(todo.completedAt) || Date.now(),
+    dueAt: Number(todo.dueAt) || 0,
+    dueHasTime: Boolean(todo.dueHasTime),
+    createdAt: Number(todo.createdAt) || 0,
+    priority: todo.priority,
+    source: todo.source,
+  });
+}
+function recordPlanHabit(weekKey, day, block, done) {
+  if (!block || !day) return;
+  if (!done) { removeWorkHabit(planHabitRef(weekKey, day, block)); return; }
+  const due = new Date(String(day.date || '') + 'T' + String(block.start || '09:00') + ':00').getTime();
+  recordWorkHabit({
+    ref: planHabitRef(weekKey, day, block),
+    kind: 'plan',
+    title: block.task,
+    at: Number(block.doneAt) || Date.now(),
+    dueAt: Number.isFinite(due) ? due : 0,
+    dueHasTime: true,
+    createdAt: 0,
+    priority: 1,
+    source: 'plan',
+    todoId: String(block.todoId || ''),
+  });
+}
+
 function startEditBlock(card, day, block, schedule) {
   const form = document.createElement('div');
   form.className = 'week-edit';
@@ -1094,8 +1148,10 @@ function renderWeekPlan() {
         box.className = 'week-check';
         box.checked = !!b.done;
         box.addEventListener('change', () => {
+          const wasDone = Boolean(b.done);
           b.done = box.checked;
           b.doneAt = b.done ? Date.now() : 0;
+          if (b.done !== wasDone) recordPlanHabit(state.weekKey, day, b, b.done);
           recordPlanEvent(b.task, day.date, b.done);
           persistSchedule(schedule);
           renderWeekPlan();

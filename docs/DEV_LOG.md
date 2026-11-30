@@ -5540,3 +5540,14 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 顺手修 `test/plan-service.test.js` 的日期依赖：测试里 `again` 固定用测试的 now，不再用真实时间，避免跑到周一后当前周变化导致假失败。
 - `npm test` **526/0**；`node --check` 全部通过。
 - CDP 实测：普通聊天不再扣好感；6 分钟无互动只掉 1 点、下一次 tick 不重复扣、到 20 停住；计划块完成 +1；`noteMotivation` 能从「有精神」判 high、从「撑不住」判 low 并把 pending 置为 up/down；计划问句真实模型输出两种不同口吻（加量/放松），按钮和取消路径正常。
+
+
+## 2026-11-30 · 跨模型共享「完成证据」
+
+- 新增 `src/work-habits.js`（纯逻辑，`window.WorkHabits`）：只记录用户真的勾掉的待办和时间块，存在全局 `localStorage.pet_work_habits`，不属于任何一个模型。
+- 记录点：主窗口 `toggleTodo`、主窗口时间块 checkbox、计划窗口 `toggle`、计划窗口时间块 checkbox；取消勾选会按 ref 撤掉，避免「完成过」变成永久事实。
+- 计划窗口也直接读写同一个 key；两边用同一个 `ref` 规则（`todo:<id>` / `plan:<week>:<date>:<start>:<task>`），不会各记一套。
+- `planContext()` 只在排计划时汇总最近 28 天：完成数量、活跃天数、常完成的星期/时段、按时率（30 分钟宽限）、中位提前量、四象限主项；输出一段聚合提示，**不带具体任务名**。
+- 这段提示只注入 `tryGeneratePlan`、`buildSchedule`、`tryLongPlan`、`tryPlanIntent` 的规划 prompt；聊天、记忆、人格 prompt 不读它，也不在界面显示分数或「共享证据」。
+- 新增 `test/work-habits.test.js` 7 项（幂等/排序、坏数据/上限、撤销、汇总、空记录、28 天外、待办+时间块去重）；`npm test` **533/0**。
+- CDP 实测：完成临时待办会写 `kind:'todo'` 记录，再取消会删掉；计划窗口完成/取消时间块同样写/删 `kind:'plan'`；`await planContext()` 能读到聚合行，`SYSTEM_PROMPT` 不包含共享证据。
