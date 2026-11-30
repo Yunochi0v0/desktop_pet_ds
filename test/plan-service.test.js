@@ -76,10 +76,11 @@ test('save：用户在外部改了文件，下次保存不覆盖他的改动', (
 });
 
 test('save：文件里的手写行没有 id 也能读回来', () => {
-  const { svc } = make('2026-11-29T10:00:00');
+  const { svc, now } = make('2026-11-29T10:00:00');
   const file = svc.load().file;
   fs.writeFileSync(file, '# 周\n\n- [ ] 手写的任务\n');
-  const again = new PlanService({ root: path.dirname(path.dirname(file)), now: () => Date.now() });
+  // 固定 now：否则跑测试的日期一过周一，当前周就换了，这条会假失败。
+  const again = new PlanService({ root: path.dirname(path.dirname(file)), now: () => now });
   const res = again.load();
   assert.equal(res.items.length, 1);
   assert.equal(res.items[0].text, '手写的任务');

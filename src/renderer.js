@@ -697,13 +697,20 @@ const FAVOR_MAX = window.PetAffection.FAVOR_MAX;
 /**
  * Phase 3.13 养成规则（发送前结算）：
  *   - 命中任意一个「讨好词」→ +10（一句话里命中多个也只加一次，防止刷分）
- *   - 没命中 → -1（日常闲聊自然流失）
+ *   - 日常闲聊不再逐句扣分；关系降温改由「一阵没互动后每 5 分钟 -1」负责
  * 想加词直接往数组里塞，匹配用 includes，不做分词。
  */
 const FAVOR_BOOST_WORDS = ['辛苦了', '谢谢', '做得好', '一起', '休息一下'];
 // 关键词与加减分统一放在 affection.js：工作台侧要用同一套规则（D79）
 const FAVOR_BOOST_DELTA = window.PetAffection.FAVOR_BOOST_DELTA;
 const FAVOR_DAILY_DELTA = window.PetAffection.FAVOR_DAILY_DELTA;
+const FAVOR_DECAY_MS = window.PetAffection.FAVOR_DECAY_MS;
+const FAVOR_DECAY_FLOOR = window.PetAffection.FAVOR_DECAY_FLOOR;
+/** 完成一段每日计划 +1；和四象限的 +2 分开，避免时间块和它生成的待办重复加。 */
+const PLAN_FAVOR_PER_BLOCK = 1;
+/** 隐藏积极性：只存分数/档位/计划基准，不进任何界面文案 */
+const MOTIVATION_STORAGE_KEY = 'pet_motivation';
+const PLAN_ADJUST_ASK_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
 // -----------------------------------------------------------------------------
 // P0-1：离线人格兜底（DECISIONS D23）
@@ -1858,7 +1865,12 @@ const state = {
   balanceSeq: 0, // 右键查余额的「第几次」，防止连点右键时旧结果覆盖新结果
   timeoutId: 0, // 超时定时器 id
   history: [], // 对话记录 [{ role, content, ts }]，System Prompt 不存这里；会持久化
-  favor: FAVOR_DEFAULT, // 关系层：好感度 0–100（后台数值，UI 不显示）
+  favor: FAVOR_DEFAULT, // 关系层：好感度 -50–100（后台数值，UI 不显示）
+  favorDecayAt: 0, // 上次自然冷却的锚点（ms）
+  favorDecayTimer: 0, // 自然冷却巡检定时器
+  motivation: null, // 隐藏积极性快照，见 readMotivationState()
+  planAdjustPending: '', // 'up' | 'down'：本轮对话后要不要问改计划
+  planAdjustAsking: false, // 问句生成中，防重入
 
   // —— Phase 3.32：情绪层（快变量，和 favor 分开）——
   // mood 永远是「已结算到某个时刻」的值；读取一律走 currentMood()，
@@ -2228,6 +2240,8 @@ async function init() {
   // 所以关机一夜之后她会自己回到基线，而不是带着昨天的火气起床。
   state.history = readHistory();
   state.favor = readFavor();
+  state.motivation = readMotivationState();
+  state.favorDecayAt = Date.now();
   const storedMood = readMoodRaw();
   state.mood = { v: storedMood.v, a: storedMood.a };
   state.moodAt = storedMood.at || Date.now();
@@ -2383,6 +2397,7 @@ async function init() {
   state.lastActiveAt = nowMs();
   updateBaseState({ instant: true });
   startSleepWatch();
+  startFavorDecay();
 
   // 7.7) Phase 3.18：订阅番茄钟推送 + 拉一次当前状态。
   //      放在 updateBaseState 之后：状态回来时才知道该不该换成「敲代码 / 睡姿」。
@@ -3795,6 +3810,8 @@ function showTodoCheer(src, ms) {
 function celebratePlanBlock() {
   if (state.planCheerGuard && nowMs() < state.planCheerGuard) return;
   state.planCheerGuard = nowMs() + 1600;
+  // 一段计划完成 = 一次小肯定；guard 同时挡住主窗本地勾选和计划窗广播的重复加。
+  nudgeFavor(PLAN_FAVOR_PER_BLOCK);
   showTodoCheer(modelArtFor(state.depth, 'cheer'), TODO_CHEER_MS);
 }
 
@@ -5030,6 +5047,198 @@ function writeFavor(value) {
   }
 }
 
+/** 隐藏积极性状态的默认值；planScore/planLevel 是「上一次做计划时」的基准。 */
+function motivationDefault() {
+  return {
+    score: 50, level: 'normal', positive: 0, negative: 0,
+    planScore: 0, planLevel: '', planAt: 0,
+    askedLevel: '', askedAt: 0, trend: [], updatedAt: 0,
+  };
+}
+
+function readMotivationState() {
+  const fallback = motivationDefault();
+  if (!hasLocalStorage()) return fallback;
+  let raw = null;
+  try { raw = JSON.parse(store.getItem(MOTIVATION_STORAGE_KEY) || 'null'); } catch (err) { return fallback; }
+  if (!raw || typeof raw !== 'object') return fallback;
+  const score = Number(raw.score);
+  const level = raw.level === 'low' || raw.level === 'high' ? raw.level : 'normal';
+  return {
+    score: Number.isFinite(score) ? Math.min(90, Math.max(10, Math.round(score))) : 50,
+    level: level,
+    positive: Math.max(0, Number(raw.positive) || 0),
+    negative: Math.max(0, Number(raw.negative) || 0),
+    planScore: Number(raw.planScore) || 0,
+    planLevel: raw.planLevel === 'low' || raw.planLevel === 'high' || raw.planLevel === 'normal' ? raw.planLevel : '',
+    planAt: Number(raw.planAt) || 0,
+    askedLevel: raw.askedLevel === 'low' || raw.askedLevel === 'high' ? raw.askedLevel : '',
+    askedAt: Number(raw.askedAt) || 0,
+    trend: Array.isArray(raw.trend) ? raw.trend.slice(-6) : [],
+    updatedAt: Number(raw.updatedAt) || 0,
+  };
+}
+
+function writeMotivationState() {
+  if (!hasLocalStorage() || !state.motivation) return false;
+  try {
+    store.setItem(MOTIVATION_STORAGE_KEY, JSON.stringify(state.motivation));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+/** 近期对话（只取用户说的话；助手的话不算他的状态）。 */
+function motivationMessages(extraText) {
+  const now = Date.now();
+  const list = state.history
+    .filter((entry) => entry && entry.role === 'user' && entry.content)
+    .slice(-24)
+    .map((entry) => ({ text: String(entry.content), ts: Number(entry.ts) || 0 }));
+  if (extraText != null && String(extraText).trim()) {
+    list.push({ text: String(extraText).trim(), ts: now });
+  }
+  return list;
+}
+
+/**
+ * 每次用户说话后更新隐藏积极性。
+ * 只记录，不弹任何东西；要不要问改计划由 maybeAskPlanAdjust() 决定。
+ */
+function noteMotivation(text) {
+  if (!window.PetMotivation || !state.motivation) return null;
+  const result = window.PetMotivation.analyze({
+    messages: motivationMessages(text),
+    trend: state.motivation.trend || [],
+  });
+  const m = state.motivation;
+  // 旧版本生成的本周计划没有积极性基准：第一次说话时把「说这句话之前」
+  // 的状态记为基准，这样这一句带来的变化也能被比较到。
+  if (!m.planLevel) {
+    const schedule = typeof readSchedule === 'function' ? readSchedule() : null;
+    const hasPlan = !!(schedule && Array.isArray(schedule.days) && schedule.days.some((day) => day && Array.isArray(day.blocks) && day.blocks.length));
+    if (hasPlan) {
+      m.planLevel = m.level;
+      m.planScore = m.score;
+      m.planAt = Date.now();
+    }
+  }
+  const kind = window.PetMotivation.adjustKind(m.planLevel, result.level, m.planScore, result.score);
+  m.score = result.score;
+  m.level = result.level;
+  m.positive = result.positive;
+  m.negative = result.negative;
+  m.updatedAt = Date.now();
+  if (kind) {
+    const sameAsk = m.askedLevel === result.level && Date.now() - m.askedAt < PLAN_ADJUST_ASK_COOLDOWN_MS;
+    if (!sameAsk) state.planAdjustPending = kind;
+  }
+  writeMotivationState();
+  return result;
+}
+
+/** 计划刚生成时记下基准：之后只有相对它大幅变化才值得问。 */
+function rememberPlanMotivation() {
+  if (!state.motivation) return;
+  const m = state.motivation;
+  m.planScore = m.score;
+  m.planLevel = m.level;
+  m.planAt = Date.now();
+  m.askedLevel = '';
+  m.askedAt = 0;
+  writeMotivationState();
+}
+
+function planAdjustFallback(kind) {
+  if (kind === 'up') {
+    return '（眯起眼睛打量你）这两天劲头不错啊。要不要我把安排加一点？';
+  }
+  return '（凑近看了看你）这两天你好像有点撑不住。要不要把计划松一松，先保住最要紧的？';
+}
+
+/**
+ * 生成一句符合当前人格的询问。模型不可用时退回两套固定文案，
+ * 「调高」和「调低」必须听起来不一样。
+ */
+async function planAdjustQuestion(kind) {
+  const fallback = planAdjustFallback(kind);
+  if (!api || !api.ai || typeof api.ai.complete !== 'function' || !state.hasModelKey) return fallback;
+  const persona = String(state.modelPersona || '').trim() || SYSTEM_PROMPT;
+  const direction = kind === 'up'
+    ? '你想问他要不要给接下来的计划加一点量。'
+    : '你想问他要不要把接下来的计划放松一点、先保住最要紧的。';
+  const system = persona.slice(0, 2200) + [
+    '',
+    '【临时任务】只输出一句你在对话框里对他说的话，不超过 45 个字。',
+    direction,
+    '用你平时对他的称呼和语气，可以带一个很轻的动作描写；不要解释、不要列点、不要提“积极性/分数/数据/计划算法”。',
+    '不要用客服腔，也不要强行撒娇。',
+  ].join('\n');
+  try {
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [{ role: 'system', content: system }, { role: 'user', content: '现在说这一句。' }],
+        stream: false,
+        max_tokens: 90,
+        temperature: 0.8,
+      },
+    });
+    const text = res && res.ok === true ? String(res.content || '').replace(/\s+/g, ' ').trim() : '';
+    if (text) return text.slice(0, 90);
+  } catch (err) {
+    /* 生成失败就用固定文案 */
+  }
+  return fallback;
+}
+
+async function askPlanAdjust(kind) {
+  if (state.planAdjustAsking) return;
+  const direction = kind === 'up' ? 'high' : 'low';
+  state.planAdjustAsking = true;
+  state.motivation.askedLevel = direction;
+  state.motivation.askedAt = Date.now();
+  writeMotivationState();
+  try {
+    const question = await planAdjustQuestion(kind);
+    const okText = kind === 'up' ? '✅ 加一点' : '✅ 松一点';
+    const text = kind === 'up' ? '好，我重新排，给你加一点。' : '好，我重新排，先保住最要紧的。';
+    const cancelReply = kind === 'up'
+      ? '（撇嘴）行，那就先这样，别到时候喊累。'
+      : '（点头）嗯，先这样。撑不住再跟我说。';
+    appendLocalConfirm(question, async () => {
+      state.planAdjustAsking = false;
+      rememberPlanMotivation();
+      setTimeout(() => { startAutoPlan().catch(() => {}); }, 120);
+      return { ok: true, text: text };
+    }, {
+      okText: okText,
+      cancelText: '先不改',
+      cancelReply: cancelReply,
+      onCancel: () => {
+        state.planAdjustAsking = false;
+        state.motivation.askedLevel = direction;
+        state.motivation.askedAt = Date.now();
+        writeMotivationState();
+      },
+    });
+  } catch (err) {
+    state.planAdjustAsking = false;
+  }
+}
+
+/** 成功回复之后调用：计划在、且积极性相对基准大幅变化，才问一次。 */
+function maybeAskPlanAdjust() {
+  if (!state.planAdjustPending || !state.motivation || state.planAdjustAsking) return;
+  const kind = state.planAdjustPending;
+  state.planAdjustPending = '';
+  const schedule = readSchedule();
+  if (!schedule || !Array.isArray(schedule.days) || !schedule.days.length) return;
+  if (schedule.weekKey && schedule.weekKey !== weekKeyLocal(new Date())) return;
+  setTimeout(() => { askPlanAdjust(kind).catch(() => {}); }, 500);
+}
+
 /**
  * Phase 3.13：好感度分档。
  * 分界按需求：<30 / 30–59 / 60–84 / ≥85。文案里的语气要求由需求给定，别随手改。
@@ -5210,6 +5419,37 @@ function nudgeFavor(delta) {
 }
 
 /**
+ * 好感自然冷却：只有「一阵没互动」才掉，聊天频繁时不会扣。
+ * 每 5 分钟最多 1 点，最低到 FAVOR_DECAY_FLOOR；开机/睡醒不会一口气补扣。
+ */
+function favorDecayTick(now) {
+  const t = Number(now) > 0 ? Number(now) : Date.now();
+  if (!state.favorDecayAt) { state.favorDecayAt = t; return 0; }
+  const lastActive = Number(state.lastActiveAt) || 0;
+  // 还在互动：只把锚点往后推，不扣分
+  if (!lastActive || t - lastActive < FAVOR_DECAY_MS) {
+    state.favorDecayAt = t;
+    return 0;
+  }
+  if (t - state.favorDecayAt < FAVOR_DECAY_MS) return 0;
+  state.favorDecayAt = t;
+  const next = window.PetAffection.decayFavorStep(state.favor);
+  if (next === state.favor) return 0;
+  const before = state.favor;
+  nudgeFavor(next - state.favor);
+  updateBaseState();
+  return before - state.favor;
+}
+
+function startFavorDecay() {
+  if (typeof setInterval !== 'function' || state.favorDecayTimer) return;
+  state.favorDecayAt = Date.now();
+  state.favorDecayTimer = setInterval(() => {
+    try { favorDecayTick(Date.now()); } catch (err) { /* 冷却失败不打扰使用 */ }
+  }, 30 * 1000);
+}
+
+/**
  * 把情绪写到 DOM。
  * 只挂 dataset，不新建 DOM，也不改立绘 —— 没有「生气」差分图，
  * 硬换图只会变成「又哭了」，所以视觉交给 CSS 的光晕（见 style.css 的 mood-halo）。
@@ -5277,6 +5517,7 @@ function settleFavorForMessage(text) {
   const next = nudgeFavor(favorDelta);
 
   updateUserStats(content);
+  noteMotivation(content);
   const mood = applyMoodEvent(event, { persist: true });
 
   // 冒犯与冷落会留下「心结」：光扣分不够，态度也得记着（24 小时后自动淡掉）。
@@ -11732,7 +11973,8 @@ function localQuotedHint(quoted) {
  * @param {string} question 确认文案
  * @param {() => Promise<{ok: boolean, text?: string, error?: string}>} onConfirm
  */
-function appendLocalConfirm(question, onConfirm) {
+function appendLocalConfirm(question, onConfirm, options) {
+  const opts = options && typeof options === 'object' ? options : {};
   const el = appendMessage('assistant', question, { plain: true, copy: false });
   if (!el) return;
 
@@ -11744,12 +11986,12 @@ function appendLocalConfirm(question, onConfirm) {
   const okBtn = document.createElement('button');
   okBtn.type = 'button';
   okBtn.className = 'msg-action msg-action--ok';
-  okBtn.textContent = '✅ 确认执行';
+  okBtn.textContent = opts.okText || '✅ 确认执行';
 
   const cancelBtn = document.createElement('button');
   cancelBtn.type = 'button';
   cancelBtn.className = 'msg-action msg-action--cancel';
-  cancelBtn.textContent = '❌ 取消';
+  cancelBtn.textContent = opts.cancelText || '❌ 取消';
 
   row.appendChild(okBtn);
   row.appendChild(cancelBtn);
@@ -11796,7 +12038,10 @@ function appendLocalConfirm(question, onConfirm) {
     okBtn.disabled = true;
     cancelBtn.disabled = true;
     row.remove();
-    localSay('（耸肩） 算你识相。');
+    localSay(opts.cancelReply || '（耸肩） 算你识相。');
+    if (typeof opts.onCancel === 'function') {
+      try { opts.onCancel(); } catch (err) { /* 取消回调失败不影响界面 */ }
+    }
     relayoutBubble();
   });
 }
@@ -12452,7 +12697,7 @@ function parsePlanJson(content) {
 }
 
 /** 排计划要用到的「他这个人」：画像、纠正、最近完成率、免打扰时段 */
-async function planContext() {
+async function planContext(extraText) {
   const ctx = { profile: '', corrections: [], trend: [], quietFrom: '22:00', quietTo: '08:00' };
   try {
     ctx.profile = String(state.profile || '').slice(0, 200);
@@ -12485,17 +12730,36 @@ async function planContext() {
   } catch (err) {
     /* 用默认免打扰 */
   }
+  try {
+    const result = window.PetMotivation.analyze({ messages: motivationMessages(extraText), trend: ctx.trend || [] });
+    ctx.motivation = result;
+    if (state.motivation) {
+      state.motivation.score = result.score;
+      state.motivation.level = result.level;
+      state.motivation.positive = result.positive;
+      state.motivation.negative = result.negative;
+      state.motivation.trend = (ctx.trend || []).slice(-6);
+      state.motivation.updatedAt = Date.now();
+      writeMotivationState();
+    }
+  } catch (err) {
+    ctx.motivation = { score: 50, level: 'normal' };
+  }
   return ctx;
 }
 
 function planDailyCap(ctx) {
   const pts = (ctx && ctx.trend) || [];
-  if (!pts.length) return TODO_DAILY_LIMIT;
-  const avg = pts.reduce((sum, p) => sum + Number(p.pct || 0), 0) / pts.length;
-  // 上周排 10 件只完成 4 件的人，这周不该再排 10 件。
-  if (avg < 45) return 2;
-  if (avg < 65) return 3;
-  return TODO_DAILY_LIMIT;
+  let base = TODO_DAILY_LIMIT;
+  if (pts.length) {
+    const avg = pts.reduce((sum, p) => sum + Number(p.pct || 0), 0) / pts.length;
+    // 上周排 10 件只完成 4 件的人，这周不该再排 10 件。
+    if (avg < 45) base = 2;
+    else if (avg < 65) base = 3;
+  }
+  // 隐藏积极性再压/放一档；用户显式设的 cap 另在 buildSchedule 里处理。
+  const level = ctx && ctx.motivation && ctx.motivation.level;
+  return window.PetMotivation ? window.PetMotivation.applyCap(base, level) : base;
 }
 
 const GENERATE_HINT_RE = /(帮我|给我)\s*(规划|拆|分解|计划)(一下|下)?|(?:把|将).{2,40}(?:拆|分)(?:成|为).{0,8}(?:步骤|计划)/;
@@ -12507,14 +12771,18 @@ async function tryGeneratePlan(text) {
   if (!api || !api.ai || typeof api.ai.complete !== 'function') return '现在连不上模型，拆不了。';
 
   const now = Date.now();
-  const ctx = await planContext();
+  const ctx = await planContext(raw);
   const cap = planDailyCap(ctx);
+  const profile = window.PetMotivation
+    ? window.PetMotivation.planProfile(ctx.motivation && ctx.motivation.level)
+    : { stepMin: 3, stepMax: 8, promptLine: '' };
   const todayStart = new Date(now);
   todayStart.setHours(0, 0, 0, 0);
   const madeToday = state.todos.filter((t) => Number(t.createdAt || 0) >= todayStart.getTime()).length;
 
   const rules = [
-    '你是桌宠。他给你一个目标、一段话或一件大事，你把它拆成 3—8 个能直接勾掉的具体步骤。',
+    '你是桌宠。他给你一个目标、一段话或一件大事，你把它拆成 ' + profile.stepMin + '—' + profile.stepMax + ' 个能直接勾掉的具体步骤。',
+    profile.promptLine ? '他最近的状态（只在后台参考，绝不能说出来）：' + profile.promptLine : '',
     '要求：每步是一个动作（不超过 30 字），有先后顺序；不要写「研究一下」「了解一下」这种空话；',
     '每天最多 ' + cap + ' 件；今天已经记了 ' + madeToday + ' 件，剩下的往后面几天排；',
     '不要排进 ' + ctx.quietFrom + '—' + ctx.quietTo + ' 这段免打扰；',
@@ -12545,7 +12813,7 @@ async function tryGeneratePlan(text) {
   const parsed = parsePlanJson(res.content);
   if (!parsed || !Array.isArray(parsed.steps) || !parsed.steps.length) return '我拆乱了，没看懂自己写的东西。再试一次？';
 
-  const steps = parsed.steps.slice(0, 8).map((it, i) => {
+  const steps = parsed.steps.slice(0, profile.stepMax).map((it, i) => {
     const due = it && it.due ? TodoParse.parse(String(it.due), now) : null;
     return {
       title: String((it && it.title) || '').trim().slice(0, 60) || '第 ' + (i + 1) + ' 步',
@@ -12581,6 +12849,7 @@ async function tryGeneratePlan(text) {
   });
   persistTodos();
   renderTodos();
+  rememberPlanMotivation();
   return '拆成了 ' + steps.length + ' 步，加进待办了。\n' + lines.join('\n');
 }
 
@@ -12966,8 +13235,13 @@ async function buildSchedule(opts) {
       weekday: WEEKDAY_CN[d.getDay()],
     });
   }
-  const ctx = await planContext();
-  const cap = prefs.cap || planDailyCap(ctx);
+  const ctx = await planContext(opts && opts.text);
+  const profile = window.PetMotivation
+    ? window.PetMotivation.planProfile(ctx.motivation && ctx.motivation.level)
+    : { maxBlocks: 14, promptLine: '' };
+  const cap = prefs.cap
+    ? (window.PetMotivation ? window.PetMotivation.applyCap(prefs.cap, ctx.motivation && ctx.motivation.level) : prefs.cap)
+    : planDailyCap(ctx);
   const items = todos.map((t) => ({ id: String(t.id), text: t.text, due: t.dueAt ? TodoParse.formatDue(t.dueAt, t.dueHasTime) : '', priority: t.priority }))
     .concat(drafts.map((d) => ({ id: 'draft:' + d.id, text: d.title, due: d.dueAt ? TodoParse.formatDue(d.dueAt, false) : '', priority: 1 })));
   const persona = String(state.modelPersona || '').trim() || SYSTEM_PROMPT;
@@ -12977,6 +13251,7 @@ async function buildSchedule(opts) {
     '你是桌宠，帮他把要做的事排成未来 7 天的执行时间表。',
     '按 SMART 写：S 具体动作；M 带数量或完成标准；A 一次性能做完的事（作业/报名/交材料）只排 1—2 段、合计不超过 3 小时，持续性的事（考试/论文/背单词）每天 30—60 分钟、写清当天范围；R 围绕截止日期、截止前留出检查时间；T 给具体起止时刻。',
     '每天最多 ' + cap + ' 件事，不排进 ' + ctx.quietFrom + '—' + ctx.quietTo + '。',
+    profile.promptLine ? '他最近的状态（隐藏参考，绝不能提“积极性”或任何分数）：' + profile.promptLine : '',
     ctx.trend && ctx.trend.length ? '他最近几周完成率：' + ctx.trend.map((p) => p.pct + '%').join(' / ') + '；低就少排、留缓冲。' : '刚开始用，第一周别排太满。',
     ctx.profile ? '你记得的他：' + ctx.profile + '；排程必须遵守这里的作息与偏好。' : '',
     ctx.profile && /上午/.test(ctx.profile) ? '难事放上午：重要且紧急的排 09:00—12:00，不要因为「今天先做」就塞晚上。' : '',
@@ -13007,7 +13282,7 @@ async function buildSchedule(opts) {
   if (!normalized.days.length) return { ok: false, error: '这周好像没什么要排的。' };
   let total = 0;
   normalized.days.forEach((d) => { d.blocks = d.blocks.slice(0, 5); total += d.blocks.length; });
-  if (total > 14) return { ok: false, error: '排得太满了，我重新想一下——先只留最要紧的几件。' };
+  if (total > profile.maxBlocks) return { ok: false, error: '排得太满了，我重新想一下——先只留最要紧的几件。' };
   const weekKey = weekKeyLocal(now);
   const schedule = { weekKey: weekKey, summary: String(normalized.summary || plan.summary || ''), days: normalized.days, createdAt: Date.now() };
   return { ok: true, schedule: schedule, text: scheduleBrief(schedule) };
@@ -13036,6 +13311,7 @@ async function generateSchedule(opts) {
   const built = await buildSchedule(opts);
   if (!built.ok) return built.error;
   commitSchedule(built.schedule);
+  rememberPlanMotivation();
   return built.text + '\n\n已放进「待办 → 本周安排」，要改哪一段跟我说。';
 }
 
@@ -13163,6 +13439,7 @@ function commitPendingSchedule(picked) {
   const finalSchedule = { weekKey: schedule.weekKey, summary: schedule.summary, days: days, createdAt: schedule.createdAt };
   const created = todosFromSchedule(finalSchedule);
   commitSchedule(finalSchedule);
+  rememberPlanMotivation();
 
   if (created.length) {
     rememberPlanTodoIds(created.map((t) => t.id));
@@ -13305,7 +13582,7 @@ async function tryScheduleIntent(text) {
   const pending = state.todos.filter((t) => !t.completed);
   const drafts = readMailDrafts();
   if (pending.length + drafts.length < 2) return null;
-  return generateSchedule({ todos: pending, drafts: drafts });
+  return generateSchedule({ todos: pending, drafts: drafts, text: raw });
 }
 
 /** 兜住模型的常见偏差：短日期补年、一次性任务最多两段、同一天按时间排序。 */
@@ -13379,7 +13656,7 @@ async function tryPlanIntent(text) {
   const scopeMatch = /下周/.test(raw) ? '下周' : /这周|本周/.test(raw) ? '这周' : /明天/.test(raw) ? '明天' : '今天';
   const scope = scopeMatch;
   const now = Date.now();
-  const ctx = await planContext();
+  const ctx = await planContext(raw);
   const cap = planDailyCap(ctx);
   const payload = {
     today: new Date(now).toLocaleString('zh-CN'),
@@ -13757,6 +14034,7 @@ async function onSend() {
     // Phase 3.33：攒够几轮才在后台压一次情节记忆（不阻塞本轮回复）
     noteMemoryProgress();
     updateMemoryStatus();
+    maybeAskPlanAdjust();
 
     setTag(idleTag());
     return;

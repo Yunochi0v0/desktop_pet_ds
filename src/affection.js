@@ -25,6 +25,10 @@
   const FAVOR_DEFAULT = 50;
   /** 心结默认 24 小时：过了一夜还没化解，就别再压着语气了 */
   const TENSION_TTL_MS = 24 * 60 * 60 * 1000;
+  /** 好感自然冷却：只在「有一阵没互动」时每 5 分钟掉 1 点，聊得勤就不会掉。 */
+  const FAVOR_DECAY_MS = 5 * 60 * 1000;
+  /** 自然冷却的下限：时间不该把关系磨到「还僵着」 */
+  const FAVOR_DECAY_FLOOR = 20;
 
   function clampFavor(value) {
     const n = Math.round(Number(value));
@@ -40,7 +44,7 @@
   // 所以关键词表和 delta 都放在这里，两边都从这里取。
   // ---------------------------------------------------------------------------
   const FAVOR_BOOST_DELTA = 10;   // 夸奖 / 投喂
-  const FAVOR_DAILY_DELTA = -1;   // 日常一句
+  const FAVOR_DAILY_DELTA = 0;    // 日常一句不再扣分；降温改由 FAVOR_DECAY_MS 定时负责
 
   const EVENT_WORDS = {
     insultFirst: [],
@@ -148,12 +152,22 @@
     ].join('\n');
   }
 
+  /** 一次自然冷却只掉 1 点，且不穿过下限；返回新值，调用方负责落盘。 */
+  function decayFavorStep(favor) {
+    const f = clampFavor(favor);
+    if (f <= FAVOR_DECAY_FLOOR) return f;
+    return f - 1;
+  }
+
   return {
     FAVOR_MIN,
     FAVOR_MAX,
     FAVOR_DEFAULT,
     TENSION_TTL_MS,
+    FAVOR_DECAY_MS,
+    FAVOR_DECAY_FLOOR,
     clampFavor,
+    decayFavorStep,
     tierOf,
     favorBlock,
     tensionAlive,

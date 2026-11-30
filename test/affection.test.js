@@ -109,6 +109,15 @@ test('事件判定：骂人 / 夸奖 / 投喂 / 敷衍 / 日常', () => {
   assert.equal(aff.detectEvent(null), 'neutral');
 });
 
+test('日常闲聊不再逐句扣分，自然冷却按 5 分钟一步、有下限', () => {
+  assert.equal(aff.FAVOR_DAILY_DELTA, 0);
+  assert.equal(aff.favorDeltaOf('neutral'), 0);
+  assert.equal(aff.FAVOR_DECAY_MS, 5 * 60 * 1000);
+  assert.equal(aff.decayFavorStep(50), 49);
+  assert.equal(aff.decayFavorStep(aff.FAVOR_DECAY_FLOOR), aff.FAVOR_DECAY_FLOOR);
+  assert.equal(aff.decayFavorStep(-10), -10);
+});
+
 test('加减分表和事件一一对应', () => {
   assert.equal(aff.favorDeltaOf('insult'), -6);
   assert.equal(aff.favorDeltaOf('neglect'), -3);

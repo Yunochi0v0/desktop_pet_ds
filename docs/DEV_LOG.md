@@ -5526,3 +5526,17 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 最终 `Build` run [46271616543](https://github.com/Yunochi0v0/desktop_pet_ds/actions/runs/46271616543) 双平台通过：`windows-build`（setup + portable）与 `macos-build`（arm64 zip）均已上传 artifact；tag push 时仍会自动挂到 Release。
 - `npm test` 518/0。
 
+
+## 2026-11-30 · 好感降温、完成奖励与隐藏积极性
+
+- 好感不再按聊天句数扣：`FAVOR_DAILY_DELTA` 改为 0；新增 5 分钟自然冷却，只在「一阵没互动」时每 5 分钟 -1，最低到 20，不会开机/睡醒一口气补扣。`FAVOR_DECAY_MS` / `FAVOR_DECAY_FLOOR` / `decayFavorStep()` 放在 `src/affection.js`，渲染层只负责定时与落盘。
+- 完成奖励：四象限待办完成 +2（原有）；每日计划时间块完成 +1，走 `celebratePlanBlock()` 的防重 guard，主窗本地勾选与计划窗广播不会重复加。
+- 新增 `src/motivation.js`（纯逻辑）与 `test/motivation.test.js`：
+  - 只看用户最近 48 小时、最多 24 句话，最近 5 句权重更高；否定词先剥离；完成率只做 ±8 小幅修正。
+  - 输出隐藏的 low / normal / high，并映射为计划工作量：低档每日 cap -1、总段数≤10、拆步骤 3—5；常规≤14、3—8；高档 cap +1、≤16、5—8。
+  - 单句最多 ±10，避免一句牢骚把人设打死；分数差 ≥15 且跨档才触发「要不要改计划」。
+- 计划生成接入：`planContext()` 计算积极性，`tryGeneratePlan` / `buildSchedule` / `tryPlanIntent` 使用对应 cap、步骤数与总段数；当前这句话也会纳入分析（不再只看历史）。成功后记下 `planScore/planLevel` 基准。
+- 计划已存在时：成功回复后 `maybeAskPlanAdjust()` 检查基准变化；若跨档且幅度够大，按当前人格提示词生成一句询问（≤90 字），提供「加一点 / 松一点」与「先不改」，同方向 6 小时内不再重复问；模型不可用时退回两套不同的固定文案。旧版本生成的本周计划没有基准，第一次说话时用「说这句话之前」的状态补基准，避免升级后永远不问。
+- 顺手修 `test/plan-service.test.js` 的日期依赖：测试里 `again` 固定用测试的 now，不再用真实时间，避免跑到周一后当前周变化导致假失败。
+- `npm test` **526/0**；`node --check` 全部通过。
+- CDP 实测：普通聊天不再扣好感；6 分钟无互动只掉 1 点、下一次 tick 不重复扣、到 20 停住；计划块完成 +1；`noteMotivation` 能从「有精神」判 high、从「撑不住」判 low 并把 pending 置为 up/down；计划问句真实模型输出两种不同口吻（加量/放松），按钮和取消路径正常。
