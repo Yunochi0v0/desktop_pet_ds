@@ -3,7 +3,7 @@
   "productName": "Desktop Pet",
   "version": "0.3.3",
   "private": true,
-  "description": "Desktop Pet（代码精灵桌面版）- 基于 Electron + HTML/CSS/JS 的桌面透明桌宠",
+  "description": "Desktop Pet — 常驻桌面的 AI 桌宠：聊天、待办与计划、天气、记忆和收件箱",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -18,7 +18,12 @@
   "keywords": [
     "electron",
     "desktop-pet",
-    "vibe-coding"
+    "ai-companion",
+    "productivity",
+    "todo",
+    "weather",
+    "macos",
+    "windows"
   ],
   "author": "katzegott",
   "license": "MIT",
