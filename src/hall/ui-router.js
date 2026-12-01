@@ -1127,6 +1127,32 @@
     if (event.key === 'Escape' && morePanel && !morePanel.hidden) setRailMore(false);
   });
 
+  const biliBtn = $('btn-bili');
+  const biliDot = $('bili-dot');
+  biliBtn?.addEventListener('click', () => {
+    if (biliBtn.classList.contains('is-disabled')) return;
+    window.hallAPI.openBiliPanel();
+  });
+  if (biliBtn) {
+    const paintBili = (state) => {
+      const s = state && typeof state === 'object' ? state : {};
+      const now = Date.now();
+      const disabled = Boolean(s.disabled) && (!s.disabledUntil || s.disabledUntil > now);
+      biliBtn.classList.toggle('is-disabled', disabled);
+      biliBtn.title = disabled ? 'B 站暂不可用' : (s.mode === 'team' ? '团队模式 · B 站只读' : 'B 站只读资料');
+      if (biliDot) biliDot.hidden = disabled || !(Number(s.activeUntil) > now);
+    };
+    const pollBili = async () => {
+      try {
+        const res = await window.hallAPI.getBiliBridgeState();
+        paintBili(res && res.state);
+      } catch (err) {
+        paintBili(null);
+      }
+    };
+    pollBili();
+    setInterval(pollBili, 1000);
+  }
   $('btn-team')?.addEventListener('click', () => {
     t76.show('team');
     loadTeam().then(() => refreshTeamSwitch());

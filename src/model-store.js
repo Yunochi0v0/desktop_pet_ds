@@ -36,6 +36,8 @@ const RETIRED_KIMI_MODELS = new Set([
   'kimi-thinking-preview',
 ]);
 const PRESET_MODEL_VERSION = 1;
+// 预置兴趣的版本：1 = 给 DS / Kimi / GLM 填上 AI 娘向的出厂兴趣
+const PRESET_INTERESTS_VERSION = 1;
 
 function readJson(file) {
   try {
@@ -159,6 +161,30 @@ function createModelStore(options) {
     return changed;
   }
 
+  /**
+   * 给仍是空兴趣的三个预置模型补上出厂兴趣。
+   * 只要用户填过任意一条（喜欢/不喜欢/关键词），整条就保留不动。
+   * @returns {boolean} 是否有条目被改
+   */
+  function migratePresetInterests(d) {
+    let changed = false;
+    for (const preset of P.presetModels(now())) {
+      if (!preset.interests) continue;
+      const model = d.models.find((m) => m.id === preset.id);
+      if (!model) continue;
+      const current = R.normalizeInterests(model.interests);
+      const empty =
+        current.like.length === 0 &&
+        current.dislike.length === 0 &&
+        current.keywords.length === 0;
+      if (!empty) continue;
+      model.interests = R.normalizeInterests(preset.interests);
+      model.updatedAt = now();
+      changed = true;
+    }
+    return changed;
+  }
+
   function load() {
     if (data) return data;
     const raw = readJson(file);
@@ -219,6 +245,12 @@ function createModelStore(options) {
       save();
     }
 
+    // 预置兴趣只在三个列表全空时补；用户自己填过就完全不动。
+    if (raw.presetInterestsVersion !== PRESET_INTERESTS_VERSION) {
+      migratePresetInterests(data);
+      save();
+    }
+
     return data;
   }
 
@@ -235,6 +267,8 @@ function createModelStore(options) {
       presetPersonaVersion: 2,
       // 预置模型名的版本：1 = Kimi K2 系列迁到 kimi-k3
       presetModelVersion: PRESET_MODEL_VERSION,
+      // 预置兴趣的版本：1 = 三个 AI 娘向的出厂兴趣
+      presetInterestsVersion: PRESET_INTERESTS_VERSION,
       updatedAt: now(),
     };
     writeJsonAtomic(file, payload);

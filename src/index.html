@@ -236,22 +236,56 @@
               休息中 🛑 休息 04:12
           -->
           <div id="quick-actions" class="quick-actions" role="toolbar" aria-label="快捷操作">
-            <!--
-              工作台入口：单独放在最左边，不塞进「其他」抽屉。
-              理由：进工作台是「换个地方待着」，不是一个小功能，
-              每天要点很多次，而且要和桌宠本身的身份绑在一起。
-              快捷键 ⌃⌥H 走的是同一条路径（main.js 的 hall.open）。
-            -->
-            <button
-              id="quick-hall"
-              class="quick-action quick-hall"
-              type="button"
-              data-action="hall"
-              title="进入工作台（⌃⌥H）"
-            >
-              <span class="quick-hall-icon" aria-hidden="true"></span>
-              工作台
-            </button>
+            <!-- B 站小菜单：单击按钮弹出，不绑定右键。 -->
+            <div id="bili-menu" class="bili-menu" hidden>
+              <div class="bili-menu-head">
+                <span>B 站</span>
+                <span id="bili-menu-status" class="bili-menu-status">已关闭</span>
+              </div>
+              <button id="bili-toggle-row" class="bili-menu-row" type="button" aria-pressed="false">
+                <span>允许看 B 站</span>
+                <span id="bili-switch" class="bili-switch" aria-hidden="true"></span>
+              </button>
+              <button id="bili-open-panel" class="bili-menu-row" type="button">
+                <span>她的 B 站</span>
+                <span class="bili-menu-chevron" aria-hidden="true">›</span>
+              </button>
+              <p id="bili-menu-note" class="bili-menu-note">开着时，她会在设定时间去看。</p>
+            </div>
+
+            <div class="quick-top-row">
+              <!--
+                工作台入口：单独放在最左边，不塞进「其他」抽屉。
+                理由：进工作台是「换个地方待着」，不是一个小功能，
+                每天要点很多次，而且要和桌宠本身的身份绑在一起。
+                快捷键 ⌃⌥H 走的是同一条路径（main.js 的 hall.open）。
+              -->
+              <button
+                id="quick-hall"
+                class="quick-action quick-hall"
+                type="button"
+                data-action="hall"
+                title="进入工作台（⌃⌥H）"
+              >
+                <span class="quick-hall-icon" aria-hidden="true"></span>
+                工作台
+              </button>
+
+              <button
+                id="quick-bili"
+                class="quick-action quick-bili"
+                type="button"
+                data-action="bili"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-controls="bili-menu"
+                title="B 站（单击打开小菜单）"
+              >
+                <span class="quick-bili-icon" aria-hidden="true">B</span>
+                <span>B 站</span>
+                <span id="quick-bili-dot" class="quick-bili-dot" aria-hidden="true"></span>
+              </button>
+            </div>
 
             <button
               id="quick-more"
@@ -428,6 +462,19 @@
             <div class="settings-row settings-row--buttons">
               <button id="model-open" class="settings-btn" type="button">管理模型</button>
             </div>
+          </section>
+
+          <!-- ---------- B 站（只读底座） ---------- -->
+          <section class="settings-card" aria-labelledby="settings-bili-title">
+            <div class="settings-card-head">
+              <h3 id="settings-bili-title" class="settings-card-title">B 站</h3>
+              <span id="bili-settings-status" class="settings-card-meta">未开启</span>
+            </div>
+            <p class="settings-note">B 站设置已移到独立窗口，像模型中心一样点进去改；这里只保留入口。</p>
+            <div class="bili-open-row">
+              <button id="bili-open-settings" class="settings-btn" type="button">打开 B 站设置</button>
+            </div>
+            <p id="bili-settings-error" class="mail-error" hidden></p>
           </section>
 
           <!-- ---------- 区块二：记忆管理 ---------- -->
@@ -1164,6 +1211,9 @@
     <!-- 工作台胶囊的文案/优先级：纯函数，单测里直接 require -->
     <script src="hall-chip-content.js"></script>
     <!-- 亲密度 / 心结：纯函数，单测里直接 require（必须在 renderer.js 之前） -->
+    <script src="bili/intent.js"></script>
+    <!-- 看完之后的素材压缩：字幕/评论 → 有上限的 digest（纯函数） -->
+    <script src="bili/digest.js"></script>
     <script src="affection.js"></script>
     <!-- 隐藏积极性：只影响计划工作量与询问时机，界面不显示 -->
     <script src="motivation.js"></script>

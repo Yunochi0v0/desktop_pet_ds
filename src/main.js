@@ -42,6 +42,7 @@ const {
   Notification, // [AI-GEN] Phase 5.1：窗口不可见时的提醒兜底
   shell, // [AI-GEN] Phase 4：系统回收箱 / 打开网页
   safeStorage, // P0-4：API Key 加密（Windows 走 DPAPI；macOS 见 secret-store.js）
+  session, // B 站登录：独立 partition 存 cookie
   dialog, // P0-4：导出 / 导入人格的保存与打开对话框
   protocol, // 模型中心：自定义立绘走 petart:// 协议，不把 userData 路径暴露给页面
 } = require('electron');
@@ -79,6 +80,15 @@ const archiveStore = require('./archive-store');
 const memoryStore = require('./memory-store');
 const planStore = require('./plan-store'); // P0：计划文件（待办唯一事实来源）
 const journalStore = require('./journal-store'); // P0：日记落盘与 14 天清理
+const { createBiliService } = require('./bili/service'); // B 站接入：原生客户端 + 工作台只读桥
+const { createReadBridge, getBridgeState, setBridgeMode } = require('./bili/bridge');
+const { installReadonlySkill } = require('./bili/skill');
+const { createHttpClient } = require('./bili/client/http');
+const { createCredentialStore, cookieHeader, hasLoginCookies } = require('./bili/client/credentials');
+const { createAuthClient, LOGIN_URL } = require('./bili/client/auth');
+const { createVideoClient } = require('./bili/client/video');
+const { createWriteClient } = require('./bili/client/write');
+const { createInboxClient } = require('./bili/client/inbox');
 
 // -----------------------------------------------------------------------------
 // 打包相关：应用名与 PATH
@@ -176,10 +186,26 @@ const MODEL_CENTER_HTML = path.join(__dirname, 'model-center.html');
 const PLAN_HTML = path.join(__dirname, 'plan-window.html');
 const PLAN_PRELOAD = path.join(__dirname, 'plan-window-preload.js');
 const MODEL_CENTER_PRELOAD = path.join(__dirname, 'model-center-preload.js');
+const BILI_PANEL_HTML = path.join(__dirname, 'bili', 'panel.html');
+const BILI_PANEL_PRELOAD = path.join(__dirname, 'bili', 'panel-preload.js');
+const BILI_SETTINGS_HTML = path.join(__dirname, 'bili', 'settings.html');
+const BILI_SETTINGS_PRELOAD = path.join(__dirname, 'bili', 'settings-preload.js');
+const BILI_LOGIN_PARTITION = 'bili-login'; // 内存 partition：cookie 不落 Chromium 磁盘，只留加密凭据
+const BILI_LOGIN_URL = LOGIN_URL;
 
 /** @type {BrowserWindow | null} */
 let mainWindow = null; // 主窗口（整个屏幕大小的透明层）
 let modelCenterWindow = null; // 模型中心（独立窗口，见 createModelCenterWindow）
+let biliPanelWindow = null; // 「她的 B 站」面板（独立窗口，见 createBiliPanelWindow）
+let biliSettingsWindow = null; // B 站设置（独立窗口，像模型中心一样点进去）
+let biliServiceInstance = null;
+let biliBridgeInstance = null; // B 站只读桥接，首次用到时才建
+let biliLoginWindow = null; // B 站登录窗口
+let biliLoginTimer = null; // 登录窗口里轮询 cookie
+let biliAuthInstance = null; // B 站账号/凭据
+let biliAuthTimer = null; // 定期刷新账号，登录过期时不要让界面继续显示“已登录”
+let biliCredentialStoreInstance = null;
+let biliHttpInstance = null;
 let tray = null; // Phase 3.12：系统托盘图标（必须留引用，否则会被 GC 掉）
 
 // -----------------------------------------------------------------------------
@@ -192,7 +218,7 @@ function isTrustedSender(event) {
   // 允许它调用白名单通道。
   // 2026-11-28：只比对窗口对象还不够 —— 窗口被拖进来的页面导航后仍是同一个
   // BrowserWindow，preload 会继续注入。导航锁必须同时存在（见 lockLocalWindow）。
-  return win === mainWindow || win === modelCenterWindow || win === planWindow;
+  return win === mainWindow || win === modelCenterWindow || win === planWindow || win === biliPanelWindow || win === biliSettingsWindow;
 }
 
 /**
@@ -1678,6 +1704,478 @@ function createModelCenterWindow() {
   });
   return modelCenterWindow;
 }
+
+// -----------------------------------------------------------------------------
+// B 站接入（只读底座）
+//
+// 面板是独立窗口，不替换工作台右栏的 DSH 视图。所有网络访问都走
+// bili/client/ 的原生客户端；主进程不拼 shell，也不读插件目录。
+// -----------------------------------------------------------------------------
+
+function getBiliCredentialStore() {
+  if (!biliCredentialStoreInstance) {
+    biliCredentialStoreInstance = createCredentialStore({
+      file: path.join(app.getPath('userData'), 'bili-credentials.bin'),
+      codec: {
+        available: () => {
+          try {
+            return safeStorage.isEncryptionAvailable();
+          } catch (err) {
+            return false;
+          }
+        },
+        encrypt: (text) => safeStorage.encryptString(text),
+        decrypt: (buf) => safeStorage.decryptString(Buffer.from(buf)),
+      },
+    });
+  }
+  return biliCredentialStoreInstance;
+}
+
+function getBiliHttp() {
+  if (!biliHttpInstance) {
+    biliHttpInstance = createHttpClient({
+      timeoutMs: 15000,
+      cookieProvider: () => {
+        const saved = getBiliCredentialStore().read();
+        return saved.ok ? cookieHeader(saved.cookies) : '';
+      },
+    });
+  }
+  return biliHttpInstance;
+}
+
+function getBiliAuth() {
+  if (!biliAuthInstance) {
+    biliAuthInstance = createAuthClient({
+      http: getBiliHttp(),
+      store: getBiliCredentialStore(),
+    });
+  }
+  return biliAuthInstance;
+}
+
+function getBiliNativeClient() {
+  return createVideoClient({ http: getBiliHttp() });
+}
+
+function getBiliWriteClient() {
+  return createWriteClient({
+    http: getBiliHttp(),
+    csrfProvider: async () => {
+      const saved = getBiliCredentialStore().read();
+      return saved.ok ? saved.cookies.bili_jct || '' : '';
+    },
+    uidProvider: async () => {
+      const saved = getBiliCredentialStore().read();
+      return saved.ok ? saved.cookies.DedeUserID || '' : '';
+    },
+  });
+}
+
+function stopBiliLoginPolling() {
+  if (biliLoginTimer) clearInterval(biliLoginTimer);
+  biliLoginTimer = null;
+}
+
+async function finishBiliLogin() {
+  if (!biliLoginWindow || biliLoginWindow.isDestroyed()) return;
+  let cookies = [];
+  try {
+    cookies = await session.fromPartition(BILI_LOGIN_PARTITION).cookies.get({});
+  } catch (err) {
+    return;
+  }
+  if (!hasLoginCookies(cookies)) return;
+  stopBiliLoginPolling();
+  const result = await getBiliAuth().login(cookies);
+  if (result.ok) {
+    if (biliServiceInstance) biliServiceInstance.refresh();
+    if (biliLoginWindow && !biliLoginWindow.isDestroyed()) biliLoginWindow.close();
+  }
+}
+
+function createBiliLoginWindow() {
+  if (biliLoginWindow && !biliLoginWindow.isDestroyed()) {
+    biliLoginWindow.show();
+    biliLoginWindow.focus();
+    return biliLoginWindow;
+  }
+  biliLoginWindow = new BrowserWindow({
+    width: 1120,
+    height: 820,
+    minWidth: 900,
+    minHeight: 640,
+    title: '登录 B 站',
+    backgroundColor: '#ffffff',
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition: BILI_LOGIN_PARTITION,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+  biliLoginWindow.loadURL(BILI_LOGIN_URL);
+  biliLoginWindow.webContents.on('did-finish-load', () => {
+    setTimeout(() => { finishBiliLogin(); }, 800);
+  });
+  biliLoginWindow.webContents.on('did-navigate', () => {
+    setTimeout(() => { finishBiliLogin(); }, 800);
+  });
+  biliLoginWindow.webContents.on('did-navigate-in-page', () => {
+    setTimeout(() => { finishBiliLogin(); }, 800);
+  });
+  stopBiliLoginPolling();
+  biliLoginTimer = setInterval(() => {
+    finishBiliLogin();
+  }, 1500);
+  if (biliLoginTimer.unref) biliLoginTimer.unref();
+  biliLoginWindow.on('closed', () => {
+    stopBiliLoginPolling();
+    biliLoginWindow = null;
+  });
+  return biliLoginWindow;
+}
+
+async function logoutBili() {
+  getBiliAuth().logout();
+  try {
+    await session.fromPartition(BILI_LOGIN_PARTITION).clearStorageData({ storages: ['cookies'] });
+  } catch (err) {
+    /* cookie 清不掉也不阻塞本地退出 */
+  }
+  if (biliServiceInstance) biliServiceInstance.refresh();
+}
+
+async function startBiliBridge() {
+  if (biliBridgeInstance) return biliBridgeInstance;
+  try {
+    biliBridgeInstance = createReadBridge({ service: getBiliService() });
+    const info = await biliBridgeInstance.start();
+    installReadonlySkill({ port: info.port, tokenPath: info.tokenPath, statePath: info.statePath });
+    console.log('[PromptPet] B 站只读桥已启动：127.0.0.1:' + info.port);
+  } catch (err) {
+    console.warn('[PromptPet] B 站只读桥启动失败：' + err.message);
+    biliBridgeInstance = null;
+  }
+  return biliBridgeInstance;
+}
+
+async function refreshBiliAccount() {
+  try {
+    const auth = getBiliAuth();
+    const before = auth.status();
+    if (!before.loggedIn) return;
+    const checked = await auth.refreshAccount();
+    if (checked.ok) {
+      getBiliService().refresh();
+      return;
+    }
+    // 只有明确的登录失效才清凭据；网络失败不动本地 Cookie，下次再试。
+    if (checked.error === 'login-expired') {
+      auth.logout();
+      getBiliService().refresh();
+      console.log('[PromptPet] B 站登录已失效，已清本地凭据');
+    }
+  } catch (err) {
+    console.warn('[PromptPet] B 站账号刷新失败：' + err.message);
+  }
+}
+
+function startBiliService() {
+  getBiliService();
+  // 启动后先刷新一次，之后每小时一次；定时器 unref，不阻止退出。
+  setTimeout(refreshBiliAccount, 1500);
+  if (!biliAuthTimer) {
+    biliAuthTimer = setInterval(refreshBiliAccount, 60 * 60 * 1000);
+    if (typeof biliAuthTimer.unref === 'function') biliAuthTimer.unref();
+  }
+}
+
+function getBiliService() {
+  if (!biliServiceInstance) {
+    biliServiceInstance = createBiliService({
+      userDataDir: app.getPath('userData'),
+      getActiveModelId: () => {
+        const store = getModelStore();
+        const active = store.getActiveRaw ? store.getActiveRaw() : store.getActive();
+        return (active && active.id) || 'ds';
+      },
+      listModels: () => getModelStore().list().map((m) => ({ id: m.id, name: m.name })),
+      getModelInterests: (id) => {
+        const item = getModelStore().get(String(id || ''));
+        return item ? item.interests : null;
+      },
+      getAccount: () => getBiliAuth().status(),
+      native: getBiliNativeClient(),
+      writeNative: getBiliWriteClient(),
+      inboxNative: createInboxClient({ http: getBiliHttp() }),
+      getIdleSeconds: () => {
+        try {
+          return powerMonitor.getSystemIdleTime();
+        } catch (err) {
+          return 0;
+        }
+      },
+      onChange: (state) => {
+        for (const win of [mainWindow, biliPanelWindow, biliSettingsWindow]) {
+          if (win && !win.isDestroyed()) win.webContents.send('bili:state', state);
+        }
+      },
+    });
+  }
+  return biliServiceInstance;
+}
+
+function createBiliPanelWindow() {
+  if (biliPanelWindow && !biliPanelWindow.isDestroyed()) {
+    biliPanelWindow.show();
+    biliPanelWindow.focus();
+    return biliPanelWindow;
+  }
+
+  biliPanelWindow = new BrowserWindow({
+    width: 430,
+    height: 680,
+    minWidth: 380,
+    minHeight: 520,
+    title: '她的 B 站',
+    frame: false,
+    show: false,
+    resizable: true,
+    backgroundColor: '#17151c',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: BILI_PANEL_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  lockLocalWindow(biliPanelWindow);
+  biliPanelWindow.loadFile(BILI_PANEL_HTML);
+  biliPanelWindow.once('ready-to-show', () => {
+    biliPanelWindow.show();
+    console.log('[PromptPet] B 站面板已打开');
+  });
+  biliPanelWindow.webContents.on('console-message', (event, level, message) => {
+    const lv = level !== undefined ? level : event && event.level;
+    const msg = message !== undefined ? message : event && event.message;
+    if (lv === 'error' || lv === 'warning' || lv === 2 || lv === 3) {
+      console.log('[B站面板] ' + msg);
+    }
+  });
+  biliPanelWindow.on('closed', () => {
+    biliPanelWindow = null;
+  });
+  return biliPanelWindow;
+}
+
+function createBiliSettingsWindow() {
+  if (biliSettingsWindow && !biliSettingsWindow.isDestroyed()) {
+    biliSettingsWindow.show();
+    biliSettingsWindow.focus();
+    return biliSettingsWindow;
+  }
+
+  biliSettingsWindow = new BrowserWindow({
+    width: 760,
+    height: 760,
+    minWidth: 640,
+    minHeight: 560,
+    title: 'B 站设置',
+    show: false,
+    backgroundColor: '#f4f8ff',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: BILI_SETTINGS_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  lockLocalWindow(biliSettingsWindow);
+  biliSettingsWindow.loadFile(BILI_SETTINGS_HTML);
+  biliSettingsWindow.once('ready-to-show', () => {
+    biliSettingsWindow.show();
+    console.log('[PromptPet] B 站设置已打开');
+  });
+  biliSettingsWindow.webContents.on('console-message', (event, level, message) => {
+    const lv = level !== undefined ? level : event && event.level;
+    const msg = message !== undefined ? message : event && event.message;
+    if (lv === 'error' || lv === 'warning' || lv === 2 || lv === 3) {
+      console.log('[B站设置] ' + msg);
+    }
+  });
+  biliSettingsWindow.on('closed', () => {
+    biliSettingsWindow = null;
+  });
+  return biliSettingsWindow;
+}
+
+ipcMain.handle('bili:get-state', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().snapshot();
+});
+
+ipcMain.handle('bili:panel-state', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().snapshot();
+});
+
+ipcMain.handle('bili:save-settings', (event, patch) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  try {
+    const settings = getBiliService().saveSettings(patch);
+    return { ok: true, settings };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('bili:watch-one', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().watchOne(payload || {});
+});
+
+ipcMain.handle('bili:request-watch', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().requestWatch(payload || {});
+});
+
+ipcMain.handle('bili:answer-permission', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().answerPermission(payload || {});
+});
+
+ipcMain.handle('bili:frames', async (event, payload) => {
+  if (!isTrustedSender(event)) return { ok: false, images: [] };
+  try {
+    const p = payload || {};
+    const out = await getBiliService().frames(String(p.bv || ''));
+    const images = [];
+    for (const sprite of out.sprites || []) {
+      const img = nativeImage.createFromBuffer(sprite.buffer);
+      if (img.isEmpty()) continue;
+      const size = img.getSize();
+      const cols = Math.max(1, Number(out.cols) || 1);
+      const rows = Math.max(1, Number(out.rows) || 1);
+      const tileW = Math.max(1, Math.floor(size.width / cols));
+      const tileH = Math.max(1, Math.floor(size.height / rows));
+      for (const index of [0, Math.floor(cols * rows / 2)]) {
+        const col = index % cols;
+        const row = Math.floor(index / cols);
+        if (row >= rows) continue;
+        const crop = img.crop({ x: col * tileW, y: row * tileH, width: tileW, height: tileH });
+        const jpeg = crop.toJPEG(72);
+        if (!jpeg || !jpeg.length) continue;
+        images.push('data:image/jpeg;base64,' + jpeg.toString('base64'));
+        if (images.length >= 6) break;
+      }
+      if (images.length >= 6) break;
+    }
+    return { ok: true, images, count: images.length, video: { bv: out.video && out.video.bv, cid: out.video && out.video.cid } };
+  } catch (err) {
+    return { ok: false, images: [], error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('bili:stop-watch', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const ended = getBiliService().stopWatch('user');
+  return { ok: true, ended };
+});
+
+ipcMain.handle('bili:comment', async (event, input) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().comment(input);
+});
+
+ipcMain.handle('bili:dynamic', async (event, input) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().dynamic(input);
+});
+
+ipcMain.handle('bili:remove-comment', async (event, input) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().removeComment(input);
+});
+
+ipcMain.handle('bili:remove-dynamic', async (event, input) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().removeDynamic(input);
+});
+
+ipcMain.handle('bili:pull-inbox', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().pullInbox();
+});
+
+ipcMain.handle('bili:reply-inbox', async (event, input) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().replyInbox(input);
+});
+
+ipcMain.handle('bili:ignore-inbox', (event, input) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return getBiliService().ignoreInbox(input);
+});
+
+ipcMain.handle('bili:open-panel', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const win = createBiliPanelWindow();
+  win.show();
+  win.focus();
+  return { ok: true };
+});
+
+ipcMain.handle('bili:open-settings', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const win = createBiliSettingsWindow();
+  win.show();
+  win.focus();
+  return { ok: true };
+});
+
+ipcMain.handle('bili:login', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const win = createBiliLoginWindow();
+  win.show();
+  win.focus();
+  return { ok: true };
+});
+
+ipcMain.handle('bili:logout', async (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  await logoutBili();
+  return { ok: true };
+});
+
+ipcMain.handle('bili:account', (event) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  return { ok: true, account: getBiliAuth().status() };
+});
+
+ipcMain.handle('bili:open-external', (event, bv) => {
+  if (!isTrustedSender(event)) return { ok: false, error: '不可信的调用来源' };
+  const id = String(bv || '');
+  if (!/^BV[0-9A-Za-z]{10}$/.test(id)) return { ok: false, error: 'bad-bv' };
+  shell.openExternal(`https://www.bilibili.com/video/${id}`);
+  return { ok: true };
+});
+
+ipcMain.on('bili:panel-close', (event) => {
+  if (!isTrustedSender(event)) return;
+  if (biliPanelWindow && !biliPanelWindow.isDestroyed()) biliPanelWindow.close();
+});
+
+ipcMain.on('bili:settings-close', (event) => {
+  if (!isTrustedSender(event)) return;
+  if (biliSettingsWindow && !biliSettingsWindow.isDestroyed()) biliSettingsWindow.close();
+});
 
 // -----------------------------------------------------------------------------
 // Phase 3.12：系统托盘
@@ -4852,6 +5350,8 @@ if (!gotSingleInstanceLock) {
 
     createWindow();
     bindPowerEvents();
+    startBiliService();
+    startBiliBridge();
 
     // 旧单 Key → model:ds（幂等）。放在窗口建好之后、用户第一次聊天之前。
     try {
@@ -4928,7 +5428,17 @@ if (!gotSingleInstanceLock) {
       screen.on('display-metrics-changed', onDisplaysChanged);
     }
     initReminders(); // 窗口建好之后再读存档：过期项要能 showInactive 出来
-    hall.init({ app, getPetWindow: () => mainWindow });
+    hall.init({
+      app,
+      getPetWindow: () => mainWindow,
+      openBiliPanel: () => createBiliPanelWindow(),
+      getBiliBridgeState: () => getBridgeState(),
+      setBiliTeamMode: (on) => {
+        const team = Boolean(on);
+        setBridgeMode(team ? 'team' : 'normal');
+        getBiliService().setTeamMode(team);
+      },
+    });
     // 调试：PET_HALL_AUTO=1 启动后自动打开大厅，方便验证
     if (process.env.PET_HALL_AUTO) {
       setTimeout(() => hall.open(), 1200);
@@ -4961,6 +5471,16 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   // [HALL] 清理大厅窗口与 DSH 视图，避免退出时留下子进程/幽灵窗口
   hall.dispose();
+  // B 站：先关只读桥，再清本轮计时器
+  if (biliBridgeInstance) {
+    biliBridgeInstance.stop();
+    biliBridgeInstance = null;
+  }
+  if (biliAuthTimer) { clearInterval(biliAuthTimer); biliAuthTimer = null; }
+  if (biliServiceInstance) {
+    biliServiceInstance.dispose();
+    biliServiceInstance = null;
+  }
   // 番茄钟：退出前务必释放休眠锁，否则系统会一直被拦着不睡
   pomoDispose();
   // 剪贴板轮询：停掉，别让定时器拖住退出流程

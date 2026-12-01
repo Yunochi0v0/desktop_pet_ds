@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;" />
+  <title>B 站设置</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <header class="page-head">
+    <div>
+      <h1>B 站</h1>
+      <p>她的自主生活：什么时候去看、一天看多少、对外叫什么名字。</p>
+    </div>
+    <div class="head-actions">
+      <button id="open-panel" class="btn btn-quiet" type="button">打开她的 B 站</button>
+    </div>
+  </header>
+
+  <main class="page-scroll">
+    <section class="card">
+      <div class="card-head">
+        <h2>开关</h2>
+        <span id="enabled-state" class="state-pill">未开启</span>
+      </div>
+      <label class="switch-row">
+        <input type="checkbox" id="enabled" />
+        <span class="switch-ui" aria-hidden="true"></span>
+        <span class="switch-copy">
+          <b>允许她自己去看</b>
+          <small>关掉后定时和手动都会停；面板里仍能看历史。</small>
+        </span>
+      </label>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>时间窗</h2>
+        <span class="card-hint">醒来点会落在窗口中间</span>
+      </div>
+      <div class="grid grid-3">
+        <label class="field">
+          <span>开始</span>
+          <input id="win-start" type="text" inputmode="numeric" maxlength="5" placeholder="20:00" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>结束</span>
+          <input id="win-end" type="text" inputmode="numeric" maxlength="5" placeholder="24:00" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>醒来次数</span>
+          <input id="win-wakes" type="number" min="1" max="3" step="1" />
+        </label>
+      </div>
+      <p class="note">支持跨午夜，例如 22:00–02:00。到点后会先问你可不可以，不会直接跳过去。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>醒来节奏</h2>
+        <span class="card-hint">别让她醒得太密</span>
+      </div>
+      <div class="grid grid-3">
+        <label class="field">
+          <span>跳过概率（%）</span>
+          <input id="skip-chance" type="number" min="0" max="100" step="5" />
+        </label>
+        <label class="field">
+          <span>两次醒来最短间隔（分钟）</span>
+          <input id="min-gap" type="number" min="0" max="720" step="5" />
+        </label>
+        <label class="field">
+          <span>单次看多久（分钟）</span>
+          <input id="session-minutes" type="number" min="5" max="180" step="5" />
+        </label>
+      </div>
+      <p class="note">跳过概率是「到点了也不一定去」；间隔用来防止两个时间窗挨太近。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>写操作</h2>
+        <span class="card-hint">自动发送和节奏</span>
+      </div>
+      <div class="write-mode" role="radiogroup" aria-label="发送方式">
+        <label class="mode-option">
+          <input id="write-mode-auto" name="bili-write-mode" type="radio" value="auto" />
+          <span><b>自己发，不问</b><small>她觉得值得，就直接发出去</small></span>
+        </label>
+        <label class="mode-option">
+          <input id="write-mode-ask" name="bili-write-mode" type="radio" value="ask" />
+          <span><b>先问我</b><small>写好了先给你看，你点“发”才发</small></span>
+        </label>
+      </div>
+      <div class="grid grid-2 grid-gap-top">
+        <label class="check-row">
+          <input id="auto-comment" type="checkbox" />
+          <span>允许自动发评论</span>
+        </label>
+        <label class="check-row">
+          <input id="auto-dynamic" type="checkbox" />
+          <span>允许自动发动态</span>
+        </label>
+        <label class="check-row">
+          <input id="share-enabled" type="checkbox" />
+          <span>允许分享（发动态）</span>
+        </label>
+      </div>
+      <div class="grid grid-2 grid-gap-top">
+        <label class="field">
+          <span>两条写操作最短间隔（分钟）</span>
+          <input id="write-gap" type="number" min="0" max="720" step="5" />
+        </label>
+        <label class="field">
+          <span>重复内容视为重复的时长（小时）</span>
+          <input id="duplicate-hours" type="number" min="0" max="168" step="1" />
+        </label>
+      </div>
+      <p class="note">关掉自动后，你在聊天里明确让她发，仍然会发。</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>称呼</h2>
+        <span class="card-hint">她怎么叫你、怎么自称</span>
+      </div>
+      <div class="grid grid-2">
+        <label class="field">
+          <span>她怎么叫你</span>
+          <input id="owner-title" type="text" maxlength="24" placeholder="留空就用默认称呼" />
+        </label>
+        <label class="field">
+          <span>她怎么自称</span>
+          <input id="self-claim" type="text" maxlength="12" placeholder="我" />
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>每天最多</h2>
+        <span class="card-hint">超出就停，不会偷偷多刷</span>
+      </div>
+      <div class="grid grid-3">
+        <label class="field">
+          <span>视频</span>
+          <input id="daily-videos" type="number" min="0" max="20" step="1" />
+        </label>
+        <label class="field">
+          <span>评论</span>
+          <input id="daily-comments" type="number" min="0" max="10" step="1" />
+        </label>
+        <label class="field">
+          <span>动态</span>
+          <input id="daily-dynamics" type="number" min="0" max="5" step="1" />
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>B 站角色名</h2>
+        <span class="card-hint">对外只说名字，不说模型名</span>
+      </div>
+      <p class="note">平时评论不署名；只有「代另一位回」时，程序会在开头写一句「这条是「名字」发的」。</p>
+      <div id="name-list" class="grid grid-3"></div>
+      <p class="note">以后在模型中心加的新模型会自动出现在这里；没填名字时先用模型名。</p>
+    </section>
+
+    <section class="card card-account">
+      <div class="card-head">
+        <h2>账号与登录</h2>
+        <span id="account-state" class="state-pill">未登录</span>
+      </div>
+      <p id="account-note" class="note">凭据只由主进程加密保管，渲染层和工作台都拿不到。登录会打开 B 站官方页面，登录完成自动关窗。</p>
+      <div class="account-row">
+        <button id="account-login" class="btn btn-primary" type="button">登录 B 站</button>
+        <button id="account-logout" class="btn btn-quiet" type="button" hidden>退出登录</button>
+      </div>
+    </section>
+
+    <section class="card card-boundary">
+      <div class="card-head">
+        <h2>数据和边界</h2>
+        <span class="card-hint">桌宠自己连 B 站</span>
+      </div>
+      <ul class="plugin-list">
+        <li><b>凭据</b><span>登录 Cookie 由主进程加密保存，不写进设置文件，也不交给页面。</span></li>
+        <li><b>工作台</b><span>只通过本机只读端点取资料，没有写操作路由。</span></li>
+        <li><b>私信</b><span>不看、不回。</span></li>
+      </ul>
+    </section>
+
+    <p id="status" class="status" role="status"></p>
+  </main>
+
+  <footer class="page-foot">
+    <button id="close" class="btn" type="button">关闭</button>
+    <button id="save" class="btn btn-primary" type="button">保存</button>
+  </footer>
+
+  <script src="settings.js"></script>
+</body>
+</html>

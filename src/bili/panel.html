@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;" />
+    <title>她的 B 站</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <header class="bili-titlebar">
+      <div class="bili-title">她的 B 站</div>
+      <div class="bili-title-actions">
+        <button id="refresh" class="bili-icon-btn" type="button" title="刷新">⟳</button>
+        <button id="close" class="bili-icon-btn" type="button" title="关闭">×</button>
+      </div>
+    </header>
+
+    <nav id="tabs" class="bili-tabs" aria-label="角色"></nav>
+
+    <main class="bili-scroll">
+      <section class="bili-now" aria-live="polite">
+        <div class="bili-now-head">
+          <span id="now-dot" class="bili-dot" aria-hidden="true"></span>
+          <span id="now-text">现在没在看</span>
+        </div>
+        <div id="now-card" class="bili-now-card" hidden></div>
+        <div class="bili-now-actions">
+          <button id="watch-one" class="bili-primary" type="button">让她看一条</button>
+          <button id="stop-watch" class="bili-secondary" type="button" hidden>停止本轮</button>
+        </div>
+        <p id="panel-error" class="bili-error" hidden></p>
+      </section>
+
+      <section class="bili-block">
+        <h2>今天</h2>
+        <div id="stats" class="bili-stats"></div>
+      </section>
+
+      <section class="bili-block">
+        <h2>最近在看</h2>
+        <ul id="recent" class="bili-list"></ul>
+      </section>
+
+      <section class="bili-block">
+        <h2>今天她说的</h2>
+        <ul id="sent" class="bili-list"></ul>
+      </section>
+
+      <section class="bili-block">
+        <h2>谁找过她 <button id="pull-inbox" class="bili-mini" type="button">看看</button></h2>
+        <ul id="inbox" class="bili-list"></ul>
+      </section>
+
+      <section class="bili-block">
+        <h2>她的活动</h2>
+        <ul id="events" class="bili-list"></ul>
+      </section>
+
+      <section class="bili-block">
+        <h2>她的口味</h2>
+        <div id="taste" class="bili-taste"></div>
+        <p id="taste-note" class="bili-note">兴趣在模型中心的高级设置里改，每个模型一份。</p>
+      </section>
+    </main>
+
+    <footer class="bili-foot">
+      <span id="plugin-note">只读模式</span>
+    </footer>
+
+    <script src="./panel.js"></script>
+  </body>
+</html>

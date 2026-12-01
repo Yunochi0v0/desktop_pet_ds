@@ -245,3 +245,22 @@ test('当前模型上传单张立绘不会把它变成不合法的 active 条目
   assert.deepEqual(after.art, { low: {}, high: {}, max: {} });
   assert.equal(fs.existsSync(path.join(dir, 'models', 'ds', 'art', 'high-sleep.png')), false);
 });
+
+test('预置兴趣迁移：空兴趣补出厂值，用户填过的不覆盖', () => {
+  const dir = tmpDir();
+  const first = createModelStore({ userDataDir: dir });
+  first.list();
+  const file = path.join(dir, 'models.json');
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete raw.presetInterestsVersion;
+  const ds = raw.models.find((m) => m.id === 'ds');
+  ds.interests = { like: [], dislike: [], keywords: [] };
+  const kimi = raw.models.find((m) => m.id === 'kimi');
+  kimi.interests = { like: ['我自己填的'], dislike: [], keywords: [] };
+  fs.writeFileSync(file, JSON.stringify(raw));
+
+  const store = createModelStore({ userDataDir: dir });
+  assert.ok(store.get('ds').interests.like.includes('AI娘小剧场'));
+  assert.deepEqual(store.get('kimi').interests.like, ['我自己填的']);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).presetInterestsVersion, 1);
+});

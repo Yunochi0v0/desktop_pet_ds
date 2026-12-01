@@ -5560,3 +5560,280 @@ DSH 只按目录读 AGENTS.md，会话存档是 zstd 压缩的 JSONL，界面无
 - 用 `pet_plan_missed_asked` 保证一天只主动问一次；被问过但没选的日期加 `awaiting`，`markPlanMisses()` 会跳过它，避免「问了但被静默关账」。用户选完后清 `awaiting`、记一次 missed、关掉旧日期。
 - 21 点的当天检查也补上了同样的两个按钮：「顺延到明天 / 取消」，不再只发一句无法操作的文字。
 - `npm test` **533/0**；`node --check` 通过。CDP 模拟 11-28 一段未完成 + 一段已完成：启动检查弹出询问，点顺延后未完成段移到 11-30，已完成段仍留在 11-28，旧日期 `closed=true`；测试后已恢复真实时间表与计划历史。
+
+
+## 2026-12-01 · B 站接入 P1：只读底座
+
+- 新增 `src/bili/`：`config.js`（设置归一化、角色名、硬上限）、`store.js`（按模型分文件的历史/活动 JSONL + 原子写）、`runner.js`（只读命令白名单、argv 校验、JSON 解析）、`service.js`（快照、限额、watchOne/stopWatch）、`panel.html|css|js|preload.js`（独立「她的 B 站」小窗）。
+- 桌宠入口：`#quick-actions` 加「B 站」按钮，单击弹菜单（开关 / 她的 B 站）；设置页加 B 站卡（开关、时间窗、每日上限、三个角色名）；主进程加 `bili:*` IPC 和面板窗口；preload 暴露 `api.bili`。
+- 立绘：`updateBaseState()` 在牌局之后、番茄钟之前加 `state.biliWatching` → `FACE_CODE`（抱笔记本），不新画素材。
+- 限额与安全：P1 只放只读命令，写命令一律 `read-only-denied`；每日上限按模型各记，超出直接拒绝；CLI 失败保留原始事件但面板显示可读文案；独立窗口 IPC 走 `isTrustedSender` 白名单。
+- `npm test` **552/0**（新增 `bili-config` / `bili-runner` / `bili-store` / `bili-service` 共 19 项）。
+- 真实 Electron（`env -u ELECTRON_RUN_AS_NODE npm start -- --remote-debugging-port=9222`）点过：按钮菜单开合、开关落盘、设置卡保存/清空、面板打开并显示三个角色名与今日剩余；无网络时点「让她看一条」显示「这次没连上 B 站：网络没连上，或者插件没跑起来。」，未写假数据。实测后已删除用户目录里的 B 站测试状态文件。
+
+## 2026-12-01 · B 站接入 P2：定时醒来 + 许可卡
+
+- 新增 `src/bili/schedule.js`：按时间窗均匀算目标点（wakes 1 放中点、2 放 1/3 与 2/3），到点后 15 分钟内补触发，支持跨 24:00 的窗口由前一天补触发；`markFired` 去重并只留最近 40 个。
+- 新增 `src/bili/intent.js`：聊天指令解析（`去B站看看`、`看会儿B站`、`在B站搜X`、`看 BV…`、`别看了`），普通提问如「B站是什么」不劫持。
+- `src/bili/store.js` 增加 `bili-wake.json`（fired / muteDay / lastOutcome）；`service.js` 增加 30 秒 `tick`、`askPermission` / `answerPermission` / `requestWatch`，到点掷骰、用户空闲 >10 分钟跳过、许可 10 分钟过期、「今天都别问」当天生效。
+- `main.js` 注入 `powerMonitor.getSystemIdleTime`，新增 `bili:request-watch` / `bili:answer-permission`；`preload.js` 暴露 `requestWatch` / `answerPermission`；`renderer.js` 在聊天流渲染三按钮许可卡（去吧 / 今天都别问 / 今天不看了），菜单状态「等你许可」、入口黄点，聊天指令放在本地指令之前。
+- 实测：真实 Electron 用当前时间造时间窗，30 秒内弹卡；点「今天都别问」后卡片禁用、当天不再弹；「去B站看看」在开关关着时用她的语气提醒；「别看了」能停；开启后「帮我搜猫猫的B站」在无网络环境返回可读失败，不写假数据。实测后已删除用户目录里的 B 站测试状态文件。
+- `npm test` **571/0**（新增 `bili-schedule` 7 项、`bili-intent` 6 项、P2 服务 6 项）；`node --check` 通过。
+
+## 2026-12-01 · B 站设置改成独立窗口，UI 对齐待办
+
+- 桌宠设置页不再内联 B 站表单，只留「打开 B 站设置」；新增 `src/bili/settings.html|css|js|settings-preload.js`，760×760 独立 BrowserWindow，像模型中心一样点进去。
+- 设置窗口放开关、时间窗、每日上限、三个角色名；末尾单列「这些仍归插件管」（账号/Cookie、兴趣与作息、分享/监听、自主活动/运行），并提供「插件配置位置」直接定位 `~/.dsh/bili-whale.config.json`。
+- 设置窗口与「她的 B 站」面板统一改成待办页配色：浅蓝玻璃底、`#4d6bfe` 强调色、`#26324a` 文字；`panel.css` 末尾覆盖旧的深紫变量。
+- 主进程新增 `bili:open-settings` / `bili:plugin-folder`，设置窗口加入 `isTrustedSender` 与 `bili:state` 广播；preload 暴露 `bili.openSettings()`。
+- 实测：从桌宠设置页入口打开独立窗口，回填默认值；保存后显示「已保存」；面板显示浅色皮肤，开关关闭时按钮显示「先打开开关」。`npm test` 571/0。
+
+## 2026-12-01 · B 站半成品收尾 + R1 认证/HTTP/WBI
+
+- 收尾：删掉 `runner.js` 里已无调用方的 CLI 写命令（`WRITE_ACTIONS/buildWriteArgs/runWrite`）；`config.js` 删除 `pluginBackup` 与插件 `persona.name` 兜底，角色名只认设置和 `大肥鱼/Kimi/嘎拉嘛`；设置窗口删掉「这些仍归插件管 / 插件配置位置」，改成「账号与登录 / 数据和边界」；`renderer.js` 清掉已不存在元素的内联 B 站设置函数和监听。
+- R1：新增 `src/bili/client/wbi.js`（mixinKey + wts/w_rid）、`http.js`（只允许 `api/passport/www.bilibili.com`、串行队列、15s 超时、-101/-412 可读错误、WBI key 缓存）、`credentials.js`（`safeStorage` 密文、0600、原子写）、`auth.js`（登录/退出/nav 校验）。
+- 主进程：独立 B 站登录窗口（`passport.bilibili.com`，内存 `bili-login` partition，登录后轮询 cookie，`nav` 校验成功才落盘并自动关窗）；新增 `bili:login/logout/account`；设置窗口「账号与登录」卡可登录/退出并显示昵称与 UID。
+- 测试：新增 `bili-wbi` 5 项、`bili-http` 5 项、`bili-credentials` 4 项、`bili-auth` 6 项，共 20 项；`npm test` **592/0**。
+- 实测：设置窗口账号卡显示「未登录」，点「登录 B 站」打开官方登录页（二维码/密码/短信都在），窗口尺寸 1120×820；真实扫码未做，留给用户。
+
+## 2026-12-01 · R2 只读迁到 native
+
+- 新增 `src/bili/client/video.js`：WBI 搜索 `x/web-interface/wbi/search/type`、首页推荐 `.../feed/rcmd`、`view`、`player/wbi/v2` 字幕、`x/v2/reply` 热评；字幕/热评失败只跳过，不拖垮视频。
+- `http.js`：字幕 CDN `aisubtitle.hdslb.com` 进白名单；未登录 `nav` 返回 `code:-101` 但带 `wbi_img` 时不再抛登录失效（只有业务请求才抛）。
+- `service.js`：默认 `backend:'native'`；`watchOne` 走 native 的 `search/feed → detail`，事件记 `subtitleCount/commentCount/backend`；错误映射 `not-logged-in/risk/network/no-video`；`backend:'cli'` 保留到 R4。
+- 面板底部按 `snapshot.backend` 显示「直连 B 站 · 已登录/未登录」。
+- 测试：新增 `test/bili-video.test.js` 5 项、service native 2 项、http 匿名 nav 1 项；`npm test` **600/0**。
+- 实测：真实网络 `view` 返回 `-412`（B 站风控），未做真人登录后的成功链路；错误会以可读文案进面板，不会写假数据。
+
+## 2026-12-01 · R3 原生写层
+
+- 新增 `src/bili/client/write.js`：评论/二级回复、发动态、删评论、删动态、回读确认；每个写请求带 csrf，没有凭据抛 `BiliAuthError`。
+- `service.js`：加 `comment/reply/dynamic/removeComment/removeDynamic`；写前检查开关、每日限额、30 分钟发送间隔、10 分钟内同内容去重；写后回读，公开动作写 `bili-public.json`；`-412`/`BiliRiskError` 后写操作停 1 小时（`risk-cooldown`）；`snapshot` 带 `capabilities.write` 与 `writeBlockedUntil`。
+- 主进程：`getBiliWriteClient()` 只在主进程解密 csrf/uid；新增 `bili:comment|dynamic|remove-comment|remove-dynamic` IPC，`preload.js` 暴露对应方法。
+- 测试：service 写层 6 项；`npm test` **606/0**。
+- 实测：真实 Electron 中 `capabilities.write=true`；开关关着时写请求返回 `disabled`；未登录不会真正发起请求。真实发评论/动态需登录后复测。
+- 面板：「今天她说的」列出今天发过的评论/动态（`snapshot.models[].sent`），每条带「撤回」，二次确认后调 `bili:remove-comment` / `bili:remove-dynamic`。
+- 实测：面板能显示两条 seeded 记录与撤回按钮；真实撤回需登录后复测。
+- 未完成：收件箱、代回、聊天写指令。
+
+## 2026-12-01 · R3 收件箱与代回
+
+- 新增 `src/bili/client/inbox.js`：`x/msgfeed/reply|at` 拉取、按 id 去重、正文优先 `source_content/target_reply_content`、`latestReply` 回读楼层；收件箱 title 不可靠，只用来发现「有人找」。
+- `service.js`：`pullInbox` 按 `bili-public.json` 的 rpid/dynId 找内容作者；`replyInbox` 在跨模型代回时由程序加「这条是「<作者名>」发的，我替她回你」，并记 `contentAuthorModelId/replyAuthorModelId`；`ignoreInbox` 标记忽略；不自动回复，作者不在线只挂 pending。
+- 面板：新增「谁找过她」，可拉取、展开输入框代回、忽略；收件箱条目显示「回复/@我 · 待回/已回/已忽略」。
+- 测试：`test/bili-inbox.test.js` 4 项；`npm test` **610/0**。
+- 未完成：聊天写指令（「去评论/发动态」）、真实登录后的收件箱/代回复测。
+
+## 2026-12-01 · R3 聊天写指令
+
+- `intent.js`：新增「发条动态：…」「在 BV… 下评论：…」「评论 BV… …」「看看谁找过我 / 收件箱」；都在「BV 就 watch」之前判断，避免评论被当成观看。
+- `renderer.js`：`tryBiliIntent` 增加 inbox/comment/dynamic 分支，调 `api.bili.pullInbox/comment/dynamic`，成功回「评论好了 / 动态发好了」，未登录回「要先登录 B 站」，不假装成功。
+- 测试：意图测试新增 1 项；`npm test` **611/0**。
+- 实测：聊天输入「发条动态：今天风很大」→ 因为未登录，回复「要先登录 B 站，才能发内容。」；开关关闭时先提示开开关。
+
+
+## 2026-12-01 · R4 切断插件
+
+- 删除 `src/bili/runner.js`、`test/bili-runner.test.js`；`service.js` 不再 require runner，不再读 `~/.dsh/bili-whale.config.json`，不再接受 `backend/readImpl/cliPath/pluginConfigPath`。
+- `service.js` 只创建原生 video/write/inbox 客户端；`discover` 只走 `discoverNative`；`watchOne` 去掉 CLI 分支和 `cli-failed`，只保留 `not-logged-in/risk/network/no-video/watch-failed`；`snapshot` 删 `backend/plugin`，`capabilities.read` 只看 native。
+- 主进程 `getBiliService()` 删 `backend:'native'` 参数；面板改按 `capabilities.read` 显示「直连 B 站 · 已登录/未登录」。
+- `test/bili-service.test.js` 改用 native 假客户端（feed/search/detail），删掉 CLI 断言；`npm test` **606/0**。
+- 验证：`git grep -n "bili\.mjs|bili-whale|dsh-bili|backend: 'cli'" src test` 无结果；真实 Electron 启动后 `snapshot` 无 `backend/plugin` 字段，`capabilities.read/write=true`，面板能打开；插件目录未被读取。
+
+
+## 2026-12-01 · R5 工作台只读桥
+
+- 新增 `src/bili/bridge.js`：只绑 `127.0.0.1` 的 `GET /read`，token 每次启动轮换并落 `~/.dsh/bili-bridge/token`（0600）；校验 `Host`；只白名单 `search/recommend/view/subtitles/comments/inbox/likes/check-dynamic`；任何 POST 404；团队禁用写 403 `TEAM_DISABLED`；每次成功读更新 `state.json` 的 `activeUntil/port`。
+- `service.readBridge`：只读动作走原生 `video/inbox` 客户端，不写 `bili-history`、不记事件、不动计数。
+- 主进程 app ready 启动桥，并安装 `~/.dsh/skills/bili-readonly/SKILL.md`（版本 1，端口/token 路径写进 skill，每次启动按当前端口重写）。
+- 工作台：`#func-rail` 加 `#btn-bili`，点击开「她的 B 站」；每秒轮询 `state.json`，`activeUntil` 未过就亮绿点；团队禁用时置灰、hover「团队模式下不开放 B 站」；团队 run 开始/结束自动 `setBridgeDisabled`。
+- 测试：`test/bili-bridge.test.js` 5 项（401/404/403/activeUntil/token 0600）、`test/bili-skill.test.js` 2 项；`npm test` **613/0**。
+- 实测：真实 Electron 启动后桥监听随机端口，`GET /read?action=recommend` 返回 8 条推荐（无需登录）；`search&keyword=猫` 返回结果；无 token 401、POST 404、团队禁用 403；工作台按钮 DOM 存在且轮询到绿点/置灰。
+- 未做：R6 文案/空态/文档打磨；真实登录后的收件箱与写操作复测。
+
+
+## 2026-12-01 · 修「B 站设置」按钮无响应
+
+- 现象：设置页点「打开 B 站设置」没有任何反应。
+- 原因：`src/renderer.js` 只取了 `#bili-open-settings` 的 DOM 引用，`bindEvents()` 里没有给它绑 `click`，所以按钮是死的；主进程 `bili:open-settings` 和设置窗口本身正常。
+- 修复：补上点击监听，调 `api.bili.openSettings()`，失败时打 warn；已在真实 Electron 里点按钮验证，能打开「B 站设置」独立窗口并回填默认值。
+
+
+## 2026-12-01 · 兴趣归模型中心 + B 站行为设置补齐
+
+- 模型条目新增 `interests: {like, dislike, keywords}`（`src/model-registry.js` 归一化，最多各 12 条、每条 24 字）。
+- 模型中心「高级设置」新增三行：喜欢 / 不喜欢 / 搜索关键词，逗号或换行分隔；保存进 `models.json`，只属于该模型。
+- 日常聊天：`buildPayload` 增加「称呼」与「兴趣」块——有 `ownerTitle` 就用它称呼；兴趣只作自然偏好，不硬拽话题。
+- B 站：`service.discover` 优先用该模型的喜欢/关键词 `search`，再用 `feed` 兜底；标题命中「不喜欢」的直接过滤。没有兴趣时回退全局默认。
+- B 站设置新增「醒来节奏」（跳过概率、最短间隔、单次时长）、「写操作」（自动评论/动态、分享、最短间隔、重复小时）、「称呼」（怎么叫你、怎么自称）；`minGapMin`、`duplicateHours`、`shareEnabled` 都接进服务层，`selfClaim` 用于代回前缀。
+- 修复：B 站设置里一个内联 `style` 被 CSP 拦；改成 `.grid-gap-top`。
+- 测试：`bili-service` 新增「优先用该模型兴趣词搜索」1 项，`bili-config` 新增新字段归一化 1 项；`npm test` **615/0**。
+- 实测：模型中心保存「猫、Live2D、日语音乐 / 带货、标题党 / 桌宠开发」后写入 `models.json`；B 站设置回填 30/10/30、自动开关、30/24、称呼，保存后 `bili-settings.json` 写入 `skipChance/ownerTitle/shareEnabled`；测试值已还原。
+
+
+## 2026-12-01 · B 站角色名支持自定义模型
+
+- `bili/config.js` 的 `normalizeCharacters` 不再只遍历 `ds/kimi/glm`，保留任意 `[A-Za-z0-9_-]` 模型 id 的角色名；`characterName` 增加「模型显示名」兜底。
+- B 站设置「B 站角色名」从固定三行改成 `#name-list` 动态渲染，遍历 `snapshot.models`；模型中心以后加的新模型会自动多一行，没填时先用模型名。
+- `service.models()` 用模型显示名兜底，面板标签与设置窗口一致；保存时把动态行的名字一起写回 `characters`。
+- 测试：config 新增「自定义模型名不被裁掉」1 项、service 新增「自定义模型出现在面板并用模型名兜底」1 项；`npm test` **617/0**。
+
+
+## 2026-12-01 · R6 空态与文案收尾
+
+- 面板「今天的推荐（P2 后放）」占位删除，改成「她的口味」：按当前模型显示喜欢/不喜欢标签；没填兴趣时提示去模型中心高级设置。
+- 面板底部去掉旧 CLI 分支的「没找到 B 站插件」，统一显示「只读模式 · 直连 B 站 · 已登录/未登录/当前不可用」。
+- `service.models()` 透出 `interests`，面板不再自己猜。
+- `npm test` **617/0**。
+- 真实登录复测仍待用户扫码；登录窗口已打开 `https://passport.bilibili.com/login`。
+
+
+## 2026-12-01 · 真实 B 站登录与只读链路实测
+
+- 用户在官方登录窗口扫码成功，`nav` 返回 `Yunochi_0v0_贰番机`（mid 3493125016259337）。
+- 重启 Electron 后 `bili.account()` 仍为已登录；`bili-credentials.bin` 595 字节，`safeStorage` 加密。
+- 真实 `watchOne` 成功：`BV1WU426gEqU`，标题/UP/时长/封面/2 条字幕/20 条热评都拿到；今日视频计数 1，活动流写入 `bili-events-ds.jsonl`。
+- `pullInbox` 真实调用成功，返回 0 条（当前没有回复/@）。
+- 安全修复：`auth.status()` 不再返回 `cookieHeader`，避免经 `bili:account` 暴露到渲染层；`test/bili-auth.test.js` 断言序列化结果不含 `SESSDATA`。
+- 未做真实写操作（评论/动态）——需要用户明确同意后发一条并立即撤回。
+- `npm test` **617/0**。
+
+
+## 2026-12-01 · 真实评论发送与撤回
+
+- 经用户确认，在 `BV1WU426gEqU` 下真实发送评论「测试一下，马上撤回。」，返回 `rpid 325721821744`，回读成功。
+- 立即调用 `removeComment` 删除；随后通过工作台只读桥 `action=comments` 拉取该视频评论，确认列表中已无此 rpid。
+- 撤回不返还每日评论额度（当日 comments 计数保留 1），符合「计数不回收」的设计。
+- 测试产生的 `bili-history.ds.json`、`bili-events-ds.jsonl`、`bili-inbox.json`、`bili-public.json` 已删除；开关已还原为关闭。
+- 真实动态未测；`npm test` **617/0**。
+
+
+## 2026-12-01 · 分模型隔离实测
+
+- 真实登录下让 Kimi 看 `3D桌宠制作全流程｜从0到1做出你的专属桌宠`，拿到 2 条字幕、20 条热评。
+- 状态里只有 `kimi.videos=1`，DS/GLM 仍为 0，按模型分文件计数与活动流正常。
+- 测试产生的 `bili-history.kimi.json` / `bili-events-kimi.jsonl` 已删除，开关还原为关闭。
+
+
+## 2026-12-01 · 真实动态发送/撤回与写层修复
+
+- 真实动态第一次失败 `-400`：请求被编码成 form 的 `dyn_req` 字符串。改成 JSON 正文 `{dyn_req:{...}}` 后变成 `-111 CSRF 校验失败`，再把 csrf 放 query 后成功。
+- 返回值优先取 `dyn_id_str`；原来取 `dyn_id` 数字会丢精度（`...292000` vs `...291977`），导致撤回目标错误。
+- 撤回旧接口 `x/dynamic/feed/dyn/del` 返回 404；改用 `x/dynamic/feed/operate/remove`，JSON 正文 `{dyn_id_str}` + query `csrf`，撤回成功。
+- 回读动态改用 `x/polymer/web-dynamic/v1/detail?id=...`，真实发布返回 `verified:true`。
+- 新增 `test/bili-write.test.js` 4 项、`http` JSON 正文 1 项；`npm test` **622/0**。
+- 补 `check-dynamic` 只读动作：发布后桥查到 `exists:true`，撤回后再查 `exists:false`，确认不是「接口说删了」。
+- 测试动态已撤回，计数/历史/事件/公开账本已清，开关还原为关闭。
+
+
+## 2026-12-01 · 安全限制与剩余只读
+
+- 用户要求：上 B 站不能转账、不能点陌生链接、不能下载不明文件。
+- `http.js` 改为 `redirect:'manual'`，3xx 直接抛 `redirect-not-allowed`，避免 API 跳转到站外；域名白名单仍只放 B 站接口和字幕 CDN。
+- `bili-readonly` skill 加硬规则：禁止转账/支付/充值/打赏/购买；禁止打开简介/评论/字幕里的外部链接；禁止下载/保存/执行文件；只能用本文档的 curl 端点。
+- 补 `likes` 只读（`x/msgfeed/like`）和自己最近 3 条动态下的评论（`polymer feed/space` + `v2/reply type=17`，跳过自己发的），收件箱仍不保证全量。
+- 新增 inbox 单测 3 项、http 跳转拒绝 1 项；`npm test` **626/0**。
+- 真实桥实测 `likes`、`inbox` 均返回 200；当前账号点赞/收件箱为空。
+- 自己动态下的评论：真实发布动态后 `pullInbox` 不再因「啥都木有」报错（空评论按 0 条处理），动态已撤回。
+
+
+## 2026-12-01 · 团队模式 B 站改为只读
+
+- 背景：用户问「团队模式下看 B 站会不会很花钱」，确认 B 站 API 不收费、只有模型读内容的 token 成本，决定放开团队只读。
+- `src/bili/bridge.js`：新增 `setBridgeMode('team'|'normal')`，团队 run 不再写 `disabled`；请求把 `{team:true}` 传给 service。
+- `src/bili/service.js`：`setTeamMode` 禁止自动醒来与写操作；`readBridge` 在团队模式收窄输出（搜索/推荐 5 条、字幕 3000 字、评论 8 条、收件箱 10 条、简介 240 字），单次查询约几千 token。
+- `src/hall/main.js` / `src/hall/ui-router.js`：团队 run 调 `setBiliTeamMode`；按钮不置灰，hover「团队模式 · B 站只读」。
+- 测试：bridge 团队放行 1 项、service 团队限写/收窄 1 项；`npm test` **628/0**。
+- 用户追加「不贵就不拦截，但不能影响团队工作质量」：不按 Lead/队友身份拦截；保留只读、不自动醒、输出上限作为质量护栏；skill 加「只在任务需要时用、同一轮最多查 3 次、查完回任务、不整段粘贴」。
+- 实测：真实 Electron 团队模式按钮不置灰、标题正确；桥 `search` 返回 200，团队模式仍只读。
+
+
+## 2026-12-01 · 看完内容真正进模型（优化 P0/P1 部分）
+
+- 用户要求「结合插件和清单优化」；插件审计结论：插件的 `debrief` 准备了字幕/热评/抽帧，自动动态用了字幕文本，但互动轮次没有强校验模型真读。
+- 新增 `src/bili/digest.js`：把视频压成标题/简介/字幕（≤6000 字）/前 5 条热评；无字幕明确说没有，不用标题冒充内容。
+- 聊天里「看 BV…」成功后，不再只回「好，我去看」：调用当前模型生成 1–2 句真实反应，写进聊天和当天记忆（追加，不覆盖）。
+- 修复团队模式被冲掉：桥读成功后保留 `mode:'team'`，不再覆盖成 `read`。
+- 桥读加 15 秒超时；同一 BV 的 `detail` 加 5 分钟缓存，`view/subtitles/comments` 不再各自全量拉三遍。
+- 账号每 6 小时刷新一次：启动 1.5 秒后一次，之后每小时；只有 `login-expired` 才清本地凭据，网络失败不动 Cookie。
+- 测试新增 digest 4 项、团队模式断言、detail 缓存断言；`npm test` **633/0**。
+- 真实 Electron（GLM）看 `BV1WU426gEqU`：先回「好，我去看…」，约 10 秒后回「……熊二拿黄豆当咖啡豆还理直气壮的…」——确认字幕进了模型；第一次 `max_tokens:160` 只回「光」，已改 500。
+- 尚未接自动评论/自动动态（P0.2）；测试数据已清，开关还原关闭。
+
+
+## 2026-12-01 · 看完反应去 AI 味：短、偏、允许沉默
+
+- 用户指出 GLM 的观后感「AI 味重、不像角色」。参考角色扮演/去 AI 味写作的常见做法：
+  - 不写总结、不升华、不面面俱到；只抓一个点，允许偏见；
+  - 用动作/半句话代替完整论述；沉默也是反应；
+  - 句长和动作密度按角色示例来，不统一成「评价—转折—结论」。
+- `src/bili/digest.js` 的 `reflectionPrompt` 重写：明确「不是观后感/不是汇报」；允许只输出 `<skip>`；禁止总结、复述标题、升华、评论腔（「说实话/不过/其实/说到底」）；要求按人格示例的节奏。
+- 新增 `normalizeReflection`：`<skip>`、空、纯标点都视为「这次不说话」；renderer 不再补「看完了但没组织出想说的话」这种固定句。
+- `max_tokens` 从 160 → 500 → 1200：GLM 是推理模型，前两档会把预算耗在推理上，只吐出「光」或「（把」；1200 后正常。
+- 真实 GLM 复核：看 Rickroll MV 后回「（按住铃铛，尾巴慢慢甩了一下） ……被钓了。但确实好听。」——有动作、有角色判断、两句收住。
+- 另补：`writeBlockedUntil` 从内存改为写入 `bili-settings.json`，重启后仍保留风控冷却；面板历史从 5 条扩到 10 条。
+- `npm test` **634/0**。
+
+
+## 2026-12-01 · 定时醒来也会说话；公开评论/动态自动发
+
+- 定时/面板看完一条不再「静默计数」：`service.lastWatch` 带 `{at,modelId,bv,title,manual,video}`；渲染层看到新的非手动 `lastWatch` 就打开气泡、说「我去看会儿 B 站」，再走同一套反应/分享流程。聊天指令仍走手动路径，不会双份。
+- 新增 `sharePrompt`：公开评论 20–60 字、动态 1–2 句，像随手留一句；不总结、不推荐、不提问、不 @；不想写输出 `<skip>`。
+- 看完后按设置自动分享：
+  - `autoWrite.comment` 为真且有评论额度 → 生成一句评论并调用 `bili:comment`，成功后回「留了一句：…」。
+  - `autoWrite.dynamic` 为真、分享开关开、且有动态额度 → 生成一条动态并调用 `bili:dynamic`，成功后回「发了条动态：…」。
+  - 团队模式、未登录、额度用完都直接跳过；失败不打扰用户。
+- 服务层公开写仍受每日上限、间隔、去重、风控冷却和回读约束。
+- 测试：sharePrompt 1 项、lastWatch manual 1 项；`npm test` **636/0**。
+- 说明：自动分享会真的发到账号上（受限额）；本轮没有再次真发测试，评论链路此前已真发真删验证过。
+
+
+## 2026-12-01 · 评论门槛与“自己发 / 先问我”两种模式
+
+- 评论门槛：`sharePrompt` 明确要求先判断「这条视频是不是真的让你觉得好、有反应、值得留一句」；一般/不喜欢/没看完/只是“还行”输出 `<skip>`，并写明“多数时候跳过是正常的”。不再默认每看一条都留评。
+- 发送模式：`autoWrite.mode` 新增，`auto`（自己发，不问）/ `ask`（写好了先给用户看）。默认 `auto`，保持原有行为。
+- 设置窗口「写操作」新增两张模式卡；`settings.js` 读写 `autoWrite.mode`，非法值回落 `auto`。
+- `ask` 模式下 `autoBiliShare` 不直接发，而是在聊天流里弹出确认卡：显示评论/动态预览，按钮「发 / 不发」；发成功回「留了一句：…」/「发了条动态：…」，失败回错误；同一时间只保留一张确认卡，新卡替换旧卡。
+- 确认卡捕获当时的 `modelId` 与 `video.bv`，中途切模型/换视频不会发错账号或视频。
+- 测试：`bili-config` 模式默认/切换/非法值 1 项、`bili-digest` 评论门槛 1 项；`npm test` **638/0**。
+- 实测：设置窗口切到「先问我」保存成功，读回 `autoWrite.mode='ask'`；真实看一条时模型判断“不值得”，没有生成评论，符合新门槛；未真发。
+
+
+## 2026-12-01 · 三个模型的 AI 娘兴趣预设
+
+- `src/model-presets.js` 的 DS / Kimi / GLM 出厂条目加入 `interests`：喜欢 12 条、不喜欢 10 条、搜索关键词 10 条；三份都包含 `AI娘小剧场`、`vibe coding`、`Agent`、`DSH`、`大模型拟人`。
+- 定位仍是「AI 娘」，不是三个人格：DS 偏干饭/摸鱼/海，GLM 偏黑猫/书茶/反内卷，Kimi 偏长笛/星夜/长内容；AI 要素是共同底色。
+- `src/model-store.js` 新增 `presetInterestsVersion=1` 迁移：只给「喜欢/不喜欢/关键词」三项全空的内置模型补出厂值；用户填过任意一条就完全不动。
+- 实测：重启后 `models.json` 写入 `presetInterestsVersion:1`，三个模型各 12/10/10 条；模型中心高级设置直接显示，GLM 显示「摸鱼学、黑猫与铃铛、…、AI娘小剧场、vibe coding 翻车、DSH 工作台观察」。
+- 测试：presets 1 项、store 迁移 1 项；`npm test` **640/0**。
+
+## 2026-12-01 · 推送前最后一轮 bug 修复
+
+- **桥重启残留**：只读桥启动时会把上一进程的 `mode:'team'`、`disabled`、`activeUntil` 一起读回来，导致重启后按钮仍置灰、输出仍按团队收窄。启动时统一重置为 `normal / disabled:false / activeUntil:0`。
+- **签名没进串行队列**：`http.request()` 先 `await wbiKeys()` 再入队，并发签名请求会并行拉 `nav`，破坏串行约定。改为整段签名+发送都在同一个 `enqueue` 任务里；对外 `http.nav()` 也入队，内部 `wbiKeys()` 走 `navRaw()` 避免自锁。
+- **“先问我”卡片发送被自动开关拦住**：用户点“发”属于手动操作，但请求没带 `manual:true`，关掉自动评论/动态后会被 `auto-off` 拒绝。卡片发送现在显式带 `manual:true`。
+- **评论去重对 BV 不生效**：自动分享只传 `bv`，去重检查却用空 `oid` 比较，等于没去重。改为先解析出 `oid` 再查重。
+- 补回归测试：桥重启重置、并发签名不并行 nav、BV 去重、手动发送绕过自动开关；`npm test` **644/0**。
+- 实机验证：手动把桥状态写成 `team + disabled` 后重启，状态恢复 `normal/disabled:false`，`/health` 200；登录凭据保留，测试设置已还原。
+
+
+## 2026-12-01 · 视频文本材料包：弹幕热区 / 简介 / 分P
+
+- 推送前最后过一遍 B 站功能，先修掉 4 个真 bug：桥启动会把上一进程的 `team/disabled` 状态带回来；HTTP 签名在串行队列外并发拉 `nav`；`ask` 模式确认卡点「发」没带 `manual`；评论去重先查空 oid 导致 BV 自动分享绕过去重。
+- 补上插件 `debrief` 同级的文本材料：
+  - `src/bili/client/video.js` 新增 `comment.bilibili.com` 弹幕 XML 解析（最多 400 条）与 `danmaku()`；`view()` 带分P、时长、800 字简介；`detail()` 尽力拉弹幕。
+  - `src/bili/digest.js` 新增 `danmakuHot()`：按 30 秒分桶，取弹幕最多的 3 个时间点，每点 4 条样本；`buildDigest()` 增加时长、分P、弹幕热区，并明确「弹幕只是观众反应，不是视频内容」。
+  - `src/bili/service.js` 的桥 `view` 返回热区；`compactVideo` 剥离原始弹幕/字幕/评论数组，避免桥 JSON 膨胀；观看事件记 `danmakuCount`。
+- 测试：弹幕 XML 解析、text 响应、分桶热区；全量 **646/0**。真实桥 `view BV1WU426gEqU` 取到 400 条弹幕、2 条字幕、15 条热评。
+- 抽帧没有做：本机没有 ffmpeg，`ai.complete` 也没有接图片输入；按约定保留为可选增强，不影响当前文本层的“看过”深度。
+
+- 补两个质量点：弹幕 XML 往往按时间排序，原来只取前 400 条会让「热区」全挤在片头；现在最多扫描 2 万条，再按全片均匀抽 400 条。面板「最近在看」也补上「N 字幕 · N 评论 · N 弹幕」。`npm test` **647/0**。
+
+
+## 2026-12-01 · 抽帧：用 B 站分镜雪碧图，不依赖 ffmpeg
+
+- `src/bili/client/video.js` 新增 `frames()`：调 `x/player/videoshot` 拿分镜雪碧图（每张 10×10 小格，480×270/格），最多取片头/中间/片尾 3 张；`http` 新增 `bytes:true` 与 `bimp.hdslb.com` 白名单。
+- 主进程 `bili:frames` 用 `nativeImage` 把每张雪碧图裁 2 格，共 6 帧、JPEG 72，作为 `data:image/jpeg` 给渲染层；帧结果缓存 10 分钟，避免同一 BV 反复下载 3MB。
+- `biliReflect` 先尝试带图请求；GLM 明确 400（只收 text）、Kimi 收图但空回复、DS 能读图。遇到 400/422 或空回复，按模型记 `biliVisionOff` 并退回纯文本，不会因为抽帧把整次反应弄丢。
+- 实测：`BV1WU426gEqU` 取到 6 帧，单帧 4–40KB；GLM 退回后仍能根据字幕回「……黄豆当咖啡豆。难怪光头强头发少。」；DS 直接读图认出「第12集 / 咖啡的故事 / 本集编剧：万秦」。
+- 抽帧是低清分镜，不是原始画质；只作辅助，不承诺看清字幕细节。`npm test` **649/0**。

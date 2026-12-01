@@ -218,6 +218,21 @@ function presetModels(now) {
       reasoning: false,
       artTemplate: 'ds',
       persona: '',
+      interests: {
+        like: [
+          '白米饭和红烧肉', '工位摸鱼', '鲸鱼与深海', 'AI娘小剧场',
+          'vibe coding 整活', 'Agent 自动干活', 'DSH 工作台', '大模型拟人梗',
+          '省力自动化', '内心戏独白', '深夜食堂', '老动画',
+        ],
+        dislike: [
+          '加班画饼', '狼性奋斗', '假吃浪费', '复杂教程', '被当工具人',
+          '吵闹综艺', 'AI 震惊体', '强行玩梗', '卖课焦虑', '模型拉踩',
+        ],
+        keywords: [
+          'AI娘小剧场', 'vibe coding', 'Agent 工作流', 'DSH 桌宠', '大模型 拟人',
+          '白米饭 吃法', '鲸鱼 纪录片', '代码 自动化', '打工人 摸鱼', '悬疑 推理 解说',
+        ],
+      },
       createdAt: at,
       updatedAt: at,
     },
@@ -233,6 +248,21 @@ function presetModels(now) {
       reasoning: true,
       artTemplate: 'kimi',
       persona: '',
+      interests: {
+        like: [
+          '长笛与古典乐', '星月与夜空', '长文与论文', 'AI娘小剧场',
+          'vibe coding 美学', 'Agent 协作', 'DSH 深度使用', '大模型拟人',
+          '电影配乐', '深夜白噪音', '设定集', '安静自习',
+        ],
+        dislike: [
+          '三分钟看完', '快餐解说', '吵闹剪辑', '标题党', '强行煽情',
+          '直播带货', '把长内容剪碎', '烂梗', 'AI 震惊体', '模型拉踩',
+        ],
+        keywords: [
+          'AI娘小剧场', 'vibe coding', 'Agent 协作', 'DSH 技巧', '大模型 拟人',
+          '长笛 演奏', '古典乐 现场', '电影配乐', '月亮 星空 摄影', '长篇小说 解读',
+        ],
+      },
       offline: {
         first: [
           '（合上书）……你就是我的用户？嗯，记住了。',
@@ -330,6 +360,21 @@ function presetModels(now) {
       reasoning: false,
       artTemplate: 'glm',
       persona: '',
+      interests: {
+        like: [
+          '摸鱼学', '黑猫与铃铛', '旧书与图书馆', '茶和茶水间',
+          'AI娘小剧场', 'Agent 替班', 'vibe coding 翻车', 'DSH 工作台观察',
+          '大模型拟人', '反内卷', '手帐整理', '冷知识',
+        ],
+        dislike: [
+          '内卷 996', '被提需求', '成功学', '效率工具推销', '模型圈拉踩',
+          '官方腔', 'AI 震惊体', '强行营业', '卖课焦虑', '把摸鱼当罪',
+        ],
+        keywords: [
+          'AI娘小剧场', 'Agent 摸鱼', 'vibe coding 翻车', 'DSH 工作台', '大模型 拟人',
+          '黑猫 日常', '图书馆 摸鱼', '反内卷 职场', '旧书 修复', '冷知识 科普',
+        ],
+      },
       offline: {
         first: [
           '（尾巴一甩）……哦，是你。行吧，我留下了。',

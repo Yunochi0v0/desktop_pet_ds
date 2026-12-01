@@ -11,6 +11,14 @@ contextBridge.exposeInMainWorld('hallAPI', {
     ipcRenderer.send('hall:set-dsh-bounds', rect);
   },
 
+  openBiliPanel() {
+    return ipcRenderer.invoke('hall:open-bili-panel');
+  },
+
+  getBiliBridgeState() {
+    return ipcRenderer.invoke('hall:bili-state');
+  },
+
   getConfig() {
     return ipcRenderer.invoke('hall:get-config');
   },

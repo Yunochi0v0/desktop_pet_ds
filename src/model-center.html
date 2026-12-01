@@ -13,7 +13,7 @@
     <header class="top">
       <div class="top-title">
         <h1>模型</h1>
-        <p class="top-sub">每个模型有自己的人格、情感与记忆</p>
+        <p class="top-sub">每个模型有自己的人格、兴趣、情感与记忆</p>
       </div>
       <div class="top-active">
         <span class="top-active-label">当前</span>
@@ -104,7 +104,7 @@
           <details id="advanced-box" class="advanced">
             <summary>
               <span class="summary-title">高级设置</span>
-              <span class="summary-hint">Base URL、采样参数、人格、余额、立绘</span>
+              <span class="summary-hint">Base URL、采样参数、人格、兴趣、余额、立绘</span>
             </summary>
 
             <div class="advanced-body">
@@ -147,6 +147,30 @@
                   <small class="hint" id="persona-hint">
                     工作台「从模型导入人格」会优先用这段文本。
                   </small>
+                </label>
+
+                <label class="field field-wide">
+                  <span>兴趣（可选）</span>
+                  <textarea
+                    id="f-interests-like"
+                    class="persona-input"
+                    rows="2"
+                    maxlength="400"
+                    placeholder="喜欢：猫、Live2D、日语音乐（用逗号或换行分开）"
+                  ></textarea>
+                  <small class="hint">日常聊天会自然带到这些话题；B 站按它挑视频。</small>
+                </label>
+
+                <label class="field field-wide">
+                  <span>不喜欢（可选）</span>
+                  <input id="f-interests-dislike" type="text" maxlength="240" placeholder="带货、标题党、擦边（用逗号分开）" />
+                  <small class="hint">B 站选片会避开标题里带这些词的视频。</small>
+                </label>
+
+                <label class="field field-wide">
+                  <span>搜索关键词（可选）</span>
+                  <input id="f-interests-keywords" type="text" maxlength="240" placeholder="额外想让她搜的词，比如「桌宠开发」" />
+                  <small class="hint">留空就只用「喜欢」里的词。</small>
                 </label>
 
                 <label class="field field-wide">

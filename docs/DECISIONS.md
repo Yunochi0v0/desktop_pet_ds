@@ -1615,3 +1615,27 @@ DeepSeek Harness 桌面端和工作台内嵌的 `dsh web` 用同一份 `~/.dsh`
   按钮「我已关闭，重试」、日志 `> DSH OCCUPIED`（截图 `r35-blocked2.png`）。
 - 按 ⌃⌥Q：electron 进程 0、`dsh web` 0、9333 端口关闭。
 - 修复前同一台机器上按 ⌃⌥Q：`/Applications/Prompt Pet.app` 的 6 个进程全在。
+
+## D84 · B 站接入改为自建客户端，不再依赖 dsh-bili-whale
+
+**背景**
+P1/P2 为了快，把 `dsh-bili-whale` 当「手和眼睛」：桌宠只调它的 `tools/bili.mjs`，
+凭据、WBI、风控、限速都在插件里。用户 2026-12-01 明确要求「彻底独立」：
+不要运行时依赖插件，也不要把插件设置复制一半。
+
+**决定**
+- 桌宠主进程内自建 B 站客户端（`src/bili/client/`）：登录窗口取 Cookie、
+  `safeStorage` 加密凭据、自己算 WBI、自己做串行队列/限额/风控/回读。
+- 不 `execFile` `bili.mjs`、不读 `~/.dsh/bili-whale.config.json`、
+  不读 `~/.bili-ai/credentials.json`；插件只作接口/文案参考，运行时不加载。
+- 工作台不再调 CLI，改走本机只读 HTTP（`127.0.0.1` + 每次启动轮换的 token）。
+- 角色名默认回到桌宠角色名，不再读插件 `persona.name`；行为规范收进
+  `src/bili/behavior/`。
+- 不新增第三方依赖：只用 Electron 自带 `fetch` / `crypto` / `safeStorage`。
+
+**代价**
+- 要自己维护 WBI、接口变动、B 站风控；插件升级不再自动带来修复。
+- 登录窗口可能被 B 站限制，保留「系统浏览器登录后粘贴 Cookie」的退路。
+
+**状态**
+2026-12-01 只写进 `docs/PLAN_BILI.md` 第十版（R1–R6），没有改代码。

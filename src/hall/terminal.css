@@ -1227,6 +1227,15 @@
   display: none !important;
 }
 
+#btn-bili .t76-dot-mark {
+  background: var(--ok, #55d6a0);
+  box-shadow: 0 0 6px var(--ok, #55d6a0);
+}
+#btn-bili.is-disabled {
+  opacity: .38;
+  filter: grayscale(1);
+}
+
 /* 招式库按钮：骑在对话区右缘中部，方框三横线 */
 .t76 .t76-plays-btn {
   position: absolute;

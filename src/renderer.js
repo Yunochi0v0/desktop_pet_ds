@@ -228,6 +228,16 @@ const quickMorePanel = document.getElementById('quick-more-panel');
 const quickMoreBadge = document.getElementById('quick-more-badge');
 const quickPomo = document.getElementById('quick-pomo');
 const quickLetter = document.getElementById('quick-letter');
+// B 站：入口按钮、单击菜单、设置卡
+const quickBili = document.getElementById('quick-bili');
+const quickBiliDot = document.getElementById('quick-bili-dot');
+const biliMenu = document.getElementById('bili-menu');
+const biliToggleRow = document.getElementById('bili-toggle-row');
+const biliOpenPanel = document.getElementById('bili-open-panel');
+const biliMenuStatus = document.getElementById('bili-menu-status');
+const biliMenuNote = document.getElementById('bili-menu-note');
+const biliOpenSettings = document.getElementById('bili-open-settings');
+const biliSettingsStatus = document.getElementById('bili-settings-status');
 const keyStatus = document.getElementById('key-status');
 // 2026-11-17：设置页的「模型」卡片（Key 输入已移到模型中心）
 const modelOpen = document.getElementById('model-open');
@@ -906,6 +916,523 @@ const CHARACTER_BY_TEMPLATE = { ds: '大肥鱼', kimi: 'Kimi', glm: '嘎拉嘛' 
 function characterName() {
   // 预设立绘模板 = 角色身份；自定义立绘才退回用户起的名字
   return CHARACTER_BY_TEMPLATE[state.modelTemplate] || state.modelName || '大肥鱼';
+}
+
+// -----------------------------------------------------------------------------
+// B 站（只读底座）
+//
+// 桌宠这边只负责：入口按钮 + 单击菜单 + 设置卡 + code 立绘。
+// 真正的网络请求、限额、历史都在主进程 bili/service.js，渲染层拿快照。
+// -----------------------------------------------------------------------------
+
+/** 快照里某个模型在 B 站用的名字（没有自定义就用模型自己的名字）。 */
+function biliModelName(snapshot, modelId) {
+  const src = snapshot || state.bili;
+  const row = src && Array.isArray(src.models) ? src.models.find((m) => m.id === modelId) : null;
+  if (row && row.name) return row.name;
+  if (modelId === state.activeModelId) return characterName();
+  return CHARACTER_BY_TEMPLATE[modelId] || modelId;
+}
+
+function biliSettings() {
+  return (state.bili && state.bili.settings) || null;
+}
+
+function renderBiliEntry() {
+  const settings = biliSettings();
+  const enabled = Boolean(settings && settings.enabled);
+  const waiting = Boolean(state.bili && state.bili.permission);
+  if (quickBiliDot) {
+    quickBiliDot.classList.toggle('is-watching', Boolean(state.biliWatching));
+    quickBiliDot.classList.toggle('is-on', !state.biliWatching && enabled && !waiting);
+    quickBiliDot.classList.toggle('is-wait', waiting || (!state.biliWatching && !enabled));
+  }
+  if (biliMenuStatus) {
+    biliMenuStatus.textContent = state.biliWatching
+      ? '正在看'
+      : waiting
+        ? '等你许可'
+        : enabled
+          ? '已开启'
+          : '已关闭';
+    biliMenuStatus.classList.toggle('is-on', enabled || Boolean(state.biliWatching));
+  }
+  if (biliToggleRow) biliToggleRow.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+  if (biliMenuNote) {
+    const watching = state.biliWatching && state.bili.watching;
+    biliMenuNote.textContent = watching
+      ? '她正在看：' + (watching.title || watching.bv || '一条视频')
+      : waiting
+        ? '她在等你许可：' + (state.bili.permission.name || '她') + ' 想去看会儿 B 站。'
+        : enabled
+          ? '她会在时间窗里自己醒来；也可以直接跟她说「去B站看看」。'
+          : '开关关着。打开后她才会在时间窗里自己醒来。';
+  }
+  if (biliSettingsStatus) {
+    biliSettingsStatus.textContent = state.biliWatching ? '正在看' : enabled ? '已开启' : '未开启';
+  }
+}
+
+function disableBiliPermissionCard(el) {
+  if (!el) return;
+  for (const btn of el.querySelectorAll('button')) btn.disabled = true;
+  const note = el.querySelector('.bili-perm-note');
+  if (note && !note.textContent) note.textContent = '（她等了一会儿，先去做别的了）';
+}
+
+/**
+ * 许可卡：允许 / 今天都别问 / 今天不看了。
+ * 只挂在聊天流里，不弹系统窗口；10 分钟不回答由主进程收回。
+ */
+function appendBiliPermission(perm) {
+  const src = perm || {};
+  const name = src.name || '她';
+  const el = appendMessage(
+    'assistant',
+    name + ' 想去 B 站看会儿视频。\n\n我可以去看会儿 B 站吗？',
+    { plain: true, copy: false }
+  );
+  if (!el) return null;
+  el.classList.add('msg--bili-perm');
+
+  const actions = document.createElement('div');
+  actions.className = 'bili-perm-actions';
+  const note = document.createElement('div');
+  note.className = 'bili-perm-note';
+
+  const buttons = [];
+  const finish = async (answer, label) => {
+    for (const btn of buttons) btn.disabled = true;
+    note.textContent = label;
+    // 这张卡已经有答案了：先摘掉引用，避免状态广播把它当成「等到过期」。
+    state.biliPermissionId = '';
+    state.biliPermissionEl = null;
+    try {
+      const res = await api.bili.answerPermission({ id: src.id, answer });
+      if (!res || res.ok !== true) {
+        note.textContent = (res && res.message) || '这张许可卡已经过期了。';
+        return;
+      }
+      if (answer === 'allow') {
+        if (res.video) {
+          localSay('好，我去看「' + (res.video.title || res.video.bv || '一条视频') + '」。');
+        } else {
+          localSay('好，我去看看。');
+        }
+      } else if (answer === 'deny-mute') {
+        localSay('那今天先不问了，我自己待会儿。');
+      } else {
+        localSay('好，那这次不去了。');
+      }
+    } catch (err) {
+      note.textContent = '没答上：' + (err && err.message ? err.message : '未知错误');
+    }
+  };
+
+  const defs = [
+    ['allow', '去吧', '她正在出门…'],
+    ['deny-mute', '今天都别问', '记下了，今天不问了。'],
+    ['deny', '今天不看了', '好，今天不看了。'],
+  ];
+  for (const [answer, text, label] of defs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bili-perm-btn' + (answer === 'allow' ? ' is-primary' : '');
+    btn.textContent = text;
+    btn.addEventListener('click', () => finish(answer, label));
+    buttons.push(btn);
+    actions.appendChild(btn);
+  }
+  el.appendChild(actions);
+  el.appendChild(note);
+  relayoutBubble();
+  return el;
+}
+
+function applyBiliState(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  state.bili = snapshot;
+  state.biliWatching = Boolean(snapshot.watching);
+  state.biliOwnerTitle = (snapshot.settings && snapshot.settings.ownerTitle) || '';
+  const perm = snapshot.permission || null;
+  if (perm && perm.id !== state.biliPermissionId) {
+    state.biliPermissionId = perm.id;
+    state.biliPermissionEl = appendBiliPermission(perm);
+    if (state.panel !== 'chat') setTag('她在等你许可：要不要让她去看会儿 B 站？', 'busy');
+  }
+  if (!perm && state.biliPermissionEl) {
+    disableBiliPermissionCard(state.biliPermissionEl);
+    state.biliPermissionId = '';
+    state.biliPermissionEl = null;
+  }
+  const lastWatch = snapshot.lastWatch;
+  if (lastWatch && Number(lastWatch.at) > Number(state.biliLastWatchAt || 0)) {
+    state.biliLastWatchAt = Number(lastWatch.at);
+    if (!lastWatch.manual && !state.biliReflecting) {
+      biliSpeakAfterWatch(lastWatch.video, false).catch(() => {});
+    }
+  }
+  renderBiliEntry();
+  updateBaseState();
+}
+
+async function loadBiliState() {
+  if (!api || !api.bili || typeof api.bili.getState !== 'function') return null;
+  try {
+    const snapshot = await api.bili.getState();
+    applyBiliState(snapshot);
+    return snapshot;
+  } catch (err) {
+    console.warn('[PromptPet] 读取 B 站状态失败：' + (err && err.message));
+    return null;
+  }
+}
+
+/**
+ * 聊天里的 B 站指令：「去B站看看」「在B站搜X」「看 BV…」「别看了」。
+ * 命中就本地处理，不发给模型，也不写聊天记忆。
+ * @returns {Promise<boolean>} 是否已处理
+ */
+async function biliReflect(video) {
+  const digest = typeof window !== 'undefined' ? window.BiliDigest : null;
+  if (!digest || typeof digest.reflectionPrompt !== 'function') return '';
+  if (!api || !api.ai || typeof api.ai.complete !== 'function' || !state.hasModelKey) return '';
+  const persona = String(state.modelPersona || '').trim() || SYSTEM_PROMPT;
+  const prompt = digest.reflectionPrompt(video, persona);
+  const modelId = String(state.activeModelId || '');
+  const textMessages = [
+    { role: 'system', content: prompt.system },
+    { role: 'user', content: prompt.user },
+  ];
+  const ask = async (messages) => api.ai.complete({
+    modelId,
+    body: {
+      messages,
+      stream: false,
+      max_tokens: 1200,
+      temperature: 0.85,
+    },
+  });
+  try {
+    let images = [];
+    if (video && video.bv && api.bili && typeof api.bili.frames === 'function' && !state.biliVisionOff?.[modelId]) {
+      try {
+        const fr = await api.bili.frames({ bv: video.bv });
+        if (fr && fr.ok && Array.isArray(fr.images)) images = fr.images.slice(0, 6);
+      } catch (err) {
+        images = [];
+      }
+    }
+    if (images.length) {
+      const note = '（下面附了 B 站自动截的低清画面，只能辅助判断场景/人物，看不清就说看不清，不要硬猜细节。）';
+      const user = [
+        { type: 'text', text: prompt.user + '\n\n' + note },
+        ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
+      ];
+      const withFrames = await ask([
+        { role: 'system', content: prompt.system },
+        { role: 'user', content: user },
+      ]);
+      if (withFrames && withFrames.ok === true && String(withFrames.content || '').trim()) {
+        return digest.normalizeReflection(withFrames.content);
+      }
+      // 模型/供应商不收图片，或收了图却给不出内容：本会话记住，再退回纯文本。
+      const status = Number(withFrames && withFrames.status) || 0;
+      if (status === 400 || status === 422 || (withFrames && withFrames.ok === true)) {
+        state.biliVisionOff = state.biliVisionOff || {};
+        state.biliVisionOff[modelId] = true;
+      }
+    }
+    const res = await ask(textMessages);
+    if (!res || res.ok !== true) return '';
+    return digest.normalizeReflection(res.content);
+  } catch (err) {
+    return '';
+  }
+}
+
+async function rememberBiliReflection(video, reflection) {
+  if (!api || typeof api.memoryDigest !== 'function') return;
+  const title = String((video && (video.title || video.bv)) || '一条视频').slice(0, 120);
+  const line = '看了 B 站视频《' + title + '》，我说：' + String(reflection || '').slice(0, 220);
+  const day = new Date().toLocaleDateString('sv-SE');
+  try {
+    let prev = '';
+    if (typeof api.memoryDay === 'function') {
+      const old = await api.memoryDay(day, state.activeModelId);
+      prev = old && old.text ? String(old.text) : '';
+    }
+    const next = (prev ? prev.replace(/\s+$/, '') + '\n' : '') + '- ' + line;
+    await api.memoryDigest(day, next, state.activeModelId);
+  } catch (err) {
+    /* 记忆写失败不影响这一轮 */
+  }
+}
+
+async function biliPublicLine(video, kind) {
+  const digest = typeof window !== 'undefined' ? window.BiliDigest : null;
+  if (!digest || typeof digest.sharePrompt !== 'function') return '';
+  if (!api || !api.ai || typeof api.ai.complete !== 'function' || !state.hasModelKey) return '';
+  const persona = String(state.modelPersona || '').trim() || SYSTEM_PROMPT;
+  const prompt = digest.sharePrompt(video, persona, kind);
+  try {
+    const res = await api.ai.complete({
+      modelId: state.activeModelId,
+      body: {
+        messages: [
+          { role: 'system', content: prompt.system },
+          { role: 'user', content: prompt.user },
+        ],
+        stream: false,
+        max_tokens: 1200,
+        temperature: 0.88,
+      },
+    });
+    if (!res || res.ok !== true) return '';
+    return digest.normalizeReflection(res.content);
+  } catch (err) {
+    return '';
+  }
+}
+
+function appendBiliShareCard(kind, text, video, modelId) {
+  if (!bubbleLog) return null;
+  if (state.biliPendingShareEl) {
+    // 上一张还没答，就把旧的换掉，不堆一屏“想发”。
+    try { state.biliPendingShareEl.remove(); } catch (e) { /* ignore */ }
+    state.biliPendingShareEl = null;
+  }
+  const isComment = kind !== 'dynamic';
+  const el = document.createElement('div');
+  el.className = 'msg msg--assistant msg--bili-share';
+  const body = document.createElement('div');
+  body.className = 'msg-body';
+  const lead = document.createElement('div');
+  lead.className = 'bili-share-lead';
+  lead.textContent = isComment ? '想在这条下面留一句：' : '想发一条动态：';
+  const preview = document.createElement('div');
+  preview.className = 'bili-share-text';
+  preview.textContent = text;
+  const actions = document.createElement('div');
+  actions.className = 'bili-share-actions';
+  const send = document.createElement('button');
+  send.type = 'button';
+  send.className = 'bili-perm-btn is-primary';
+  send.textContent = '发';
+  const skip = document.createElement('button');
+  skip.type = 'button';
+  skip.className = 'bili-perm-btn';
+  skip.textContent = '不发';
+  actions.append(send, skip);
+  body.append(lead, preview, actions);
+  el.appendChild(body);
+  bubbleLog.appendChild(el);
+  bubbleLog.scrollTop = bubbleLog.scrollHeight;
+  relayoutBubble();
+  state.biliPendingShareEl = el;
+
+  const close = () => {
+    send.disabled = true;
+    skip.disabled = true;
+    if (state.biliPendingShareEl === el) state.biliPendingShareEl = null;
+  };
+  send.addEventListener('click', async () => {
+    close();
+    try {
+      // 用户在卡片上点了「发」，属于手动发送：即使随后关掉自动开关也要发。
+      const payload = isComment
+        ? { modelId: modelId || state.activeModelId, bv: (video && video.bv) || '', message: text, manual: true }
+        : { modelId: modelId || state.activeModelId, text, manual: true };
+      const res = isComment ? await api.bili.comment(payload) : await api.bili.dynamic(payload);
+      if (res && res.ok) {
+        appendMessage('assistant', (isComment ? '留了一句：' : '发了条动态：') + text);
+        if (readSpeechOn()) speakText('留了一句：' + text);
+      } else {
+        appendMessage('error', (res && res.message) || '这次没发出去。');
+      }
+    } catch (err) {
+      appendMessage('error', '这次没发出去：' + (err && err.message ? err.message : '未知错误'));
+    }
+  });
+  skip.addEventListener('click', () => {
+    close();
+    appendMessage('assistant', '那这次不发了。');
+  });
+  return el;
+}
+
+async function autoBiliShare(video) {
+  const snapshot = await loadBiliState();
+  const settings = snapshot && snapshot.settings;
+  if (!settings || !settings.enabled || snapshot.teamMode) return;
+  if (!snapshot.account || !snapshot.account.loggedIn) return;
+  if (state.biliPendingShareEl) return;
+  const me = (snapshot.models || []).find((m) => m.id === state.activeModelId);
+  if (!me || !me.remaining) return;
+  const ask = settings.autoWrite && settings.autoWrite.mode === 'ask';
+
+  if (settings.autoWrite && settings.autoWrite.comment !== false && me.remaining.comments > 0) {
+    const text = await biliPublicLine(video, 'comment');
+    if (text) {
+      if (ask) {
+        appendBiliShareCard('comment', text, video, state.activeModelId);
+        return;
+      }
+      const res = await api.bili.comment({ modelId: state.activeModelId, bv: video && video.bv, message: text });
+      if (res && res.ok) {
+        appendMessage('assistant', '留了一句：' + text);
+        if (readSpeechOn()) speakText('留了一句：' + text);
+      }
+    }
+  }
+
+  if (settings.shareEnabled && settings.autoWrite && settings.autoWrite.dynamic !== false && me.remaining.dynamics > 0) {
+    const text = await biliPublicLine(video, 'dynamic');
+    if (text) {
+      if (ask) {
+        appendBiliShareCard('dynamic', text, video, state.activeModelId);
+        return;
+      }
+      const res = await api.bili.dynamic({ modelId: state.activeModelId, text });
+      if (res && res.ok) {
+        appendMessage('assistant', '发了条动态：' + text);
+        if (readSpeechOn()) speakText('发了条动态：' + text);
+      }
+    }
+  }
+}
+
+async function biliSpeakAfterWatch(video, manual) {
+  if (!video || state.biliReflecting) return;
+  state.biliReflecting = true;
+  const title = (video && (video.title || video.bv)) || '一条视频';
+  appendMessage('assistant', manual ? '好，我去看「' + title + '」。' : '我去看会儿 B 站。');
+  if (!manual && typeof openBubblePassive === 'function') openBubblePassive();
+  setTag('她正在看，别催…', 'busy');
+  try {
+    const reflection = await biliReflect(video);
+    if (reflection) {
+      appendMessage('assistant', reflection);
+      if (readSpeechOn()) speakText(reflection);
+      await rememberBiliReflection(video, reflection);
+    }
+    // 没有反应（<skip> / 空）就不补一句“我看完了”——不表态本身也是反应。
+    await autoBiliShare(video);
+  } finally {
+    state.biliReflecting = false;
+    setTag('');
+  }
+}
+
+async function tryBiliIntent(text) {
+  const parser = typeof window !== 'undefined' ? window.BiliIntent : null;
+  if (!parser || typeof parser.parseBiliIntent !== 'function') return false;
+  const intent = parser.parseBiliIntent(text);
+  if (!intent) return false;
+
+  if (intent.type === 'stop') {
+    await api.bili.stopWatch();
+    const reply = '好，那先不看了。';
+    appendMessage('assistant', reply);
+    if (readSpeechOn()) speakText(reply);
+    return true;
+  }
+
+  const snapshot = await loadBiliState();
+  const settings = snapshot && snapshot.settings;
+  if (!settings || !settings.enabled) {
+    const reply = '（歪头）B 站开关还没开呢，你先把那个开关打开，我再去。';
+    appendMessage('assistant', reply);
+    if (readSpeechOn()) speakText(reply);
+    return true;
+  }
+
+  if (intent.type === 'inbox') {
+    setTag('她正在翻收件箱…', 'busy');
+    const inbox = await api.bili.pullInbox();
+    const count = inbox && inbox.ok ? inbox.added : 0;
+    const reply = inbox && inbox.ok
+      ? (count ? `有 ${count} 条新的找你，我去看看。` : '看过了，没有新的。')
+      : ((inbox && inbox.message) || '这次没拉到收件箱。');
+    appendMessage('assistant', reply);
+    if (readSpeechOn()) speakText(reply);
+    return true;
+  }
+
+  if (intent.type === 'comment') {
+    setTag('她正在写评论…', 'busy');
+    const wrote = await api.bili.comment({ bv: intent.bv, message: intent.message, manual: true });
+    const reply = wrote && wrote.ok
+      ? (wrote.verified ? '评论好了。' : '发出去了，但回读没确认。')
+      : ((wrote && wrote.message) || '这次没发出去。');
+    appendMessage('assistant', reply);
+    if (readSpeechOn()) speakText(reply);
+    return true;
+  }
+
+  if (intent.type === 'dynamic') {
+    setTag('她正在发动态…', 'busy');
+    const wrote = await api.bili.dynamic({ text: intent.message, manual: true });
+    const reply = wrote && wrote.ok
+      ? (wrote.verified ? '动态发好了。' : '发出去了，但回读没确认。')
+      : ((wrote && wrote.message) || '这次没发出去。');
+    appendMessage('assistant', reply);
+    if (readSpeechOn()) speakText(reply);
+    return true;
+  }
+
+  setTag('她正在打开 B 站…', 'busy');
+  const res = await api.bili.requestWatch({ bv: intent.bv, keyword: intent.keyword, manual: true });
+  if (!res || res.ok !== true) {
+    const reply = (res && res.message) || '这次没看成。';
+    appendMessage('assistant', reply);
+    if (readSpeechOn()) speakText(reply);
+    return true;
+  }
+
+  await biliSpeakAfterWatch(res.video, true);
+  return true;
+}
+
+function setBiliMenuOpen(open, options) {
+  const opts = options || {};
+  state.biliMenuOpen = Boolean(open);
+  if (biliMenu) biliMenu.hidden = !state.biliMenuOpen;
+  if (quickBili) quickBili.setAttribute('aria-expanded', state.biliMenuOpen ? 'true' : 'false');
+  // 菜单在文档流里，开合会改变气泡高度：重新量一次，命中框和位置才跟得上
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (typeof relayoutBubble === 'function') relayoutBubble();
+    });
+  }
+  if (state.biliMenuOpen) {
+    loadBiliState();
+    if (opts.focusFirst && biliToggleRow) {
+      try {
+        biliToggleRow.focus({ preventScroll: true });
+      } catch (err) {
+        biliToggleRow.focus();
+      }
+    }
+  }
+}
+
+async function toggleBiliEnabled() {
+  if (state.biliBusy) return;
+  if (!api || !api.bili || typeof api.bili.saveSettings !== 'function') return;
+  if (!state.bili) await loadBiliState();
+  const current = Boolean(biliSettings() && biliSettings().enabled);
+  state.biliBusy = true;
+  try {
+    const res = await api.bili.saveSettings({ enabled: !current });
+    if (res && res.ok !== false) {
+      await loadBiliState();
+    } else {
+      setTag('B 站开关没保存成功', 'error');
+    }
+  } finally {
+    state.biliBusy = false;
+  }
 }
 
 /** 输入框下方那行字：没配 Key 时别再显示「换行/发送」，否则用户不知道自己在跟台词库聊天 */
@@ -1800,12 +2327,21 @@ const state = {
   // —— 模型（2026-11-17）——
   // activeModelId 只是展示与请求路由用；真正的人格/记忆隔离在 preload 的命名空间里。
   activeModelId: currentModelId,
+  // —— B 站（只读底座）——
+  // 快照来自主进程的 bili:get-state；watching 只用来换 code 立绘与菜单状态。
+  bili: null,
+  biliWatching: false,
+  biliMenuOpen: false,
+  biliBusy: false,
+  biliPermissionId: '',
+  biliPermissionEl: null,
   modelName: (activeModelAtBoot && activeModelAtBoot.name) || 'DeepSeek',
   hasModelKey: Boolean(activeModelAtBoot && activeModelAtBoot.hasKey),
   modelArt: (activeModelAtBoot && activeModelAtBoot.artResolved) || null,
   modelTemplate: (activeModelAtBoot && activeModelAtBoot.artTemplate) || 'ds',
   // 这个模型自己的人格；空字符串 = 沿用 SYSTEM_PROMPT
   modelPersona: (activeModelAtBoot && (activeModelAtBoot.personaResolved || activeModelAtBoot.persona)) || '',
+  modelInterests: (activeModelAtBoot && activeModelAtBoot.interests) || null,
   // 推理开关由模型条目决定，不再跟档位走
   modelReasoning: Boolean(activeModelAtBoot && activeModelAtBoot.reasoning),
   // 本次运行已触发过的彩蛋（不持久化：重启后可以再看一次）
@@ -2233,6 +2769,8 @@ async function init() {
   migrateLegacyKey();
   refreshKeyStatus();
   updateModelCard();
+  // B 站：启动先拿一次快照，菜单/立绘/设置卡都有东西可显示
+  loadBiliState();
 
   // 7.5) Phase 3.12：把上次的记忆和好感度读回来（重启后接着聊）
   // Phase 3.32/3.33：情绪、上次互动时间、情节记忆、画像也一起恢复。
@@ -4305,6 +4843,55 @@ function bindEvents() {
       setMoreOpen(false);
       runQuickAction(action);
     });
+  }
+
+  // ②c-2 B 站：单击菜单里的开关 / 面板入口，以及设置卡。
+  if (biliToggleRow) {
+    biliToggleRow.addEventListener('click', (event) => {
+      event.preventDefault();
+      toggleBiliEnabled();
+    });
+  }
+  if (biliOpenPanel) {
+    biliOpenPanel.addEventListener('click', (event) => {
+      event.preventDefault();
+      setBiliMenuOpen(false);
+      if (api && api.bili) api.bili.openPanel();
+    });
+  }
+  if (biliOpenSettings) {
+    biliOpenSettings.addEventListener('click', (event) => {
+      event.preventDefault();
+      if (api && api.bili && api.bili.openSettings) {
+        api.bili.openSettings().then((res) => {
+          if (res && res.ok === false) {
+            console.warn('[PromptPet] 打开 B 站设置失败：' + (res.error || 'unknown'));
+          }
+        }).catch((err) => {
+          console.warn('[PromptPet] 打开 B 站设置失败：' + (err && err.message ? err.message : err));
+        });
+      }
+    });
+  }
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (!state.biliMenuOpen) return;
+      const target = event.target;
+      if (biliMenu && target && biliMenu.contains(target)) return;
+      if (quickBili && target && quickBili.contains(target)) return;
+      setBiliMenuOpen(false);
+    },
+    true
+  );
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.biliMenuOpen) {
+      event.preventDefault();
+      setBiliMenuOpen(false);
+    }
+  });
+  if (api && api.bili && typeof api.bili.onState === 'function') {
+    api.bili.onState((snapshot) => applyBiliState(snapshot));
   }
 
   // ②d Phase 3.36：点抽屉以外的任何地方都收起它。
@@ -8267,6 +8854,14 @@ function updateBaseState(options) {
     return state.face;
   }
 
+  // ③.5 B 站：正在看视频时切「抱笔记本」的 code 差分。
+  //     排在牌局之后、番茄钟之前：牌局是她和你的互动，优先级更高；
+  //     番茄钟的 code 差分本来就是同一张图，谁先谁后视觉一致。
+  if (state.biliWatching) {
+    applyFace(FACE_CODE, opts);
+    return state.face;
+  }
+
   // ④ Phase 3.23：番茄钟「专注结束」的欢呼窗口。
   //    主进程在时间到的那一刻就把 phase 翻成 resting 并推 done 事件，
   //    要是直接按 resting 画，她会在「时间到啦」同一帧变成抱枕 —— 完成感全没了。
@@ -9223,10 +9818,23 @@ function runQuickAction(action) {
   // 计时可能还在跑，得留一条能停下来的路。
   // 按钮已经点不到了（聊天视图被牌桌盖住），这里是第二道闸。
   // 工作台也放行：它不碰牌局状态，而且用户可能就是想换个地方待着。
-  if (state.game && state.game.active && action !== 'pomodoro-toggle' && action !== 'hall') return;
+  if (
+    state.game &&
+    state.game.active &&
+    action !== 'pomodoro-toggle' &&
+    action !== 'hall' &&
+    action !== 'bili'
+  ) {
+    return;
+  }
 
   if (action === 'hall') {
     openHall();
+    return;
+  }
+
+  if (action === 'bili') {
+    setBiliMenuOpen(!state.biliMenuOpen);
     return;
   }
 
@@ -10022,6 +10630,7 @@ function setPanel(name) {
   if (state.panel === 'settings') {
     refreshKeyStatus();
     updateMemoryStatus();
+    loadBiliState();
     // 每次进设置页都把下拉框对齐到「真正生效的档位」——
     // 万一上次存盘失败、或者有人手动改了 localStorage，这里能自动纠正显示
     syncDepthControls();
@@ -11427,6 +12036,26 @@ function privacyAllowedToday(names) {
   return ok;
 }
 
+function addressSystemBlock() {
+  const title = String(state.biliOwnerTitle || '').trim().slice(0, 24);
+  if (!title) return '';
+  return `【称呼】你平时叫他「${title}」。聊天时自然使用这个称呼，不要每次都叫，也不要解释这个称呼。`;
+}
+
+function interestsSystemBlock() {
+  const raw = state.modelInterests && typeof state.modelInterests === 'object' ? state.modelInterests : {};
+  const like = Array.isArray(raw.like) ? raw.like.filter(Boolean).slice(0, 12) : [];
+  const dislike = Array.isArray(raw.dislike) ? raw.dislike.filter(Boolean).slice(0, 12) : [];
+  const keywords = Array.isArray(raw.keywords) ? raw.keywords.filter(Boolean).slice(0, 12) : [];
+  if (!like.length && !dislike.length && !keywords.length) return '';
+  const lines = ['【你的兴趣】'];
+  if (like.length) lines.push(`平时会主动留意、容易来劲的话题：${like.join('、')}。`);
+  if (keywords.length) lines.push(`你也会自己搜：${keywords.join('、')}。`);
+  if (dislike.length) lines.push(`不太感兴趣、会下意识避开的话题：${dislike.join('、')}。`);
+  lines.push('聊天时如果自然聊到，可以露出一点偏好和反应；不要硬把话题拽过去，也不要每句都提。');
+  return lines.join('\n');
+}
+
 function buildPayload(text, depthKey, opts) {
   const isEvent = Boolean(opts && opts.event);
   const cfg = DEPTHS[normalizeDepth(depthKey)] || DEPTHS[DEFAULT_DEPTH];
@@ -11443,6 +12072,8 @@ function buildPayload(text, depthKey, opts) {
 
   const system = [
     personaPrompt,
+    addressSystemBlock(),
+    interestsSystemBlock(),
     BEHAVIOR_RULES,
     favorSystemBlock(state.favor),
     tensionSystemBlock(),
@@ -13995,6 +14626,15 @@ async function onSend() {
     return;
   }
 
+  // B 站：看/搜/停，本地处理，不进模型。没开开关时由她用自己的语气提醒。
+  const biliHandled = await tryBiliIntent(text);
+  if (seq !== state.sendSeq) return;
+  if (biliHandled) {
+    releaseSendLock();
+    setTag(idleTag());
+    return;
+  }
+
   // 表达参数：从这句话里找可改的说法，先记着，等他确认再生效（不打断这一轮回复）
   captureExpressHints(text);
 
@@ -14622,6 +15262,7 @@ async function applyActiveModel(model) {
     state.modelTemplate = model.artTemplate || state.modelTemplate;
     state.modelName = model.name || state.modelName;
     state.modelPersona = model.personaResolved || model.persona || '';
+    state.modelInterests = model.interests || null;
     state.modelReasoning = model.reasoning === true;
     state.modelOffline = model.offline && typeof model.offline === 'object' ? model.offline : [];
     state.modelGame = model.game || null;
@@ -14672,6 +15313,7 @@ async function applyActiveModel(model) {
   state.modelArt = model.artResolved || null;
   state.modelTemplate = model.artTemplate || state.modelTemplate;
   state.modelPersona = model.personaResolved || model.persona || '';
+  state.modelInterests = model.interests || null;
   state.modelReasoning = model.reasoning === true;
   state.modelOffline = model.offline && typeof model.offline === 'object' ? model.offline : [];
   state.modelGame = model.game || null;

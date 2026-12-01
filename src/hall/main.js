@@ -46,6 +46,7 @@ const teamBrief = require('./team-brief');
 const teamRunner = require('./team-runner');
 const cmdShim = require('./cmd-shim');
 const { BACKEND } = require('./backend-meta');
+const { getBridgeState } = require('../bili/bridge');
 const logger = require('./logger');
 const diagnostics = require('./diagnostics');
 const dshVersion = require('./dsh-version');
@@ -2588,6 +2589,10 @@ function registerIpc() {
     // 终态推到桌宠：工作台可能已经被收回后台，用户在桌面上等结果
     if (!run || !run.id) return;
     const status = String(run.status || '');
+    if (String(run.mode || '') === 'team') {
+      const terminal = status === 'done' || status === 'failed' || status === 'cancelled';
+      if (typeof setBiliTeamMode === 'function') setBiliTeamMode(!terminal);
+    }
     if (status !== 'done' && status !== 'failed' && status !== 'cancelled') return;
     const sig = `${run.id}:${status}`;
     if (notifiedTeamTerminal === sig) return;
@@ -2734,6 +2739,15 @@ function registerIpc() {
   ipcMain.handle('hall:team-run-state', () => {
     const st = teamRunnerInstance().state();
     return { ok: true, run: st };
+  });
+  ipcMain.handle('hall:open-bili-panel', (event) => {
+    if (!isHallSender(event)) return rejectUntrusted();
+    openBiliPanel();
+    return { ok: true };
+  });
+  ipcMain.handle('hall:bili-state', () => {
+    const state = getBiliBridgeState ? getBiliBridgeState() : getBridgeState();
+    return { ok: true, state };
   });
   ipcMain.handle('hall:team-preview', (_event, payload) => {
     const arg = payload && typeof payload === 'object' ? payload : {};
@@ -4842,9 +4856,16 @@ function locateGuide() {
   ]);
 }
 
+let openBiliPanel = () => {};
+let getBiliBridgeState = null;
+let setBiliTeamMode = null;
+
 function init(opts) {
   appRef = opts.app;
   getPetWindow = opts.getPetWindow || (() => null);
+  openBiliPanel = opts.openBiliPanel || (() => {});
+  getBiliBridgeState = opts.getBiliBridgeState || null;
+  setBiliTeamMode = opts.setBiliTeamMode || null;
 
   // 退出时窗口的 close 必须放行。
   // 以前只在 dispose()（挂在 will-quit）里设 appQuitting，可 will-quit 要等

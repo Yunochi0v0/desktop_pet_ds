@@ -309,6 +309,33 @@ function createModelId(now, salt) {
  * 规范化一个条目：补默认值、截断非法类型。
  * 不做校验（校验是 validateModel 的事），保证「读到的旧文件也能用」。
  */
+
+function normalizeInterestList(raw, max) {
+  const list = Array.isArray(raw) ? raw : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const text = String(item == null ? '' : item)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function normalizeInterests(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  return {
+    like: normalizeInterestList(src.like, 12),
+    dislike: normalizeInterestList(src.dislike, 12),
+    keywords: normalizeInterestList(src.keywords, 12),
+  };
+}
+
 function normalizeModel(raw, fallbackId) {
   const input = isPlainObject(raw) ? raw : {};
   const providerId = PROVIDERS[input.provider] ? input.provider : 'custom';
@@ -357,6 +384,8 @@ function normalizeModel(raw, fallbackId) {
     // 人格文本：这个模型自己的「她是谁」。留空 = 沿用桌宠现有 SYSTEM_PROMPT。
     // 上限 8000 字：够写完整人设，又不至于把 state.json / models.json 撑爆。
     persona: typeof input.persona === 'string' ? input.persona.slice(0, 8000) : '',
+    // 兴趣：只属于这个模型，日常聊天与 B 站选片都读它
+    interests: normalizeInterests(input.interests),
     // 用户是否动过人格：模型中心据此决定还藏不藏内置文本
     personaEdited: input.personaEdited === true,
     // 没配 Key 时的离线台词（可选）。为空就走桌宠内置的 DS 台词库，
@@ -564,6 +593,7 @@ function templateFor(providerId) {
 }
 
 module.exports = {
+  normalizeInterests,
   OFFLINE_BUCKETS,
   normalizeOffline,
   MODEL_FILE_VERSION,

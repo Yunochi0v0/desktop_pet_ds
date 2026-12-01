@@ -11,7 +11,7 @@
 
 ![platform](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64-000000?style=flat-square)
 ![electron](https://img.shields.io/badge/Electron-45-47848F?style=flat-square&logo=electron&logoColor=white)
-![tests](https://img.shields.io/badge/tests-526%20passing-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-649%20passing-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 </div>
@@ -116,6 +116,24 @@ macOS 上可以直接读剪贴板里的截图，识别成待办。检测到密�
 
 ---
 
+## B 站
+
+桌宠可以自己上 B 站：看视频、发评论、回评论、发动态、回自己动态下的评论。它不装第二个 Bot，也不依赖养鱼插件——登录、签名、限速和回读都在主进程里自己完成。
+
+第一次用，在设置 → B 站里点「登录 B 站」，用官方登录页扫码或输密码。Cookie 由主进程加密保存，渲染层和工作台拿不到。
+
+她能自己按时间窗醒来，醒来前会先在聊天里问你可不可以；也可以直接对她说「去看看 B 站」「在 B 站搜猫猫」「看 BV1xx411c7mD」「发条动态：今天风很大」。每看完一条，字幕、热评、简介、弹幕热区和分P会真正交给模型，再决定说不说话、要不要留评论。
+
+- 每个模型有自己的 B 站角色名、兴趣、每日额度和统计；
+- 写操作有每日上限、间隔、去重、风控冷却和回读，发完会告诉你；
+- 设置里可选「自己发，不问」或「先问我」；
+- 工作台和团队模式只读，不发内容，也不自动醒来；
+- 抽帧用 B 站自带分镜雪碧图，不需要 ffmpeg；模型收不了图就自动退回文字。
+
+B 站是可选功能。不登录也能正常聊天、待办、天气和工作台。
+
+---
+
 ## 下载
 
 当前源码版本是 **0.3.3**。
@@ -175,7 +193,7 @@ npm run dev
 npm test
 ```
 
-当前 526 项测试全过（`node --test`）。
+当前 649 项测试全过（`node --test`）。
 
 打包：
 

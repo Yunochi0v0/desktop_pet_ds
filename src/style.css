@@ -758,11 +758,282 @@ body.bubble-open .bubble[data-arrow="up"] .bubble-inner {
    命中检测就漏掉它了。展开时气泡自己变高，位置由 relayoutBubble 兜住。
    ============================================================================= */
 .quick-actions {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
   padding: 2px 0 5px;
+}
+
+/* 工作台与 B 站并排一行；「其他」仍在下面单独一行。 */
+.quick-top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-actions .quick-bili {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px 6px 9px;
+  border: 1px solid rgba(232, 160, 180, 0.34);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #fff7fa, #ffeef4);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #b25a75;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.quick-actions .quick-bili-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1.3px solid currentColor;
+  border-radius: 4px;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0.9;
+}
+
+.quick-actions .quick-bili-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: #b9b2c4;
+}
+
+.quick-actions .quick-bili-dot.is-on {
+  background: #59b98a;
+}
+
+.quick-actions .quick-bili-dot.is-watching {
+  background: #59b98a;
+  box-shadow: 0 0 0 3px rgba(89, 185, 138, 0.16);
+  animation: bili-dot-breathe 1.8s ease-in-out infinite;
+}
+
+.quick-actions .quick-bili-dot.is-wait {
+  background: #d6a93e;
+}
+
+@keyframes bili-dot-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.42; }
+}
+
+@media (hover: hover) {
+  .quick-actions .quick-bili:hover {
+    background: linear-gradient(180deg, #fff1f6, #ffe3ed);
+    border-color: rgba(232, 160, 180, 0.55);
+  }
+}
+
+.quick-actions .quick-bili:focus-visible {
+  outline: 2px solid #d98aa4;
+  outline-offset: 1px;
+}
+
+/* 单击 B 站后的小菜单。
+   必须在文档流里：气泡的鼠标穿透命中框只认 #bubble 的矩形，
+   绝对定位飘到气泡外面会「看得见、点不到」。 */
+.bili-menu {
+  width: 208px;
+  margin-bottom: 2px;
+  padding: 8px;
+  border: 1px solid rgba(31, 36, 48, 0.1);
+  border-radius: 12px;
+  background: #fffdfe;
+  box-shadow: 0 8px 22px rgba(23, 33, 72, 0.14);
+}
+
+.bili-menu[hidden] {
+  display: none;
+}
+
+.bili-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1px 6px 6px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #8a8496;
+}
+
+.bili-menu-status {
+  color: #b25a75;
+}
+
+.bili-menu-status.is-on {
+  color: #3d9b70;
+}
+
+.bili-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: #34303d;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bili-menu-row:hover {
+  background: #f6f1f5;
+}
+
+.bili-menu-chevron {
+  color: #b0a9ba;
+  font-size: 14px;
+}
+
+.bili-switch {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: #d8d3df;
+  transition: background 0.16s ease;
+}
+
+.bili-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: transform 0.16s ease;
+}
+
+.bili-menu-row[aria-pressed="true"] .bili-switch {
+  background: #d98aa4;
+}
+
+.bili-menu-row[aria-pressed="true"] .bili-switch::after {
+  transform: translateX(13px);
+}
+
+.bili-menu-note {
+  margin: 5px 6px 1px;
+  color: #9a93a6;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+/* 设置卡：时间窗 / 每日上限 / 三个角色名。
+   气泡只有 300px，卡片内宽约 250px：标签独占一行，字段用三列网格，
+   不再把「标签 + 五个控件」硬塞进一行。 */
+.bili-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.bili-check input {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.bili-check span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bili-check small {
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.bili-block {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.bili-block .settings-label {
+  flex: none;
+}
+
+.bili-grid {
+  display: grid;
+  gap: 6px;
+}
+
+.bili-grid--time {
+  grid-template-columns: 1fr 1fr 0.9fr;
+}
+
+.bili-grid--daily {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.bili-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 10px;
+  color: #8a8496;
+}
+
+.bili-time-input,
+.bili-num-input {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
+
+.bili-names {
+  margin-top: 10px;
+}
+
+.bili-name-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.bili-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #8a8496;
+}
+
+.bili-name-cell .settings-input {
+  width: 100%;
+  min-width: 0;
 }
 
 /* 工作台入口：比「其他」更显眼一档。
@@ -5358,3 +5629,73 @@ body.is-asleep *::after {
 .mail-draft--choosing { flex-direction: column; align-items: stretch; gap: 6px; }
 .mail-draft--choosing .mail-draft-actions { flex-wrap: wrap; justify-content: flex-start; }
 .mail-draft-copy { min-width: 0; }
+
+/* B 站许可卡（P2）：三个选择直接挂在聊天流里，不弹系统窗口 */
+.msg--bili-perm {
+  border-left: 3px solid rgba(251, 114, 153, 0.55);
+}
+.msg--bili-perm .bili-perm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.bili-perm-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 114, 153, 0.35);
+  background: rgba(251, 114, 153, 0.08);
+  color: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.bili-perm-btn.is-primary {
+  background: rgba(251, 114, 153, 0.22);
+  border-color: rgba(251, 114, 153, 0.6);
+}
+.bili-perm-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bili-perm-note {
+  margin-top: 6px;
+  font-size: 10.5px;
+  opacity: 0.62;
+}
+
+/* B 站设置入口：详细项已移到独立窗口，这里只留一行按钮 */
+.bili-open-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+
+.msg--bili-share {
+  border-left: 3px solid rgba(77, 107, 254, 0.55);
+}
+.bili-share-lead {
+  font-size: 11px;
+  color: var(--text-dim, rgba(60, 70, 90, 0.65));
+  margin-bottom: 4px;
+}
+.bili-share-text {
+  font-size: 13px;
+  line-height: 1.6;
+  color: inherit;
+  white-space: pre-wrap;
+}
+.bili-share-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.bili-share-actions .bili-perm-btn {
+  border-color: rgba(77, 107, 254, 0.35);
+  background: rgba(77, 107, 254, 0.08);
+}
+.bili-share-actions .bili-perm-btn.is-primary {
+  background: rgba(77, 107, 254, 0.2);
+  border-color: rgba(77, 107, 254, 0.6);
+}

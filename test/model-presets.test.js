@@ -296,3 +296,17 @@ test('旧 Kimi K2 出厂模型名迁到 kimi-k3，自定义条目不动', () => 
   assert.equal(store.get('mine').model, 'kimi-k2-0905-preview');
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).presetModelVersion, 1);
 });
+
+test('三个预置模型自带 AI 娘向的出厂兴趣 / 不喜欢 / 搜索词', () => {
+  for (const preset of P.presetModels(1)) {
+    const interests = R.normalizeInterests(preset.interests);
+    assert.equal(interests.like.length, 12, `${preset.id} 喜欢不足`);
+    assert.equal(interests.dislike.length, 10, `${preset.id} 不喜欢不足`);
+    assert.equal(interests.keywords.length, 10, `${preset.id} 搜索词不足`);
+    const all = [...interests.like, ...interests.dislike, ...interests.keywords].join(' ');
+    for (const word of ['AI娘小剧场', 'AI', 'vibe coding', 'Agent', 'DSH']) {
+      assert.ok(all.includes(word), `${preset.id} 缺少 AI 娘要素：${word}`);
+    }
+    assert.ok(interests.keywords.includes('AI娘小剧场'), `${preset.id} 搜索词缺 AI娘小剧场`);
+  }
+});

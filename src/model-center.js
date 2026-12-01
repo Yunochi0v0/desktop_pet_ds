@@ -41,6 +41,9 @@ const els = {
   reasoning: document.getElementById('f-reasoning'),
   persona: document.getElementById('f-persona'),
   personaHint: document.getElementById('persona-hint'),
+  interestsLike: document.getElementById('f-interests-like'),
+  interestsDislike: document.getElementById('f-interests-dislike'),
+  interestsKeywords: document.getElementById('f-interests-keywords'),
   artNote: document.getElementById('art-note'),
   tierTabs: document.getElementById('art-tier-tabs'),
   artGrid: document.getElementById('art-grid'),
@@ -318,6 +321,10 @@ function fillForm(model) {
   els.artTemplate.value = model.artTemplate || 'ds';
   els.reasoning.checked = model.reasoning === true;
   els.persona.value = model.persona || '';
+  const interests = model.interests || {};
+  els.interestsLike.value = (interests.like || []).join('、');
+  els.interestsDislike.value = (interests.dislike || []).join('、');
+  els.interestsKeywords.value = (interests.keywords || []).join('、');
   renderPersonaHint(model);
 
   state.keyConfigured = model.hasKey === true;
@@ -370,6 +377,9 @@ function clearForm() {
   els.artTemplate.value = 'ds';
   els.reasoning.checked = false;
   els.persona.value = '';
+  els.interestsLike.value = '';
+  els.interestsDislike.value = '';
+  els.interestsKeywords.value = '';
   renderPersonaHint(null);
   els.formTitle.textContent = '加入新模型';
   els.formMode.textContent = '新模型';
@@ -601,6 +611,14 @@ async function switchTo(id) {
   setStatus(els.personaStatus, '');
 }
 
+function splitInterests(text) {
+  return String(text || '')
+    .split(/[，,、\n]/)
+    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .slice(0, 12);
+}
+
 function collectForm() {
   const tokensRaw = els.maxTokens.value.trim();
   const input = {
@@ -620,6 +638,11 @@ function collectForm() {
   const ownPersona = els.persona.value.trim();
   const originalPersona = String((modelById(state.editingId) || {}).persona || '').trim();
   if (ownPersona || originalPersona) input.persona = ownPersona;
+  input.interests = {
+    like: splitInterests(els.interestsLike.value),
+    dislike: splitInterests(els.interestsDislike.value),
+    keywords: splitInterests(els.interestsKeywords.value),
+  };
   if (state.editingId) input.id = state.editingId;
   return input;
 }
@@ -631,7 +654,7 @@ function openAdvanced() {
 function isAdvancedField(field) {
   const name = String(field || '');
   return (
-    ['baseUrl', 'maxTokens', 'temperature', 'persona', 'balanceUrl', 'artTemplate'].includes(name) ||
+    ['baseUrl', 'maxTokens', 'temperature', 'persona', 'balanceUrl', 'artTemplate', 'interests'].includes(name) ||
     name.startsWith('art.')
   );
 }

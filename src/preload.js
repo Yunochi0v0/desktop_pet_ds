@@ -386,6 +386,84 @@ contextBridge.exposeInMainWorld('petAPI', {
   },
 
   /**
+   * B 站接入（只读底座）。
+   * 面板是独立窗口；桌宠这边只拿快照、开关、手动看一条。
+   */
+  bili: {
+    getState() {
+      return ipcRenderer.invoke('bili:get-state');
+    },
+    saveSettings(patch) {
+      return ipcRenderer.invoke('bili:save-settings', patch);
+    },
+    watchOne(payload) {
+      return ipcRenderer.invoke('bili:watch-one', payload);
+    },
+    requestWatch(payload) {
+      return ipcRenderer.invoke('bili:request-watch', payload);
+    },
+    answerPermission(payload) {
+      return ipcRenderer.invoke('bili:answer-permission', payload);
+    },
+    stopWatch() {
+      return ipcRenderer.invoke('bili:stop-watch');
+    },
+    frames(payload) {
+      return ipcRenderer.invoke('bili:frames', payload);
+    },
+    comment(input) {
+      return ipcRenderer.invoke('bili:comment', input);
+    },
+    dynamic(input) {
+      return ipcRenderer.invoke('bili:dynamic', input);
+    },
+    removeComment(input) {
+      return ipcRenderer.invoke('bili:remove-comment', input);
+    },
+    removeDynamic(input) {
+      return ipcRenderer.invoke('bili:remove-dynamic', input);
+    },
+    pullInbox() {
+      return ipcRenderer.invoke('bili:pull-inbox');
+    },
+    replyInbox(input) {
+      return ipcRenderer.invoke('bili:reply-inbox', input);
+    },
+    ignoreInbox(input) {
+      return ipcRenderer.invoke('bili:ignore-inbox', input);
+    },
+    openPanel() {
+      return ipcRenderer.invoke('bili:open-panel');
+    },
+    openSettings() {
+      return ipcRenderer.invoke('bili:open-settings');
+    },
+    login() {
+      return ipcRenderer.invoke('bili:login');
+    },
+    logout() {
+      return ipcRenderer.invoke('bili:logout');
+    },
+    account() {
+      return ipcRenderer.invoke('bili:account');
+    },
+    openVideo(bv) {
+      return ipcRenderer.invoke('bili:open-external', bv);
+    },
+    onState(cb) {
+      const fn = (_event, state) => {
+        try {
+          cb(state);
+        } catch (err) {
+          /* 渲染层自己的错，不影响事件链 */
+        }
+      };
+      ipcRenderer.on('bili:state', fn);
+      return () => ipcRenderer.removeListener('bili:state', fn);
+    },
+  },
+
+  /**
    * Windows：在桌宠球上弹出与托盘一致的应用菜单（显示/隐藏、大厅、换屏、小结、退出）。
    * macOS 不调用，右键仍由渲染层开关气泡。
    * @returns {Promise<boolean>}
